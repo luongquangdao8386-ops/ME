@@ -119,7 +119,8 @@ test('web: người lập chốt + gửi duyệt (không tự duyệt), Quản t
     // Trang chủ: Chờ bạn xử lý → bấm tới tab năm
     await page.waitForSelector('.pending-me', { timeout: 15000 });
     assert.ok((await page.textContent('.pending-me')).includes('Kế hoạch năm chờ duyệt'));
-    await page.click('.pending-me a');
+    // tháng 12 còn mục "Lập kế hoạch bảo trì năm sau" (từ 01/12) → bấm đúng dòng chờ duyệt
+    await page.click('.pending-me a:has-text("Kế hoạch năm chờ duyệt")');
     await page.waitForSelector('#ap-approve', { timeout: 15000 });
     await page.click('#ap-approve');
     await page.waitForSelector('.modal .pin-input', { timeout: 15000 });

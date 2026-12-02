@@ -63,7 +63,9 @@ ghi lại sync_revision các ReportRuns của mẫu (`partial`, nội dung giữ
 nằm trên máy** (máy chủ không TOMBSTONE) → app `pruneOldReadings` sau mỗi pullChanges (46 ngày + lần VALID mới nhất mỗi đồng hồ, như bootstrap);
 **máy dùng chung đổi người mà tải dữ liệu lỗi** → người sau thấy dữ liệu + quyền người trước → login nhận người trước cả qua meta bootstrap;
 **khóa ngoại tuyến lần 3 không xóa dữ liệu** → clearUserData; reauth của phiên cũ xóa khi lưu phiên mới.
-Test: `tests/server/sync_vis.test.mjs`, `tests/ui/session.test.mjs`.
+Test: `tests/server/sync_vis.test.mjs`, `tests/ui/session.test.mjs`; 268 máy chủ + 155 giao diện.
+Test phụ thuộc tháng: từ 01/12 "Chờ bạn xử lý" có thêm "Lập kế hoạch bảo trì năm sau" (đúng thiết kế) → `annual.test` bấm nhầm dòng đầu,
+`dot2c.test` đợi số 2 trên nút Công việc → sửa test (bấm đúng dòng chờ duyệt; số = 2 + mục năm sau nếu có).
 **KẾT THÚC RÀ SOÁT** — đã rà hết danh sách dưới (trừ hiệu năng Apps Script thật: chỉ đo được trên THỬ thật, không làm được từ máy giả lập).
 
 ## Phần CHƯA rà (lượt sau chọn 2–4 mục, làm xong thì chuyển lên mục của lượt)

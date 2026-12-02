@@ -488,7 +488,9 @@ test('C3 (web): trang chủ có ô "Chờ bạn xử lý" (phiếu sửa chờ n
     await page.waitForSelector('.pending-me', { timeout: 15000 });
     const box = await page.textContent('.pending-me');
     assert.ok(box.includes('Chờ bạn xử lý') && box.includes(scCode) && box.includes('Phiếu sửa chữa chờ nghiệm thu') && box.includes(dnCode) && box.includes('Đề nghị vật tư chờ duyệt'), box);
-    await page.waitForFunction(() => ((document.querySelector('.side-item[data-nav="work"] .nav-badge') || {}).textContent || '') === '2');
+    // số trên nút Công việc = số việc chờ (2; tháng 12 thêm "Lập kế hoạch bảo trì năm sau" của C3)
+    const want = String(2 + (box.includes('Lập kế hoạch bảo trì năm') ? 1 : 0));
+    await page.waitForFunction((w) => ((document.querySelector('.side-item[data-nav="work"] .nav-badge') || {}).textContent || '') === w, want);
     // Sửa chữa: đang lọc "Đang mở" → nhắc có phiếu chờ nghiệm thu, bấm Xem → lọc Chờ nghiệm thu
     await go(page, '#/repairs');
     await page.waitForSelector('.pending-banner');
