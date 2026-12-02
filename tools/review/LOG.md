@@ -50,6 +50,22 @@ máy chủ + "Bản của tôi: …" + banner; nút thao tác → `conflict.relo
 Test chập chờn: `await_opening.test.mjs` (web) đọc nhầm bảng kỳ 5 ngày còn trên màn ngày 26–30 hằng tháng (cũng "Kỳ chưa kết thúc") → chờ dòng kỳ một ngày
 (pa = pb); 10/10 đạt. Test: `tests/ui/conflict_forms.test.mjs`; 266 máy chủ + 153 giao diện.
 
+## Lượt 6 — 02/12/2026, bản 1.0.0-d4.44 — LƯỢT CUỐI (người dùng: rà 2 mục còn lại rồi dừng hẳn) — 2 lỗi đồng bộ + 3 lỗi nhỏ phía app
+Đã rà: **bảo mật phiên** — máy chủ (token đổi hạn/mã phiên/chữ ký/định dạng, reauth quá 5 phút, reauth sửa hạn/chữ ký, sai PIN 5 lần khi đang có phiên
+→ khóa cả đăng nhập, thu hồi phiên qua user.revokeSessions) và giao diện (`session-ui.mjs`: token sửa tay, hết hạn khi đang mở, Đăng xuất mọi máy,
+mở khóa ngoại tuyến sai 5 lần + khóa lần 3, hỏi lại PIN quá 5 phút, đăng nhập sai 5 lần, máy dùng chung đổi người); **đồng bộ hiện/ẩn** — móc
+`ME_SYNC_PARITY` (mỗi phiên một máy giả: bootstrap + sync.changes như app, so với bootstrap mới sau mỗi lần ghi; 7 077 lần trên toàn bộ test máy chủ)
++ `sync-visibility.mjs` (mẫu báo cáo đổi cấp/ngừng/dùng lại, bản vẽ chờ duyệt → duyệt, gỡ ảnh, permission.edit, user.setRole, hợp đồng có giá).
+Đổi máy chủ: đã có test (`that.test.mjs`), không rà lại. "Đổi phạm vi khu vực": chưa có tính năng (A2 hoãn quyền theo khu vực).
+Lỗi: **báo cáo đã lưu không ẩn/hiện theo mẫu** (reportRunVisible_ theo mẫu, đổi allowed_roles/active không gửi lại ReportRuns) → report.definition.edit
+ghi lại sync_revision các ReportRuns của mẫu (`partial`, nội dung giữ nguyên); **cấu hình chỉ xuống máy khi bootstrap** (tới 30 ngày) → sync.changes nhận
+`settings_hash`, khác thì trả `settings` (bootstrap trả `settings_hash`; app cũ không gửi → không trả); **chỉ số ra ngoài 45 ngày / bị Lưu trữ năm vẫn
+nằm trên máy** (máy chủ không TOMBSTONE) → app `pruneOldReadings` sau mỗi pullChanges (46 ngày + lần VALID mới nhất mỗi đồng hồ, như bootstrap);
+**máy dùng chung đổi người mà tải dữ liệu lỗi** → người sau thấy dữ liệu + quyền người trước → login nhận người trước cả qua meta bootstrap;
+**khóa ngoại tuyến lần 3 không xóa dữ liệu** → clearUserData; reauth của phiên cũ xóa khi lưu phiên mới.
+Test: `tests/server/sync_vis.test.mjs`, `tests/ui/session.test.mjs`.
+**KẾT THÚC RÀ SOÁT** — đã rà hết danh sách dưới (trừ hiệu năng Apps Script thật: chỉ đo được trên THỬ thật, không làm được từ máy giả lập).
+
 ## Phần CHƯA rà (lượt sau chọn 2–4 mục, làm xong thì chuyển lên mục của lượt)
 - [x] Excel: xuất → nhập lại nguyên tệp = "Không đổi" cho **mọi** mẫu (17 mẫu) với dữ liệu khó: dấu tiếng Việt tách rời (NFD), chữ Trung, số có
       phân cách nghìn, ngày 29/02, ô trống, mã có số 0 đầu; nhập file CSV windows-1258
@@ -59,10 +75,10 @@ Test chập chờn: `await_opening.test.mjs` (web) đọc nhầm bảng kỳ 5 n
 - [x] Hàng chờ offline: tạo, sửa nối tiếp, gộp, rớt mạng, mất phản hồi, xung đột, đổi người dùng — trạng thái cuối khớp máy chủ (lượt 5)
 - [x] Mốc thời gian: sinh phiếu bảo trì cuối tháng/năm nhuận/31→30; nhắc hạn 40/30/14/7/3/1/0 và quá hạn mỗi 7 ngày qua nhiều ngày giả lập; trigger chạy hai lần không trùng
 - [x] Đồng bộ lớn: bootstrap phân trang > sync_page_size, đệm bảng `tableCache_` khi bảng > 1,2 MB, Lưu trữ năm giữa hai trang (lượt 4)
-- [ ] Đồng bộ: bản ghi xóa/ẩn (TOMBSTONE), đổi quyền / đổi phạm vi khu vực → bản ghi hiện/ẩn đúng trên máy; chỉ số ra ngoài 45 ngày vẫn nằm trên máy (không xóa — xem có cần dọn)
+- [x] Đồng bộ: bản ghi xóa/ẩn (TOMBSTONE), đổi quyền / đổi phạm vi khu vực → bản ghi hiện/ẩn đúng trên máy; chỉ số ra ngoài 45 ngày vẫn nằm trên máy (không xóa — xem có cần dọn) (lượt 6: app tự dọn)
 - [x] Màn hẹp 320 px (iPhone SE) và 1024 px (máy tính bảng): tràn ngang mọi màn (lượt 4)
-- [ ] Bảo mật phiên: token sửa tay, hết hạn, thu hồi, PIN sai 5 lần, reauth quá 5 phút, đổi máy chủ
+- [x] Bảo mật phiên: token sửa tay, hết hạn, thu hồi, PIN sai 5 lần, reauth quá 5 phút, đổi máy chủ (lượt 6)
 - [x] Hai người sửa cùng hồ sơ (UI xung đột: Sửa tiếp trên bản máy chủ / Dùng bản máy chủ) cho từng loại hồ sơ (lượt 5)
 - [x] Test chập chờn: 26/11 một lần `npm run check` có 1 test hỏng (không giữ được tên), chạy lại 4 lần đều đạt — chạy check 10 lần, tìm test và nguyên nhân (đồng hồ thật / thứ tự / đệm)
 - [x] Dữ liệu lớn: 1 000 thiết bị, 20 000 chỉ số, 5 000 phiếu — thời gian trang, cỡ phản hồi, giới hạn 50 000 ký tự Operations.result_json (lượt 4)
-- [ ] Hiệu năng máy chủ thật (Apps Script): đọc bảng 50 000 dòng mất bao lâu, sync.changes khi bảng lớn đổi (đọc cả bảng mỗi lần) — chỉ đo được trên THỬ thật
+- [ ] (KHÔNG làm — chỉ đo được trên Apps Script thật) Hiệu năng máy chủ thật (Apps Script): đọc bảng 50 000 dòng mất bao lâu, sync.changes khi bảng lớn đổi (đọc cả bảng mỗi lần) — chỉ đo được trên THỬ thật

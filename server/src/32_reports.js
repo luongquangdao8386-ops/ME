@@ -874,8 +874,16 @@ function reportDefinitionEdit_(ctx) {
       if (p.file_name !== undefined) row.file_name = trimStr_(p.file_name);
       if (!add) cUpdate_(ctx, row);
       var after = clone_(row); delete after.__row;
+      var writes = [{ sheet: 'ReportDefinitions', mode: add ? 'insert' : 'update', row: row }];
+      // Rà soát lượt 6 (d4.44): báo cáo đã lưu được xem theo mẫu (reportRunVisible_) → đổi cấp được xem / ngừng / dùng lại mẫu thì gửi lại
+      // các báo cáo đã lưu của mẫu (sync_revision mới, nội dung giữ nguyên): máy người mất quyền nhận TOMBSTONE, người được xem lại nhận bản ghi
+      if (!add && (String(before.allowed_roles || '') !== String(row.allowed_roles || '') || (before.active !== false) !== (row.active !== false))) {
+        findAll_('ReportRuns', 'report_definition_id', row.report_definition_id).forEach(function (r) {
+          writes.push({ sheet: 'ReportRuns', mode: 'update', partial: true, row: { report_run_id: r.report_run_id } });
+        });
+      }
       return {
-        writes: [{ sheet: 'ReportDefinitions', mode: add ? 'insert' : 'update', row: row }],
+        writes: writes,
         result: { entity_type: 'REPORT_DEFINITION', entity_id: row.report_definition_id, display_code: row.code, record_version: row.record_version, record: projectRow_(ctx, row, 'ReportDefinitions') },
         record_version: row.record_version,
         audit: { entity_type: 'REPORT_DEFINITION', entity_id: row.report_definition_id, before_json: before, after_json: after }

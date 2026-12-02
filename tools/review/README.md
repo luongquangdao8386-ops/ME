@@ -25,4 +25,8 @@ Kết quả ghi ra thư mục tạm (`$S` = scratchpad), không ghi vào repo. S
 | Hai người sửa cùng hồ sơ (10 biểu mẫu + nút thao tác) | `node tools/review/conflicts.mjs` | mọi dòng `ĐẠT`, `lỗi 0` |
 | Hàng chờ offline (gộp, rớt mạng giữa chừng, mất phản hồi, xung đột, đổi người) | `node tools/review/queue-sim.mjs` | `lỗi 0` |
 
+| Đồng bộ hiện/ẩn: máy giả theo phiên so với tải mới (toàn bộ test máy chủ, ~30 giây) | `ME_SYNC_PARITY=$S/p.jsonl node --test "tests/server/*.test.mjs"` | không có tệp p.jsonl = khớp; `old_reading` trong 1 ngày lề và dòng của `archive.test` (test chèn sheet, lùi đồng hồ) là bình thường |
+| Đồng bộ khi quyền xem đổi (mẫu báo cáo, bản vẽ, bảng quyền, đổi cấp…) | `node tools/review/sync-visibility.mjs` | `lệch 0` |
+| Bảo mật phiên trên giao diện (token sửa tay, hết hạn, thu hồi, sai PIN, reauth, máy dùng chung) | `node tools/review/session-ui.mjs` (~2 phút) | `lỗi 0` |
+
 Móc giả lập ở `tests/review-hooks.mjs` (mặc định tắt). Khi thêm biểu mẫu sửa mới: gọi `sameAsRecord` (js/form.js) trước khi gửi.

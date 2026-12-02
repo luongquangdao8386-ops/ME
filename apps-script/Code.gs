@@ -1,5 +1,5 @@
 /**
- * M&E · 机电管理 — Code.gs 1.0.0-d4.43
+ * M&E · 机电管理 — Code.gs 1.0.0-d4.44
  * TỆP TẠO TỰ ĐỘNG từ server/src/*.js bằng "npm run build". Không sửa tay.
  * Dán toàn bộ nội dung vào tệp Code.gs của dự án Apps Script M&E.
  * Không chứa ID, khóa bí mật hay dữ liệu: các giá trị đó nằm trong Thuộc tính tập lệnh.
@@ -13,7 +13,7 @@
  * ===================================================================== */
 
 var APP_ID = 'ME';
-var SERVER_VERSION = '1.0.0-d4.43';
+var SERVER_VERSION = '1.0.0-d4.44';
 var API_CONTRACT_VERSION = '1.0';
 var SCHEMA_VERSION = '1.5.7';  // 1.5.0 = Đợt 1; 1.5.2 = thêm 10 sheet Đợt 2; 1.5.3 = thêm 10 sheet Đợt 3; 1.5.4 = thêm ResetRuns, ResetFiles (Đợt 4);
                                // 1.5.5 = kế hoạch năm: MaintenancePlans.plan_group_id + sheet AnnualPlans ("đợt" 5, d4.18);
@@ -4600,6 +4600,7 @@ function syncBootstrap_(ctx) {
     out.user = publicUser_(ctx.user);
     out.subroles = ctxSubroles_(ctx);
     out.settings = clientSettings_();
+    out.settings_hash = settingsHash_(out.settings);
     out.permissions = permissionSummary_(ctx);
     out.server_version = SERVER_VERSION;
     out.released_dot = releasedDot_();
@@ -4614,6 +4615,11 @@ function clientSettings_() {
   var out = {};
   SETTINGS_DEFAULTS.forEach(function (d) { if (d[3]) out[d[0]] = s[d[0]]; });
   return out;
+}
+
+/** Mã băm cấu hình gửi app (rà soát lượt 6, d4.44) */
+function settingsHash_(cs) {
+  return b64url_(sha256_(JSON.stringify(cs))).slice(0, 16);
 }
 
 function syncChanges_(ctx) {
@@ -4651,7 +4657,12 @@ function syncChanges_(ctx) {
     changes = changes.slice(0, k);
   }
   var nextCursor = hasMore ? changes[changes.length - 1].sync_revision : head;
+  // Rà soát lượt 6 (d4.44): cấu hình (Trạng thái hệ thống → Cấu hình) trước chỉ xuống máy khi tải lại toàn bộ (đăng nhập lại, máy chủ lên bản mới)
+  // → máy đang mở dùng giá trị cũ tới 30 ngày. App gửi mã băm cấu hình đang giữ; khác thì trả kèm cấu hình mới (app cũ không gửi → không trả).
+  var cs = clientSettings_(), sh = settingsHash_(cs);
+  var setOut = typeof p.settings_hash === 'string' && p.settings_hash !== sh ? cs : undefined;
   return {
+    settings_hash: sh, settings: setOut,
     changes: changes, next_cursor: String(nextCursor), has_more: hasMore,
     perm_version: sysStateCached_().perm_version || 1, sync_cursor: String(nextCursor), server_today: todayVN_(), server_version: SERVER_VERSION,
     released_dot: releasedDot_(),
@@ -14816,8 +14827,16 @@ function reportDefinitionEdit_(ctx) {
       if (p.file_name !== undefined) row.file_name = trimStr_(p.file_name);
       if (!add) cUpdate_(ctx, row);
       var after = clone_(row); delete after.__row;
+      var writes = [{ sheet: 'ReportDefinitions', mode: add ? 'insert' : 'update', row: row }];
+      // Rà soát lượt 6 (d4.44): báo cáo đã lưu được xem theo mẫu (reportRunVisible_) → đổi cấp được xem / ngừng / dùng lại mẫu thì gửi lại
+      // các báo cáo đã lưu của mẫu (sync_revision mới, nội dung giữ nguyên): máy người mất quyền nhận TOMBSTONE, người được xem lại nhận bản ghi
+      if (!add && (String(before.allowed_roles || '') !== String(row.allowed_roles || '') || (before.active !== false) !== (row.active !== false))) {
+        findAll_('ReportRuns', 'report_definition_id', row.report_definition_id).forEach(function (r) {
+          writes.push({ sheet: 'ReportRuns', mode: 'update', partial: true, row: { report_run_id: r.report_run_id } });
+        });
+      }
       return {
-        writes: [{ sheet: 'ReportDefinitions', mode: add ? 'insert' : 'update', row: row }],
+        writes: writes,
         result: { entity_type: 'REPORT_DEFINITION', entity_id: row.report_definition_id, display_code: row.code, record_version: row.record_version, record: projectRow_(ctx, row, 'ReportDefinitions') },
         record_version: row.record_version,
         audit: { entity_type: 'REPORT_DEFINITION', entity_id: row.report_definition_id, before_json: before, after_json: after }

@@ -40,6 +40,7 @@ export async function loadSession() {
 
 async function saveSession(data, epoch) {
   const s = { token: data.token, expires_at: data.expires_at, kind: data.session_kind, epoch, user: data.user, saved_at: Date.now() };
+  if (session.token !== s.token) session.reauth = null; // lần nhập lại PIN gắn với phiên cũ
   session.token = s.token; session.epoch = epoch; session.user = s.user; session.kind = s.kind; session.expires_at = s.expires_at;
   if (isSharedDevice()) ss.set('session', JSON.stringify(s));
   else await idb.put('me_auth', 'kv', 'session', s);
@@ -112,6 +113,7 @@ export async function offlineUnlock(pin) {
     if (v.lockout_count >= maxLockouts) {
       await clearVerifier();
       await clearSession();
+      await clearUserData(); // d4.44: khóa lần cuối → không để dữ liệu trên máy cho người không biết PIN (nháp giữ lại)
       return { ok: false, wiped: true };
     }
     await idb.put('me_auth', 'kv', 'verifier', v);
@@ -172,7 +174,11 @@ export async function login(code, pin, shared, { onStatus } = {}) {
     if (shared) ls.set('shared_device', '1'); else ls.del('shared_device');
     const prev = await getVerifier();
     const prevSession = await idb.get('me_auth', 'kv', 'session').catch(() => null);
-    const prevUser = (prev && prev.user_id) || (prevSession && prevSession.user && prevSession.user.user_id);
+    // Rà soát lượt 6 (d4.44): máy dùng chung (không có PIN ngoại tuyến, phiên chỉ trong tab) hay PIN ngoại tuyến đã bị xóa do sai nhiều lần
+    // → không biết người trước qua verifier/phiên; dữ liệu và quyền của lần tải trước vẫn nằm trên máy. Nếu lần tải mới lỗi giữa chừng, người
+    // sau thấy dữ liệu (cả giá) và menu theo quyền của người trước → nhận ra người trước cả qua bản tải dữ liệu (meta bootstrap).
+    const prevBoot = await idb.get('me_data', 'meta', 'bootstrap').catch(() => null);
+    const prevUser = (prev && prev.user_id) || (prevSession && prevSession.user && prevSession.user.user_id) || (prevBoot && prevBoot.user && prevBoot.user.user_id);
     if (prevUser && prevUser !== r.data.user.user_id) {
       // Người khác đăng nhập: thu hồi và xóa token, verifier, cache của người trước; nháp giữ riêng
       if (prevSession && prevSession.token && navigator.onLine) {

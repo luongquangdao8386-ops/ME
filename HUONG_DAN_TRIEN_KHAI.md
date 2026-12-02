@@ -66,6 +66,37 @@ Làm trên **máy tính**, trong **hồ sơ Chrome của tài khoản Google M&E
 
 **Bản d4.18 (kế hoạch cho cả loại máy + chốt/duyệt kế hoạch năm) phải nâng máy chủ:** làm **Phần V** (THỬ) → thử theo **Phần V2** → ưng thì nói **"phát hành THẬT"** → **Phần W** (THẬT). Lần này **có** dán `Code.gs`, cấp quyền nếu Google hỏi, **Phiên bản mới**, và **sau cùng** chạy `migrateSchema` (thêm cột `plan_group_id` vào Kế hoạch bảo trì và sheet `AnnualPlans`, schema **1.5.5**). Trước khi `migrateSchema`, app mới vẫn chạy như d4.17 (chưa có nút "Kế hoạch cho cả loại", chưa có khung chốt/duyệt).
 
+## Phần AJ — Bản 1.0.0-d4.44: rà soát lượt 6 (lượt cuối) — bảo mật phiên, đồng bộ hiện/ẩn bản ghi (02/12/2026)
+
+**Đã rà thêm:**
+- **Bảo mật phiên:** token sửa tay trên máy (đổi hạn, đổi mã phiên, sai chữ ký), phiên hết hạn khi đang mở app, Quản trị thu hồi phiên / Đăng xuất mọi máy,
+  mở khóa ngoại tuyến sai 5 lần (khóa 15 phút, PIN đúng cũng không mở) và bị khóa lần thứ 3, đăng nhập sai PIN 5 lần (khóa 15 phút cả đăng nhập lẫn
+  hỏi lại PIN), hỏi lại PIN quá 5 phút, đổi máy chủ — máy chủ đều chặn đúng; app về màn Đăng nhập đúng lúc.
+- **Đồng bộ:** mỗi phiên trong toàn bộ test máy chủ giữ một "máy giả" (tải đầu + nhận thay đổi như app), sau mỗi lần ghi so với một lần tải mới
+  (7 077 lần so); thêm kịch bản đổi quyền xem (mẫu báo cáo đổi cấp / ngừng / dùng lại, bản vẽ chờ duyệt → duyệt, gỡ ảnh, sửa bảng quyền, đổi cấp
+  người dùng, hợp đồng có giá).
+
+**Đã sửa:**
+- **Báo cáo đã lưu theo mẫu bị ẩn/ngừng:** Quản trị đổi "cấp được xem" hoặc ngừng một mẫu báo cáo thì máy người không còn quyền **vẫn hiện các báo cáo
+  đã lưu** của mẫu đó (mở ra báo Không có quyền); dùng lại mẫu thì máy **thiếu** các báo cáo đã lưu tới lần tải lại toàn bộ. Nay đổi mẫu là máy mọi
+  người cập nhật ngay ở lần đồng bộ sau.
+- **Cấu hình hệ thống** (Tài khoản → Quản trị → Trạng thái hệ thống → Cấu hình: Quản trị tự duyệt, cửa sổ chốt kỳ điện nước, giờ tự sửa chỉ số, mã biểu
+  mẫu PDF…) trước chỉ xuống máy khi đăng nhập lại hoặc máy chủ lên bản mới — máy đang mở có thể dùng giá trị cũ tới 30 ngày. Nay xuống ở lần đồng bộ sau.
+- **Chỉ số điện nước cũ tích lại trên máy:** máy chỉ cần 45 ngày gần nhất + lần đọc mới nhất mỗi đồng hồ, nhưng số cũ hơn (và số đã chuyển sang Lưu trữ
+  theo năm) không bao giờ được bỏ khỏi máy → app nặng dần theo năm. Nay mỗi lần đồng bộ app tự dọn theo đúng quy tắc đó (lịch sử đầy đủ vẫn xem ở trang
+  đồng hồ khi có mạng).
+- **Đổi người trên máy dùng chung:** người trước hết phiên, người sau đăng nhập mà lần tải dữ liệu lỗi giữa chừng thì **vẫn thấy dữ liệu và menu theo
+  quyền của người trước**. Nay app nhận ra đổi người và xóa dữ liệu của người trước ngay khi đăng nhập (nháp giữ lại như cũ).
+- **Mở khóa ngoại tuyến bị khóa lần thứ 3:** trước chỉ xóa PIN ngoại tuyến và phiên, **dữ liệu vẫn nằm trên máy**; nay xóa luôn dữ liệu (nháp giữ lại).
+
+**Máy chủ THẬT (cần cho 2 mục đầu):** sao lưu không bắt buộc (không đổi dữ liệu), **KHÔNG migrateSchema**:
+1. Mở dự án Apps Script **`ME_MayChu_THAT`** (tài khoản Google M&E).
+2. Mở link raw `https://raw.githubusercontent.com/luongquangdao8386-ops/ME/main/apps-script/Code.gs` → Ctrl+A, Ctrl+C → dán đè toàn bộ `Code.gs` → Lưu.
+3. **Triển khai → Quản lý các bản triển khai → ✏️ → Phiên bản: Phiên bản mới**, mô tả `THẬT d4.44` → Triển khai.
+4. Trên máy tính mở app THẬT, Tài khoản → Thông tin: **Máy chủ 1.0.0-d4.44**. Phần app (3 mục sau) có tác dụng ngay khi trang tải bản mới (Ctrl+Shift+R).
+
+---
+
 ## Phần AI — Bản 1.0.0-d4.43: rà soát lượt 5 — hai người sửa cùng hồ sơ, hàng chờ offline, quyền theo vai trò (27/11/2026)
 
 **Đã rà thêm:** mở **10 loại biểu mẫu sửa** (Thiết bị, Vật tư, Đồng hồ, Biểu giá, Tủ điện, Lộ điện, Hợp đồng, Kế hoạch bảo trì, Yêu cầu kiểm định, Phiếu báo sự cố) trong lúc người khác lưu trước; nút thao tác (Nghiệm thu…) khi người khác vừa xử lý; **hàng chờ khi mất mạng**: tạo + sửa nối tiếp + gộp, **rớt mạng giữa lúc gửi**, **mất phản hồi** (máy chủ đã ghi mà máy không nhận), người khác sửa trước, **đổi người dùng** khi còn mục chưa gửi — đều đúng (không ghi trùng, không mất, không gửi hộ người khác); mỗi vai trò (Kỹ thuật, Đọc điện nước, Hợp đồng, Xem, Trưởng bộ phận) bấm thử 356 nút thao tác hiện ra — không nút nào bị từ chối "Không có quyền".

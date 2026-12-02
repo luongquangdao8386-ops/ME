@@ -39,7 +39,7 @@ export async function bootstrap({ onPage, page1 = null } = {}) {
   }
   session.settings = first.settings || {};
   session.settings.__today_offset_days = todayOffset(first.server_today);
-  await setMeta('bootstrap', { user: first.user, subroles: first.subroles, settings: first.settings, permissions: first.permissions, env: first.env, server_version: first.server_version, released_dot: first.released_dot || 0 });
+  await setMeta('bootstrap', { user: first.user, subroles: first.subroles, settings: first.settings, settings_hash: first.settings_hash || '', permissions: first.permissions, env: first.env, server_version: first.server_version, released_dot: first.released_dot || 0 });
   ls.set('env', first.env || '');
   applyEnvTitle(first.env);
   await setMeta('cursor', cursor);
@@ -80,6 +80,30 @@ function todayOffset(serverToday) {
   return Math.round((Date.UTC(+b[1], +b[2] - 1, +b[3]) - Date.UTC(+a[1], +a[2] - 1, +a[3])) / 86400000);
 }
 
+/**
+ * Rà soát lượt 6 (d4.44): máy chủ chỉ gửi chỉ số 45 ngày gần nhất + lần đọc hợp lệ mới nhất của mỗi đồng hồ (SYNC_ENTITIES_ recentDays),
+ * nhưng không gửi TOMBSTONE khi một chỉ số cũ dần ra khỏi 45 ngày (hay bị Lưu trữ theo năm chuyển đi) → trên máy chỉ số cứ tích lại theo năm.
+ * Sau mỗi lần lấy thay đổi, bỏ trên máy đúng theo quy tắc đó (cửa sổ 46 ngày cho chắc chỉ bỏ số máy chủ cũng không gửi) — giống một lần tải mới.
+ */
+export const READING_DAYS = 45;
+export async function pruneOldReadings(today = todayVN()) {
+  const list = await getRecords('METER_READING');
+  if (!list.length) return 0;
+  const d = new Date(today + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() - (READING_DAYS + 1));
+  const cut = d.toISOString().slice(0, 10);
+  const latest = new Map();
+  for (const r of list) {
+    if (r.archived_at || r.status !== 'VALID') continue;
+    const b = latest.get(r.meter_id);
+    if (!b || String(r.measured_at) > String(b.measured_at)) latest.set(r.meter_id, r);
+  }
+  const keep = list.filter((r) => String(r.measured_at) >= cut || latest.get(r.meter_id) === r);
+  if (keep.length === list.length) return 0;
+  await idb.put('me_data', 'records', 'METER_READING', keep);
+  return list.length - keep.length;
+}
+
 /** Áp một bản ghi máy chủ trả về (sau COMMITTED) vào cache cục bộ */
 export async function upsertLocal(type, rec) {
   const list = await getRecords(type);
@@ -114,6 +138,26 @@ async function noteBgRevs(revs, boot) {
   if (boot) { boot.settings = { ...(boot.settings || {}), ...upd }; await setMeta('bootstrap', boot); }
 }
 
+/** Tham số sync.changes: kèm mã băm cấu hình đang giữ (d4.44) để máy chủ gửi cấu hình mới khi Quản trị vừa đổi */
+export function changesPayload(cursor, boot, limit = 500) {
+  const p = { cursor, limit };
+  if (boot) p.settings_hash = boot.settings_hash || '';
+  return p;
+}
+
+/**
+ * Rà soát lượt 6 (d4.44): cấu hình mới từ sync.changes (Trạng thái hệ thống → Cấu hình vừa đổi) → cài đặt của phiên + bản bootstrap trên máy.
+ * Trước đây chỉ có khi tải lại toàn bộ (đăng nhập lại, máy chủ lên bản mới).
+ */
+async function noteSettings(d, boot) {
+  if (!d || !d.settings || typeof d.settings !== 'object' || !boot) return;
+  const off = (session.settings && session.settings.__today_offset_days) || 0;
+  session.settings = { ...d.settings, __today_offset_days: off };
+  boot.settings = { ...d.settings, __today_offset_days: off };
+  boot.settings_hash = d.settings_hash || '';
+  await setMeta('bootstrap', boot);
+}
+
 /**
  * Lấy thay đổi theo cursor; perm_version đổi thì bootstrap lại.
  * first: kết quả sync.changes đã gọi sẵn từ đúng cursor đang lưu (lần hỏi máy chủ khi mở app) → không gọi lại trang đầu.
@@ -124,8 +168,9 @@ export async function pullChanges({ first = null, onPage } = {}) {
   const boot = await getMeta('bootstrap');
   let applied = 0, docsChanged = false;
   for (let guard = 0; guard < 20; guard++) {
-    const r = guard === 0 && first && first.ok ? first : await api('sync.changes', { cursor, limit: 500 }, { retry: true });
+    const r = guard === 0 && first && first.ok ? first : await api('sync.changes', changesPayload(cursor, boot), { retry: true });
     if (!r.ok) return r;
+    await noteSettings(r.data, boot);
     if (boot && boot.permissions && r.data.perm_version !== boot.permissions.perm_version) return bootstrap({ onPage });
     // Máy chủ lên phiên bản mới: tải lại quyền và cài đặt (action mới có trong danh sách quyền)
     if (boot && r.data.server_version && boot.server_version && r.data.server_version !== boot.server_version) return bootstrap({ onPage });
@@ -157,6 +202,7 @@ export async function pullChanges({ first = null, onPage } = {}) {
   }
   await setMeta('last_sync', isoNowVN());
   if (docsChanged) await pruneOfflineFiles(await getRecords('DOCUMENT')).catch(() => {});
+  await pruneOldReadings().catch(() => {});
   return { ok: true, applied };
 }
 

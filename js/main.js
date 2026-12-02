@@ -254,6 +254,7 @@ async function start() {
   const cursor0 = Number(cur0 || 0);
   // Lần hỏi máy chủ cũng là trang thay đổi đầu tiên (một lượt gọi thay vì hai); chưa có dữ liệu thì chỉ hỏi phiên
   const probe = { cursor: cursor0, limit: cur0 === null || cur0 === undefined ? 1 : 200 };
+  if (boot) probe.settings_hash = boot.settings_hash || ''; // d4.44: cấu hình đổi → máy chủ gửi kèm
   let r = await api('sync.changes', probe, { timeoutMs: probeSec * 1000 });
   if (decided) return;
   const timedOut = r.code === 'NETWORK_ERROR' && r.transport === 'TIMEOUT';

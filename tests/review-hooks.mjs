@@ -5,6 +5,10 @@
 //                             toàn bộ dữ liệu giả lập quanh mỗi lượt; ghi lại mọi INTERNAL_ERROR (ngoại lệ chưa bắt) kèm stack
 //  ME_MUT_COUNT=<tệp>         (tùy chọn) đếm số lượt làm hỏng
 //  ME_MUT_LONG=<số ký tự>     (tùy chọn, cùng ME_MUT) chỉ thử một giá trị: chuỗi dài đúng số ký tự đó (vd 60000 > giới hạn 50 000 ký tự/ô Sheets)
+//  ME_SYNC_PARITY=<tệp.jsonl> (rà soát lượt 6) mỗi phiên (token) là một "máy": lần đầu tải bootstrap, sau mỗi request ghi áp sync.changes như app
+//                             (perm_version / server_version / released_dot đổi → tải lại), rồi so với một lần bootstrap mới của cùng phiên.
+//                             Lệch = bản ghi hiện/ẩn sai trên máy (thiếu TOMBSTONE, thiếu UPSERT, dữ liệu cũ). METER_READING cũ hơn cửa sổ
+//                             đồng bộ ghi riêng (kind "old_reading") — máy chủ không gửi TOMBSTONE khi chỉ số ra khỏi 45 ngày.
 // Cách chạy: tools/review/README.md
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -14,8 +18,8 @@ const WEIRD = [undefined, null, '', 'abc', -1, 1e15, 2.5, [], {}, true, LONG, '2
 const SKIP_MUT = /^(auth|pin|session|sync|poc|system\.reset|archive|backup\.run)/;
 
 export function reviewHooks(env, st) {
-  const AUD = process.env.ME_SYNC_AUDIT, MUT = process.env.ME_MUT, CNT = process.env.ME_MUT_COUNT;
-  if (!AUD && !MUT) return null;
+  const AUD = process.env.ME_SYNC_AUDIT, MUT = process.env.ME_MUT, CNT = process.env.ME_MUT_COUNT, PAR = process.env.ME_SYNC_PARITY;
+  if (!AUD && !MUT && !PAR) return null;
   const { g, logs, ssApp, drive, props, cache, mail, lockState } = st;
   const file = (process.argv[1] || '').split('/').pop();
 
@@ -107,6 +111,98 @@ export function reviewHooks(env, st) {
     }
   };
 
+  /* ---------- máy giả theo phiên: bootstrap + changes so với bootstrap mới ---------- */
+  const devices = new Map(); // token → {epoch, device_id, app_version, cursor, recs: {type: Map}, boot}
+  const raw = (dev, action, payload) => {
+    try { g.dbReset_(); } catch (e) { /* */ }
+    const r = { api_contract_version: '1.0', action, payload, device_id: dev.device_id, app_version: dev.app_version, dataset_epoch: dev.epoch, token: dev.token };
+    try { return JSON.parse(g.doPost({ postData: { contents: JSON.stringify(r) } }).getContent()); } catch (e) { return { ok: false, code: 'THROW' }; }
+  };
+  const KEYS = () => { const k = {}; g.SYNC_ENTITIES_.forEach((e) => { k[e.type] = g.sheetSchema_(e.sheet).key; }); return k; };
+  const fullBoot = (dev) => {
+    let tok = null, cursor = null, first = null;
+    const acc = {};
+    for (let i = 0; i < 200; i++) {
+      const r = raw(dev, 'sync.bootstrap', tok ? { page_token: tok, sync_cursor: cursor } : {});
+      if (!r.ok) return { err: r.code };
+      if (!first) first = r.data;
+      cursor = r.data.sync_cursor;
+      for (const [t, list] of Object.entries(r.data.records || {})) (acc[t] = acc[t] || []).push(...list);
+      tok = r.data.next_page_token;
+      if (!tok) break;
+    }
+    const keys = KEYS(), recs = {};
+    for (const [t, list] of Object.entries(acc)) recs[t] = new Map(list.map((x) => [x[keys[t]], x]));
+    return { cursor, recs, boot: { perm: first.permissions && first.permissions.perm_version, sv: first.server_version, dot: first.released_dot } };
+  };
+  const pull = (dev) => {
+    for (let i = 0; i < 40; i++) {
+      const r = raw(dev, 'sync.changes', { cursor: dev.cursor, limit: 500 });
+      if (!r.ok) return r.code;
+      const d = r.data;
+      if (d.perm_version !== dev.boot.perm || (d.server_version && d.server_version !== dev.boot.sv) || Number(d.released_dot) !== Number(dev.boot.dot || 0)) {
+        const b = fullBoot(dev); if (b.err) return b.err; Object.assign(dev, b); return null;
+      }
+      for (const ch of d.changes) {
+        const m = dev.recs[ch.entity_type] = dev.recs[ch.entity_type] || new Map();
+        if (ch.op === 'TOMBSTONE') m.delete(ch.entity_id); else m.set(ch.entity_id, ch.data);
+      }
+      dev.cursor = d.next_cursor;
+      if (!d.has_more) { prune(dev); return null; }
+    }
+    prune(dev);
+    return null;
+  };
+  // như js/sync.js pruneOldReadings: bỏ chỉ số cũ hơn 46 ngày trừ lần đọc hợp lệ mới nhất mỗi đồng hồ
+  const prune = (dev) => {
+    const m = dev.recs.METER_READING;
+    if (!m) return;
+    const d = new Date(g.todayVN_() + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 46);
+    const cut = d.toISOString().slice(0, 10), latest = new Map();
+    for (const r of m.values()) { if (r.archived_at || r.status !== 'VALID') continue; const b = latest.get(r.meter_id); if (!b || String(r.measured_at) > String(b.measured_at)) latest.set(r.meter_id, r); }
+    for (const [id, r] of [...m]) if (String(r.measured_at) < cut && latest.get(r.meter_id) !== r) m.delete(id);
+  };
+  const parity = (where) => {
+    for (const [token, dev] of [...devices]) {
+      const e = pull(dev);
+      if (e) { devices.delete(token); continue; }
+      const fresh = fullBoot(dev);
+      if (fresh.err) { devices.delete(token); continue; }
+      fs.appendFileSync(PAR + '.n', '1');
+      const types = new Set([...Object.keys(dev.recs), ...Object.keys(fresh.recs)]);
+      const out = [];
+      const win = g.isoVN_(new Date(st.clockNow() - 45 * 86400000));
+      for (const t of types) {
+        const a = dev.recs[t] || new Map(), b = fresh.recs[t] || new Map();
+        for (const [id, x] of a) {
+          if (!b.has(id)) out.push({ kind: t === 'METER_READING' && String(x.measured_at) < win ? 'old_reading' : 'extra', t, id });
+          else if (JSON.stringify(x) !== JSON.stringify(b.get(id))) {
+            const y = b.get(id);
+            out.push({ kind: 'stale', t, id, cols: Object.keys(y).filter((k) => JSON.stringify(x[k]) !== JSON.stringify(y[k])).join(',') });
+          }
+        }
+        for (const id of b.keys()) if (!a.has(id)) out.push({ kind: 'missing', t, id });
+      }
+      if (out.length) {
+        const real = out.filter((o) => o.kind !== 'old_reading');
+        fs.appendFileSync(PAR, JSON.stringify({ file, where, user: dev.user, n: out.length, real: real.length, sample: (real.length ? real : out).slice(0, 4) }) + '\n');
+        // sửa máy theo bản mới để lỗi sau không lặp lại lỗi cũ
+        dev.recs = fresh.recs; dev.cursor = fresh.cursor; dev.boot = fresh.boot;
+      }
+    }
+  };
+  const track = (req) => {
+    if (!PAR || !req || !req.token || devices.has(req.token) || /^(auth\.|pin\.|system\.reset|poc\.)/.test(req.action || '')) return;
+    const dev = { token: req.token, epoch: req.dataset_epoch, device_id: req.device_id, app_version: req.app_version };
+    const who = raw(dev, 'account.view', {});
+    if (!who.ok || who.data.session_kind !== 'FULL') return;
+    dev.user = who.data.user.employee_code;
+    const b = fullBoot(dev);
+    if (b.err) return;
+    Object.assign(dev, b);
+    devices.set(req.token, dev);
+  };
+
   return {
     before(req) {
       if (!req || typeof req !== 'object') return;
@@ -114,6 +210,11 @@ export function reviewHooks(env, st) {
       if (AUD) { const now = takeSync(); diffSync(snapSync, now, 'between:' + lastAction + '->' + req.action); snapSync = now; }
     },
     after(req) {
+      if (PAR && req && typeof req === 'object') {
+        if (devices.size > 6) devices.delete(devices.keys().next().value);
+        if (req.operation_id || /^(user\.|permission\.|settings\.|catalog\.|report\.definition|annual_plan|admin|archive|backup)/.test(req.action || '')) parity('in:' + req.action);
+        track(req);
+      }
       if (!AUD || !req || typeof req !== 'object') return;
       const now = takeSync(); lastAction = req.action; diffSync(snapSync, now, 'in:' + lastAction); snapSync = now;
     }

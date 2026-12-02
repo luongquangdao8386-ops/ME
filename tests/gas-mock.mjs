@@ -627,7 +627,7 @@ export function loadServer(opts = {}) {
     /** Gửi request như client: doPost → JSON */
     post(req) {
       // Móc rà soát (tests/review-hooks.mjs): chỉ bật khi đặt ME_SYNC_AUDIT / ME_MUT
-      if (env.__hooks === undefined) env.__hooks = reviewHooks(env, { g, logs, ssApp, drive, props, cache, mail, lockState });
+      if (env.__hooks === undefined) env.__hooks = reviewHooks(env, { g, logs, ssApp, drive, props, cache, mail, lockState, clockNow: () => clock.Date.now() });
       if (env.__hooks) env.__hooks.before(req);
       const out = g.doPost({ postData: { contents: typeof req === 'string' ? req : JSON.stringify(req) } });
       if (env.__hooks) env.__hooks.after(req);

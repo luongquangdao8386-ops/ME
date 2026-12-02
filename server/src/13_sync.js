@@ -163,6 +163,7 @@ function syncBootstrap_(ctx) {
     out.user = publicUser_(ctx.user);
     out.subroles = ctxSubroles_(ctx);
     out.settings = clientSettings_();
+    out.settings_hash = settingsHash_(out.settings);
     out.permissions = permissionSummary_(ctx);
     out.server_version = SERVER_VERSION;
     out.released_dot = releasedDot_();
@@ -177,6 +178,11 @@ function clientSettings_() {
   var out = {};
   SETTINGS_DEFAULTS.forEach(function (d) { if (d[3]) out[d[0]] = s[d[0]]; });
   return out;
+}
+
+/** Mã băm cấu hình gửi app (rà soát lượt 6, d4.44) */
+function settingsHash_(cs) {
+  return b64url_(sha256_(JSON.stringify(cs))).slice(0, 16);
 }
 
 function syncChanges_(ctx) {
@@ -214,7 +220,12 @@ function syncChanges_(ctx) {
     changes = changes.slice(0, k);
   }
   var nextCursor = hasMore ? changes[changes.length - 1].sync_revision : head;
+  // Rà soát lượt 6 (d4.44): cấu hình (Trạng thái hệ thống → Cấu hình) trước chỉ xuống máy khi tải lại toàn bộ (đăng nhập lại, máy chủ lên bản mới)
+  // → máy đang mở dùng giá trị cũ tới 30 ngày. App gửi mã băm cấu hình đang giữ; khác thì trả kèm cấu hình mới (app cũ không gửi → không trả).
+  var cs = clientSettings_(), sh = settingsHash_(cs);
+  var setOut = typeof p.settings_hash === 'string' && p.settings_hash !== sh ? cs : undefined;
   return {
+    settings_hash: sh, settings: setOut,
     changes: changes, next_cursor: String(nextCursor), has_more: hasMore,
     perm_version: sysStateCached_().perm_version || 1, sync_cursor: String(nextCursor), server_today: todayVN_(), server_version: SERVER_VERSION,
     released_dot: releasedDot_(),
