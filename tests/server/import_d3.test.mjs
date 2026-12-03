@@ -1,4 +1,5 @@
-// Mẫu Excel Đợt 3 (phụ lục 6.9.2): đồng hồ + chỉ số, biểu giá (lô nhạy cảm), tủ/lộ/phụ tải/bản vẽ
+// Mẫu Excel Đợt 3 (phụ lục 6.9.2): tủ/lộ/phụ tải/bản vẽ. Tách điện nước – Phiên 2 (d4.46): bỏ mẫu đồng hồ + chỉ số và biểu giá
+// (điện nước chuyển sang app Checksheet)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -26,115 +27,22 @@ function setup() {
   const uid = (code) => env.rows('Users').find((u) => u.employee_code === code).user_id;
   return { env, c, c3, dn, kt, uid };
 }
+const ok3 = (r) => { assert.equal(r.ok, true, JSON.stringify(r)); return r; };
 const commit = (cl, batch) => cl.call('import.commit', { import_batch_id: batch }, { operation_id: uuid(), reauth_token: cl.reauth ? cl.reauth() : undefined });
 
-test('mẫu đồng hồ: ĐN tải mẫu được, cấp 1 không; mẫu có hai sheet và danh mục mã đồng hồ', () => {
-  const { env, c, dn } = setup();
-  assert.equal(c.write('meter.edit', { meter_id: uuid(), name_vi: 'Điện xưởng A', utility_type: 'ELECTRICITY' }).ok, true);
-  const t = dn.call('import.template', { template_key: 'meters' });
-  assert.equal(t.ok, true, JSON.stringify(t));
-  assert.deepEqual(t.data.sheets.map((s) => s.name), ['meters', 'meter_readings']);
-  assert.deepEqual(t.data.lists.meters, [['DH-0001', 'Điện xưởng A']]);
-  const c1 = userClient(env, 'U-C1', 1, '702913');
-  assert.equal(c1.call('import.template', { template_key: 'meters' }).code, 'FORBIDDEN');
-});
-
-test('đồng hồ mới + chỉ số trong cùng file (khóa dòng): ghi theo giờ đọc dù file đảo thứ tự; lần đầu là mốc gốc; kỳ 1–5 = 130 kWh; lỗi theo dòng', () => {
-  const { env, c, c3 } = setup();
-  const bad = preview(c3, 'meters', [
-    row('meters', 3, { row_key: 'A', name_vi: 'Điện xưởng A', utility_type: 'electricity', multiplier: 1, reading_cycle_type: 'DAY_5' }),
-    row('meters', 4, { name_vi: 'Nước', utility_type: 'WATER', opening_at: '01/10/2026 07:00' }),
-    row('meter_readings', 3, { meter_key: 'a', measured_at: '06/10/2026 08:00', cumulative_value: 12480 }),
-    row('meter_readings', 4, { meter_key: 'A', measured_at: '06/10/2026 08:00', cumulative_value: 12481 }),
-    row('meter_readings', 5, { meter_key: 'DH-9999', measured_at: '02/10/2026 08:00', cumulative_value: 1 }),
-    row('meter_readings', 6, { meter_key: 'A', measured_at: '01/12/2026 08:00', cumulative_value: 13000 }),
-    row('meter_readings', 7, { reading_id: uuid(), meter_key: 'A', measured_at: '03/10/2026 08:00', cumulative_value: 12400 })
-  ]);
-  assert.equal(bad.ok, true, JSON.stringify(bad));
-  assert.equal(bad.data.status, 'NEEDS_FIX');
-  assert.deepEqual(errsAt(bad, 'meters', 4), ['opening_value:REQUIRED']);
-  assert.deepEqual(errsAt(bad, 'meter_readings', 4), ['measured_at:READING_DUPLICATE']);
-  assert.deepEqual(errsAt(bad, 'meter_readings', 5), ['meter_key:NOT_FOUND']);
-  assert.deepEqual(errsAt(bad, 'meter_readings', 6), ['measured_at:TIME_ORDER_INVALID']);
-  assert.deepEqual(errsAt(bad, 'meter_readings', 7), ['reading_id:INVALID_VALUE']);
-  const r = preview(c3, 'meters', [
-    row('meters', 3, { row_key: 'A', name_vi: 'Điện xưởng A', utility_type: 'ELECTRICITY', multiplier: 1, reading_cycle_type: 'DAY_5' }),
-    row('meter_readings', 3, { meter_key: 'A', measured_at: '06/10/2026 08:00', cumulative_value: 12480 }),
-    row('meter_readings', 4, { meter_key: 'A', measured_at: '01/10/2026 07:45', cumulative_value: 12350 })
-  ]);
-  assert.equal(r.data.status, 'READY', JSON.stringify(r.data.errors));
-  assert.equal(r.data.add_count, 3);
-  const cm = commit(c3, r.batch);
-  assert.equal(cm.data.status, 'COMMITTED', JSON.stringify(cm.data.errors));
-  const m = env.rows('Meters')[0];
-  assert.equal(m.meter_code, 'DH-0001');
-  const reads = env.rows('MeterReadings').filter((x) => x.meter_id === m.meter_id).sort((a, b) => a.measured_at.localeCompare(b.measured_at));
-  assert.deepEqual(reads.map((x) => [x.cumulative_value, x.reading_kind, x.status]), [[12350, 'SEGMENT_OPENING', 'VALID'], [12480, 'REGULAR', 'VALID']]);
-  const s = c3.call('utility.view', { summary: { period_type: 'DAY_5', date: '2026-10-01' } }).data;
-  assert.equal(s.rows[0].consumption, 130);
-  assert.equal(s.rows[0].status, 'OK');
-});
-
-test('ĐN nhập chỉ số cho đồng hồ có sẵn: không tự ghi lô (gửi duyệt), C3 ghi; người đọc là ĐN; xuất mẫu rồi nhập lại nguyên trạng thì bỏ qua', () => {
-  const { env, c, c3, dn, uid } = setup();
-  const mid = uuid();
-  assert.equal(c.write('meter.edit', { meter_id: mid, name_vi: 'Điện xưởng A', utility_type: 'ELECTRICITY', opening_value: 12350, opening_at: T('2026-10-01T07:45') }).ok, true);
-  const r = preview(dn, 'meters', [row('meter_readings', 3, { meter_key: 'DH-0001', measured_at: '06/10/2026 08:00', cumulative_value: 12480 })]);
-  assert.equal(r.data.status, 'READY', JSON.stringify(r.data.errors));
-  assert.equal(dn.call('import.commit', { import_batch_id: r.batch }, { operation_id: uuid() }).code, 'FORBIDDEN');
-  assert.equal(dn.write('import.submit', { import_batch_id: r.batch }).ok, true);
-  const cm = commit(c3, r.batch);
-  assert.equal(cm.data.status, 'COMMITTED', JSON.stringify(cm.data.errors));
-  const rd = env.rows('MeterReadings').find((x) => x.cumulative_value === 12480);
-  assert.equal(rd.reading_user_id, uid('U-DN'));
-  // Xuất → nhập lại: đồng hồ không đổi → SKIPPED; sheet chỉ số xuất trống
-  const ex = c3.call('export.xlsx', { template_key: 'meters' });
-  assert.equal(ex.ok, true, JSON.stringify(ex));
-  assert.equal(ex.data.sheets.find((s) => s.name === 'meter_readings').rows.length, 0);
-  const again = preview(c3, 'meters', exportRows(ex));
-  assert.equal(again.data.status, 'READY', JSON.stringify(again.data.errors));
-  assert.equal(again.data.add_count + again.data.update_count, 0);
-  // Sửa tên qua Excel; chỉ số mở khi sửa → lỗi
-  const rows = exportRows(ex);
-  rows[0].values.name_vi = 'Điện xưởng A (tổng)';
-  const upd = preview(c3, 'meters', rows);
-  assert.equal(upd.data.update_count, 1);
-  assert.equal(commit(c3, upd.batch).data.status, 'COMMITTED');
-  assert.equal(env.rows('Meters')[0].name_vi, 'Điện xưởng A (tổng)');
-  rows[0].values.opening_value = 5;
-  assert.ok(errsAt(preview(c3, 'meters', rows), 'meters', 3).includes('opening_value:INVALID_VALUE'));
-});
-
-test('biểu giá (lô nhạy cảm): chỉ người lập biểu giá tải mẫu; C3 nhập, không tự ghi; owner ghi = duyệt; bản đã duyệt không sửa qua Excel', () => {
-  const { env, c, c3, dn, uid } = setup();
-  assert.equal(dn.call('import.template', { template_key: 'utility_tariffs' }).code, 'FORBIDDEN');
-  const r = preview(c3, 'utility_tariffs', [
-    row('utility_tariffs', 3, { utility_type: 'ELECTRICITY', name_vi: 'Giá điện 2026', effective_from: '01/01/2026', unit_price: 2000, tax_rate: 8 }),
-    row('utility_tariffs', 4, { utility_type: 'WATER', effective_from: '01/01/2026', effective_to: '01/12/2025', unit_price: 12000, currency: 'vnd' })
-  ]);
-  assert.deepEqual(errsAt(r, 'utility_tariffs', 4), ['effective_to:INVALID_DATE']);
-  const ok = preview(c3, 'utility_tariffs', [row('utility_tariffs', 3, { utility_type: 'ELECTRICITY', name_vi: 'Giá điện 2026', effective_from: '01/01/2026', unit_price: 2000, tax_rate: 8 })]);
-  assert.equal(ok.data.status, 'READY');
-  assert.equal(ok.data.sensitive, true);
-  assert.equal(commit(c3, ok.batch).code, 'FORBIDDEN', 'người nhập không tự ghi lô nhạy cảm');
-  assert.equal(c3.write('import.submit', { import_batch_id: ok.batch }).ok, true);
-  const cm = commit(c, ok.batch);
-  assert.equal(cm.ok, true, JSON.stringify(cm));
-  assert.equal(cm.data.status, 'COMMITTED', JSON.stringify(cm.data.errors));
-  const tf = env.rows('UtilityTariffs')[0];
-  assert.equal(tf.status, 'APPROVED');
-  assert.equal(tf.created_by, uid('U-C3'));
-  assert.equal(tf.approved_by, env.rows('Users').find((u) => u.is_system_owner).user_id);
-  assert.equal(tf.unit_price, 2000);
-  const ex = c3.call('export.xlsx', { template_key: 'utility_tariffs' });
-  assert.equal(ex.ok, true);
-  const rows = exportRows(ex);
-  assert.equal(rows[0].values.status, 'APPROVED');
-  const same = preview(c3, 'utility_tariffs', rows);
-  assert.equal(same.data.status, 'READY', JSON.stringify(same.data.errors));
-  assert.equal(same.data.update_count, 0);
-  rows[0].values.unit_price = 2100;
-  assert.deepEqual(errsAt(preview(c3, 'utility_tariffs', rows), 'utility_tariffs', 3), ['tariff_id:STATUS_INVALID']);
+test('mẫu đồng hồ + chỉ số (meters) và biểu giá (utility_tariffs) không còn: tải mẫu, xuất, nhập đều báo sai mẫu', () => {
+  const { c, c3, dn } = setup();
+  for (const k of ['meters', 'utility_tariffs']) {
+    for (const cl of [c, c3, dn]) {
+      const t = cl.call('import.template', { template_key: k });
+      assert.equal(t.ok, false, k);
+      assert.notEqual(t.code, 'INTERNAL_ERROR', JSON.stringify(t));
+    }
+    const p = preview(c3, k, [row(k, 3, { name_vi: 'X' })]);
+    assert.equal(p.ok, false, k);
+    assert.notEqual(p.code, 'INTERNAL_ERROR', JSON.stringify(p));
+  }
+  assert.equal(ok3(c3.call('import.template', { template_key: 'circuits' })).data.sheets[0].name, 'panels', 'mẫu lộ điện giữ nguyên');
 });
 
 test('lộ điện: KT nhập tủ (nối thiết bị), lộ, phụ tải, bản vẽ (khóa dòng) → gửi duyệt → C3 ghi; truy đường cấp OK; bản vẽ chờ duyệt do KT tải; lỗi theo dòng', () => {

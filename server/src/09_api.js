@@ -134,7 +134,6 @@ var HANDLERS_ = {
   // Đợt 3: Điện nước, Lộ điện, Báo cáo
   'utility.view': function (ctx) { return utilityView_(ctx); },
   'meter.edit': function (ctx) { return meterEdit_(ctx); },
-  'meter.tolerance.set': function (ctx) { return meterToleranceSet_(ctx); },
   'archive.view': function (ctx) { return archiveView_(ctx); },
   'archive.start': function (ctx) { return archiveStart_(ctx); },
   'archive.step': function (ctx) { return archiveStep_(ctx); },

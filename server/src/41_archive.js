@@ -1,27 +1,23 @@
 /* 41_archive: Lưu trữ theo năm (d4.27, người dùng yêu cầu 04/11/2026 "làm lưu trữ theo năm").
  *
  * Mục đích: bảng phát sinh hằng ngày không phình mãi → app không chậm dần. Chỉ CHUYỂN (chép sang tệp lưu trữ rồi mới xóa khỏi bảng chính)
- * dữ liệu cũ hơn ngày 01/01 của năm sau năm chọn; GIỮ NGUYÊN danh mục, thiết bị, đồng hồ, tủ/lộ, tem QR, kế hoạch, hợp đồng, kiểm định,
+ * dữ liệu cũ hơn ngày 01/01 của năm sau năm chọn; GIỮ NGUYÊN danh mục, thiết bị, tủ/lộ, tem QR, kế hoạch, hợp đồng, kiểm định,
  * phiếu bảo trì/sửa chữa (lý lịch máy). Không đổi dataset_epoch, không đụng phiên đăng nhập.
  *
- * Chuyển:
- *  - MeterReadings: chỉ số có measured_at < mốc; GIỮ lần đọc hợp lệ mới nhất trước mốc của từng đồng hồ và từng giai đoạn (mốc tính tiếp,
- *    kiểm số nhỏ hơn số trước) và chỉ số "Cần xem lại" chưa xử lý.
- *  - Documents: dòng ảnh chỉ số (entity_type METER_READING) của chỉ số đã chuyển (tệp ảnh vẫn ở Drive, tệp lưu trữ giữ mã tệp).
- *  - AuditLogs (occurred_at < mốc), Operations đã xong (received_at < mốc, không PREPARED), ImportRows của lô đã xong (COMMITTED/FAILED)
- *    nhập trước mốc.
- * Tệp lưu trữ: một Google Sheets mỗi năm "<tiền tố>LuuTru_<năm>" trong thư mục Backups/LuuTru (riêng tư): sheet Thông tin, Tổng kết
- * (tiêu thụ từng tháng mỗi đồng hồ), Cân bằng (tổng – nhánh từng tháng), rồi mỗi bảng đã chuyển một sheet (tiêu đề = tên cột).
+ * Chuyển: AuditLogs (occurred_at < mốc), Operations đã xong (received_at < mốc, không PREPARED), ImportRows của lô đã xong
+ * (COMMITTED/FAILED) nhập trước mốc. (d4.46 — Tách điện nước – Phiên 2: bỏ bước tổng kết/cân bằng điện nước, chuyển chỉ số đồng hồ và
+ * dòng ảnh chỉ số; điện nước chuyển sang app Checksheet.)
+ * Tệp lưu trữ: một Google Sheets mỗi năm "<tiền tố>LuuTru_<năm>" trong thư mục Backups/LuuTru (riêng tư): sheet Thông tin, rồi mỗi bảng
+ * đã chuyển một sheet (tiêu đề = tên cột).
  *
- * Chạy theo bước (client gọi archive.step tới khi xong; lease ScriptProperties chống chạy chồng): BACKUP (sao lưu phải VERIFIED) →
- * SUMMARY → READINGS → PHOTOS → AUDIT → OPERATIONS → IMPORT_ROWS → DONE. Mỗi bước chép trước, xóa sau (trong khóa ghi); chạy lại sau sự cố
- * không chép trùng (bỏ dòng đã có theo mã). Xóa bằng deleteRows từng khối liền nhau từ dưới lên (người đọc cùng lúc không thấy bảng trống).
- * Chỉ chọn được năm đã kết thúc từ 01/02 năm sau (báo cáo tháng 12 và mục Chờ bạn xử lý của tháng 12 đã qua). Sau khi lưu trữ, báo cáo
- * Điện nước các tháng của năm đó trong app không còn số (xem trong tệp lưu trữ; báo cáo đã "Lưu" vẫn xem được).
+ * Chạy theo bước (client gọi archive.step tới khi xong; lease ScriptProperties chống chạy chồng): BACKUP (sao lưu phải VERIFIED, tạo tệp
+ * lưu trữ) → AUDIT → OPERATIONS → IMPORT_ROWS → DONE. Mỗi bước chép trước, xóa sau (trong khóa ghi); chạy lại sau sự cố không chép trùng
+ * (bỏ dòng đã có theo mã). Xóa bằng deleteRows từng khối liền nhau từ dưới lên (người đọc cùng lúc không thấy bảng trống).
+ * Chỉ chọn được năm đã kết thúc từ 01/02 năm sau.
  */
 
-var ARCHIVE_PHASES_ = ['BACKUP', 'SUMMARY', 'READINGS', 'PHOTOS', 'AUDIT', 'OPERATIONS', 'IMPORT_ROWS', 'DONE'];
-var ARCHIVE_TABLE_OF_ = { READINGS: 'MeterReadings', PHOTOS: 'Documents', AUDIT: 'AuditLogs', OPERATIONS: 'Operations', IMPORT_ROWS: 'ImportRows' };
+var ARCHIVE_PHASES_ = ['BACKUP', 'AUDIT', 'OPERATIONS', 'IMPORT_ROWS', 'DONE'];
+var ARCHIVE_TABLE_OF_ = { AUDIT: 'AuditLogs', OPERATIONS: 'Operations', IMPORT_ROWS: 'ImportRows' };
 var ARCHIVE_CHUNK_ = 20000;
 var ARCHIVE_LEASE_PROP_ = 'ARCHIVE_LEASE';
 var ARCHIVE_LEASE_MS_ = 6 * 60000;
@@ -58,33 +54,12 @@ function arcSaveRun_(run) {
 }
 
 /**
- * Chọn dòng cần chuyển của từng bảng (không ghi gì). readingsGone: tập reading_id đã chuyển/sẽ chuyển (cho PHOTOS).
+ * Chọn dòng cần chuyển của từng bảng (không ghi gì). ctx.batchesDone: lô nhập đã xong trước mốc (cho IMPORT_ROWS).
  * Trả {move: [chỉ số dòng trong t.rows], keep: số dòng giữ lại trước mốc}
  */
 function arcSelect_(phase, t, cutoff, ctx) {
   var move = [], keepOld = 0;
-  if (phase === 'READINGS') {
-    var cM = t.col('meter_id'), cS = t.col('meter_segment_id'), cT = t.col('measured_at'), cSt = t.col('status'), cId = t.col('reading_id');
-    var latest = {};
-    t.rows.forEach(function (r, i) {
-      var at = arcStr_(r[cT]);
-      if (!(at < cutoff) || String(r[cSt]) !== 'VALID') return;
-      [String(r[cM]), String(r[cM]) + '|' + String(r[cS])].forEach(function (k) { if (!latest[k] || at >= latest[k].at) latest[k] = { at: at, i: i }; });
-    });
-    var keepIdx = {};
-    Object.keys(latest).forEach(function (k) { keepIdx[latest[k].i] = true; });
-    t.rows.forEach(function (r, i) {
-      if (!(arcStr_(r[cT]) < cutoff) || !arcStr_(r[cId])) return;
-      if (keepIdx[i] || String(r[cSt]) === 'NEEDS_REVIEW') { keepOld++; return; }
-      move.push(i);
-    });
-  } else if (phase === 'PHOTOS') {
-    var cE = t.col('entity_type'), cEid = t.col('entity_id');
-    t.rows.forEach(function (r, i) {
-      if (String(r[cE]) !== 'METER_READING') return;
-      if (ctx.readingsGone[String(r[cEid])]) move.push(i);
-    });
-  } else if (phase === 'AUDIT') {
+  if (phase === 'AUDIT') {
     var cA = t.col('occurred_at');
     t.rows.forEach(function (r, i) { if (arcStr_(r[cA]) && arcStr_(r[cA]) < cutoff) move.push(i); });
   } else if (phase === 'OPERATIONS') {
@@ -102,32 +77,21 @@ function arcSelect_(phase, t, cutoff, ctx) {
   return { move: move, keep: keepOld };
 }
 
-/** Bối cảnh chọn dòng: chỉ số đã/sẽ chuyển (ảnh theo chỉ số), lô nhập đã xong trước mốc */
-function arcContext_(cutoff, plannedReadings) {
-  var gone = {};
-  if (plannedReadings) plannedReadings.forEach(function (id) { gone[id] = true; });
-  else {
-    // Sau bước READINGS: ảnh của chỉ số không còn trong bảng chính
-    var t = arcRead_('MeterReadings'), cId = t.col('reading_id'), have = {};
-    t.rows.forEach(function (r) { have[arcStr_(r[cId])] = true; });
-    readRows_('Documents').forEach(function (d) { if (d.entity_type === 'METER_READING' && !have[d.entity_id]) gone[d.entity_id] = true; });
-  }
+/** Bối cảnh chọn dòng: lô nhập đã xong trước mốc */
+function arcContext_(cutoff) {
   var done = {};
   readRows_('ImportBatches').forEach(function (b) {
     if ((b.status === 'COMMITTED' || b.status === 'FAILED') && arcStr_(b.imported_at) && arcStr_(b.imported_at) < cutoff) done[b.import_batch_id] = true;
   });
-  return { readingsGone: gone, batchesDone: done };
+  return { batchesDone: done };
 }
 
-/** Số dòng sẽ chuyển của một năm (xem trước): {MeterReadings, Documents, AuditLogs, Operations, ImportRows, readings_kept} */
+/** Số dòng sẽ chuyển của một năm (xem trước): {AuditLogs, Operations, ImportRows} */
 function arcPlanCounts_(year) {
   var cutoff = arcCutoff_(year);
-  var tr = arcRead_('MeterReadings');
-  var sr = arcSelect_('READINGS', tr, cutoff, null);
-  var cId = tr.col('reading_id');
-  var ctx = arcContext_(cutoff, sr.move.map(function (i) { return arcStr_(tr.rows[i][cId]); }));
-  var out = { MeterReadings: sr.move.length, readings_kept: sr.keep };
-  ['PHOTOS', 'AUDIT', 'OPERATIONS', 'IMPORT_ROWS'].forEach(function (ph) {
+  var ctx = arcContext_(cutoff);
+  var out = {};
+  ['AUDIT', 'OPERATIONS', 'IMPORT_ROWS'].forEach(function (ph) {
     out[ARCHIVE_TABLE_OF_[ph]] = arcSelect_(ph, arcRead_(ARCHIVE_TABLE_OF_[ph]), cutoff, ctx).move.length;
   });
   return out;
@@ -191,7 +155,7 @@ function arcMoveTable_(run, phase, ss) {
   return withWriteLock_(function () {
     dbReset_();
     var t = arcRead_(name);
-    var ctx = phase === 'PHOTOS' || phase === 'IMPORT_ROWS' ? arcContext_(run.cutoff, null) : null;
+    var ctx = phase === 'IMPORT_ROWS' ? arcContext_(run.cutoff) : null;
     var sel = arcSelect_(phase, t, run.cutoff, ctx).move;
     if (!sel.length) return { moved: 0, more: false };
     var part = sel.slice(0, ARCHIVE_CHUNK_);
@@ -209,51 +173,6 @@ function arcMoveTable_(run, phase, ss) {
   });
 }
 
-/** Sheet Tổng kết (tiêu thụ từng tháng mỗi đồng hồ) + Cân bằng (tổng – nhánh từng tháng) của năm, tính trước khi chuyển chỉ số */
-function arcSummary_(run, ss) {
-  var year = run.year, W = windowHours_(), nowMs = now_().getTime();
-  var d = utilityData_();
-  var meters = d.meters.slice().sort(function (a, b) { return UTILITY_TYPES_.indexOf(a.utility_type) - UTILITY_TYPES_.indexOf(b.utility_type) || String(a.meter_code).localeCompare(String(b.meter_code)); });
-  var byId = {};
-  meters.forEach(function (m) { byId[m.meter_id] = m; });
-  var months = [];
-  for (var mo = 1; mo <= 12; mo++) {
-    var a = year + '-' + (mo < 10 ? '0' : '') + mo + '-01';
-    months.push([a, addDaysIso_((mo === 12 ? (year + 1) + '-01' : year + '-' + (mo + 1 < 10 ? '0' : '') + (mo + 1)) + '-01', -1)]);
-  }
-  var lb = function (k) { var x = LABELS[k] || [k, k]; return x[0] + ' · ' + x[1]; };
-  var mh = months.map(function (p, i) { return 'T' + (i + 1); });
-  var s1 = arcSheet_(ss, 'Tổng kết · 总结', null);
-  if (s1.getLastRow() === 0) {
-    var rows = [[lb('ut.meter_code'), lb('ut.meters'), lb('col.type'), lb('ut.parent_meter'), 'Đơn vị · 单位'].concat(mh).concat(['Cả năm · 全年'])];
-    meters.forEach(function (m) {
-      var r = [m.meter_code, [m.name_vi, m.name_zh].filter(Boolean).join(' · '), lb('utility_type.' + m.utility_type), m.parent_meter_id && byId[m.parent_meter_id] ? byId[m.parent_meter_id].meter_code : '', m.unit || UTILITY_UNIT_[m.utility_type]];
-      var any = false;
-      months.forEach(function (p) { var x = meterPeriod_(d, m, p[0], p[1], W, nowMs); if (x.status !== 'NO_READING') any = true; r.push(x.status === 'OK' ? x.consumption : (x.status === 'NO_READING' ? '' : '—')); });
-      var y = meterPeriod_(d, m, year + '-01-01', year + '-12-31', W, nowMs);
-      r.push(y.status === 'OK' ? y.consumption : (y.status === 'NO_READING' ? '' : '—'));
-      if (any || y.status !== 'NO_READING') rows.push(r);
-    });
-    rows.push([]);
-    rows.push(['— = thiếu số đo đầu/cuối kỳ (không nội suy) · 缺期初/期末读数（不插值）']);
-    arcWrite_(s1, rows);
-  }
-  var s2 = arcSheet_(ss, 'Cân bằng · 平衡', null);
-  if (s2.getLastRow() === 0) {
-    var cfg = lossTolCfg_();
-    var per = months.map(function (p) { return meterBalance_(d, meters, p[0], p[1], W, nowMs, cfg); });
-    var yr = meterBalance_(d, meters, year + '-01-01', year + '-12-31', W, nowMs, cfg);
-    var rows2 = [[lb('bal.col.main'), lb('ut.meters'), lb('col.type'), 'Số nhánh · 分表数', lb('bal.col.tol')].concat(mh).concat(['Cả năm · 全年'])];
-    var cell = function (r) { return !r ? '' : (r.pct === null || r.pct === undefined ? lab_('balance_status.' + r.status) : r.pct + ' %' + (r.status === 'OK' ? '' : ' (' + lab_('balance_status.' + r.status).split(' · ')[0] + ')')); };
-    yr.forEach(function (b) {
-      rows2.push([new Array(b.level * 2 + 1).join(' ') + b.meter_code, [b.name_vi, b.name_zh].filter(Boolean).join(' · '), lb('utility_type.' + b.utility_type), b.children_n, b.tol + ' %']
-        .concat(per.map(function (list) { return cell(list.filter(function (x) { return x.meter_id === b.meter_id; })[0]); })).concat([cell(b)]));
-    });
-    if (!yr.length) rows2.push([lab_('bal.tol_none')]);
-    arcWrite_(s2, rows2);
-  }
-}
-
 /** Chạy tiếp lượt lưu trữ đang dở trong ngân sách thời gian */
 function arcAdvance_(budgetMs) {
   var run = arcRun_();
@@ -263,6 +182,8 @@ function arcAdvance_(budgetMs) {
   if (lease > now) return run; // đang chạy ở lượt khác
   setProp_(ARCHIVE_LEASE_PROP_, String(now + ARCHIVE_LEASE_MS_));
   var t0 = Date.now();
+  // Lượt dở từ bản cũ (≤ d4.45) đang ở bước điện nước đã bỏ (SUMMARY, READINGS, PHOTOS): đi tiếp từ bước nhật ký
+  if (ARCHIVE_PHASES_.indexOf(run.phase) < 0) run.phase = 'AUDIT';
   try {
     while (run.phase !== 'DONE' && run.phase !== 'FAILED' && Date.now() - t0 < budgetMs) {
       if (run.phase === 'BACKUP') {
@@ -274,10 +195,7 @@ function arcAdvance_(budgetMs) {
           DriveApp.getFileById(ss.getId()).moveTo(arcFolder_());
           run.file_id = ss.getId();
         }
-        run.phase = 'SUMMARY';
-      } else if (run.phase === 'SUMMARY') {
-        arcSummary_(run, SpreadsheetApp.openById(run.file_id));
-        run.phase = 'READINGS';
+        run.phase = 'AUDIT';
       } else if (run.phase === 'DONE') {
         break;
       } else {

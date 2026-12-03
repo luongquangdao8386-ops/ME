@@ -105,7 +105,7 @@ test('feed.isoEvidence: mã kết nối riêng FEED_KEY_ISO (adminCreateFeedKeyI
   assert.equal(feed(env, key).code, 'SYSTEM_MAINTENANCE');
 });
 
-test('feed.isoEvidence: ngày có hồ sơ theo bảng ánh xạ mặc định — thiết bị, phiếu BT theo mã checklist (không mã → 03-03), sự cố 04-01/02/03, kiểm định, hiệu chuẩn, dịch vụ HĐ, vật tư, chỉ số, báo cáo đã lưu; không trả gì khác', () => {
+test('feed.isoEvidence: ngày có hồ sơ theo bảng ánh xạ mặc định — thiết bị, phiếu BT theo mã checklist (không mã → 03-03), sự cố 04-01/02/03, kiểm định, hiệu chuẩn, dịch vụ HĐ, vật tư, báo cáo đã lưu; không trả gì khác (chỉ số điện nước bỏ từ d4.46)', () => {
   const ctx = setup();
   const { env, c, c3, eq, key } = ctx;
   const today = env.g.todayVN_();
@@ -136,7 +136,7 @@ test('feed.isoEvidence: ngày có hồ sơ theo bảng ánh xạ mặc định �
   }
   // Vật tư
   ok(c.write('material.create', { material_id: uuid(), name_vi: 'Mỡ bôi trơn', base_unit: 'kg' }));
-  // Chỉ số điện nước
+  // Chỉ số điện nước (dữ liệu thử còn trong sheet): không còn là hồ sơ ISO từ d4.46 — điện nước chuyển sang app Checksheet
   const m = uuid();
   ok(c.write('meter.edit', { meter_id: m, name_vi: 'Điện xưởng A', utility_type: 'ELECTRICITY', multiplier: 1, reading_cycle_type: 'DAY_5', opening_value: 100, opening_at: T('2026-10-01T07:00') }));
   ok(c.write('reading.create', { reading_id: uuid(), meter_id: m, measured_at: T('2026-10-06T07:30'), cumulative_value: 250 }));
@@ -171,7 +171,7 @@ test('feed.isoEvidence: ngày có hồ sơ theo bảng ánh xạ mặc định �
   assert.deepEqual(m2['BM-CĐ-06-01'], { '2026-10-05': 1 }, 'chỉ loại Hiệu chuẩn');
   assert.deepEqual(m2['BM-CĐ-05-06'], { '2026-10-09': 1 }, 'dịch vụ đã làm; quá 400 ngày, chưa làm không tính');
   assert.equal(m2['BM-CĐ-05-01'][today], 1);
-  assert.ok(m2['BM-CĐ-08-01']['2026-10-06'] >= 1 && m2['BM-CĐ-08-01']['2026-10-01'] >= 1, 'chỉ số ban đầu + lần đọc');
+  assert.ok(!m2['BM-CĐ-08-01'], 'chỉ số điện nước không còn trong feed');
   assert.deepEqual(m2['BM-CĐ-14-01'], { [today]: 1 }, 'chỉ báo cáo bảo trì / sửa chữa đã lưu');
   assert.ok(!m2['BM-CĐ-09-09'], 'chưa có loại dụng cụ an toàn');
   // since: ngày trong khoảng → chỉ từ ngày đó; dạng sai / quá cũ → hôm nay − 400 (không báo lỗi)
@@ -185,7 +185,7 @@ test('feed.isoEvidence: ngày có hồ sơ theo bảng ánh xạ mặc định �
   assert.equal(new Set(keys).size, keys.length);
 });
 
-test('iso_form_map: C4 + PIN; nguồn sai → VALIDATION_ERROR; chuẩn hóa; xem trước (C4) với bản nháp; feed theo bảng đã lưu; checklist không mã khi bỏ dòng WO_ACCEPTED thì không tính', () => {
+test('iso_form_map: C4 + PIN; nguồn sai → VALIDATION_ERROR; nguồn đã bỏ (METER_READING) tự bỏ; chuẩn hóa; xem trước (C4) với bản nháp; feed theo bảng đã lưu; checklist không mã khi bỏ dòng WO_ACCEPTED thì không tính', () => {
   const ctx = setup();
   const { env, c, c3 } = ctx;
   doneWo(ctx, checklist(ctx));
@@ -193,11 +193,10 @@ test('iso_form_map: C4 + PIN; nguồn sai → VALIDATION_ERROR; chuẩn hóa; xe
   assert.equal(c3.write('settings.edit', { changes: { iso_form_map: {} } }, { reauth_token: c3.reauth() }).code, 'FORBIDDEN');
   assert.equal(edit({ 'BM-1': 'KHONG_CO' }).code, 'VALIDATION_ERROR');
   assert.equal(edit({ 'BM-1': 'EQUIPMENT_EDIT:x' }).code, 'VALIDATION_ERROR', 'nguồn không có tham số');
-  assert.equal(edit({ 'BM-1': 'METER_READING:GAS' }).code, 'VALIDATION_ERROR');
   assert.equal(edit({ ['B'.repeat(41)]: 'WO_ACCEPTED' }).code, 'VALIDATION_ERROR');
   assert.equal(edit(['WO_ACCEPTED']).code, 'VALIDATION_ERROR');
   const r = ok(edit({ ' BM-BT-01 ': 'wo_accepted', 'BM-DN-01': 'meter_reading: water , electricity', 'BM-X': '' }));
-  assert.deepEqual(r.data.settings.find((s) => s.key === 'iso_form_map').value, { 'BM-BT-01': 'WO_ACCEPTED', 'BM-DN-01': 'METER_READING:WATER,ELECTRICITY' });
+  assert.deepEqual(r.data.settings.find((s) => s.key === 'iso_form_map').value, { 'BM-BT-01': 'WO_ACCEPTED' }, 'dòng chỉ số điện nước (nguồn đã bỏ) tự bỏ khi lưu');
   const items = byCode(ok(feed(env, ctx.key)).data.items);
   assert.deepEqual(Object.keys(items), ['BM-BT-01'], 'chỉ mã trong bảng đã lưu');
   // Xem trước: C3 không được; C4 xem bảng đang lưu và bản nháp
@@ -205,11 +204,24 @@ test('iso_form_map: C4 + PIN; nguồn sai → VALIDATION_ERROR; chuẩn hóa; xe
   const p0 = ok(c.call('iso.feed.preview', {})).data;
   assert.equal(p0.key_set, true);
   assert.equal(p0.default_map['BM-CĐ-04-03'], 'REPAIR_COMPLETED');
+  assert.ok(!p0.default_map['BM-CĐ-08-01'], 'bảng mặc định không còn chỉ số điện nước');
+  assert.ok(!p0.sources.some((s) => s.key === 'METER_READING'));
+  assert.deepEqual(p0.retired, []);
   assert.ok(p0.sources.find((s) => s.key === 'INSPECTION').arg === 'types');
   assert.deepEqual(p0.stats.map((s) => [s.form_code, s.days, s.count]), [['BM-BT-01', 1, 1]]);
   const p1 = ok(c.call('iso.feed.preview', { map: { 'BM-TB': 'EQUIPMENT_EDIT' } })).data;
   assert.deepEqual(p1.stats.map((s) => s.form_code), ['BM-TB'], 'phiếu BT không tính khi bảng nháp không có dòng WO_ACCEPTED');
   assert.equal(c.call('iso.feed.preview', { map: { 'BM-TB': 'SAI' } }).code, 'VALIDATION_ERROR');
+  // Máy chủ cũ đã lưu dòng METER_READING: feed bỏ qua dòng đó, xem trước báo "nguồn không còn"; lưu lại thì dòng đó mất
+  env.g.withWriteLock_(() => env.g.writeSetting_('iso_form_map', { 'BM-BT-01': 'WO_ACCEPTED', 'BM-CĐ-08-01': 'METER_READING:ELECTRICITY' }, 'TEST'));
+  env.g.dbReset_();
+  assert.deepEqual(Object.keys(byCode(ok(feed(env, ctx.key)).data.items)), ['BM-BT-01']);
+  const p2 = ok(c.call('iso.feed.preview', {})).data;
+  assert.deepEqual(p2.retired, [{ code: 'BM-CĐ-08-01', value: 'METER_READING:ELECTRICITY' }]);
+  assert.deepEqual(p2.stats.map((s) => s.form_code), ['BM-BT-01']);
+  const r2 = ok(edit(p2.map));
+  assert.deepEqual(r2.data.settings.find((s) => s.key === 'iso_form_map').value, { 'BM-BT-01': 'WO_ACCEPTED' });
+  assert.deepEqual(ok(c.call('iso.feed.preview', {})).data.retired, []);
   // Bảng trống → chỉ mã của checklist
   ok(edit({}));
   assert.deepEqual(ok(feed(env, ctx.key)).data.items, []);

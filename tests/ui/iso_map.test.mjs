@@ -52,7 +52,7 @@ function setup() {
   return { env, c, tpl };
 }
 
-test('web C4: Kết nối app ISO — chưa có mã kết nối báo cách tạo; bảng mặc định 15 dòng; mã checklist có số ngày; đổi nguồn + thêm dòng → Xem trước → Lưu (PIN)', async () => {
+test('web C4: Kết nối app ISO — chưa có mã kết nối báo cách tạo; bảng mặc định 14 dòng (d4.46 bỏ chỉ số điện nước); mã checklist có số ngày; đổi nguồn + thêm dòng → Xem trước → Lưu (PIN)', async () => {
   const { env } = setup();
   const app = await openApp({ env, ...WEB });
   const { page } = app;
@@ -67,7 +67,9 @@ test('web C4: Kết nối app ISO — chưa có mã kết nối báo cách tạo
     await page.waitForSelector('.iso-map tbody tr', { timeout: 15000 });
     assert.ok((await page.getAttribute('#iso-key', 'class')).includes('warn'));
     assert.ok((await page.textContent('#iso-key')).includes('adminCreateFeedKeyIso'));
-    assert.equal(await page.locator('.iso-map tbody tr').count(), 15);
+    assert.equal(await page.locator('.iso-map tbody tr').count(), 14);
+    assert.equal(await page.locator('#iso-retired').count(), 0);
+    assert.equal(await page.locator('select[data-f="src"] option[value="METER_READING"]').count(), 0, 'không còn nguồn chỉ số điện nước');
     const row = (code) => page.locator('.iso-map tbody tr', { has: page.locator(`input[value="${code}"]`) });
     assert.equal(await row('BM-CĐ-04-03').locator('select[data-f="src"]').inputValue(), 'REPAIR_COMPLETED');
     assert.equal(await row('BM-CĐ-06-01').locator('input[data-f="arg"]').inputValue(), 'Hiệu chuẩn,校准');
@@ -96,11 +98,11 @@ test('web C4: Kết nối app ISO — chưa có mã kết nối báo cách tạo
     await page.waitForSelector('.modal .pin-input');
     await page.fill('.modal .pin-input', OWNER_PIN);
     await page.keyboard.press('Enter');
-    await page.waitForFunction(() => !document.querySelector('#iso-draft') && document.querySelectorAll('.iso-map tbody tr').length === 16, null, { timeout: 15000 });
+    await page.waitForFunction(() => !document.querySelector('#iso-draft') && document.querySelectorAll('.iso-map tbody tr').length === 15, null, { timeout: 15000 });
     const m = setting(env, 'iso_form_map');
     assert.equal(m['BM-CĐ-04-03'], 'REPAIR_DOWNTIME');
     assert.equal(m['BM-CĐ-14-02'], 'REPORT_SAVED:RPT_EQUIPMENT');
-    assert.equal(Object.keys(m).length, 16);
+    assert.equal(Object.keys(m).length, 15);
     // Có mã kết nối → báo xanh
     env.g.adminCreateFeedKeyIso();
     await page.reload();
@@ -153,4 +155,35 @@ test('iPhone C4: ô Mã biểu mẫu ISO ở mẫu checklist (giữ mã khi sử
     await app2.page.waitForTimeout(300);
     assert.equal(await app2.page.locator('a[href="#/admin/iso-map"]').count(), 0);
   } finally { await app2.close(); }
+});
+
+test('web C4: bảng ánh xạ đã lưu từ bản cũ còn dòng chỉ số điện nước (METER_READING) → dải báo "nguồn không còn", dòng đó không hiện; Lưu (PIN) thì bỏ hẳn', async () => {
+  const { env } = setup();
+  const g = env.g;
+  g.dbReset_();
+  g.withWriteLock_(() => g.writeSetting_('iso_form_map', { ...g.ISO_FORM_MAP_DEFAULT_, 'BM-CĐ-08-01': 'METER_READING' }, 'TEST'));
+  g.dbReset_();
+  const app = await openApp({ env, ...WEB });
+  const { page } = app;
+  try {
+    await login(page);
+    await go(page, '#/admin/iso-map');
+    await page.waitForSelector('#iso-retired', { timeout: 15000 });
+    const t = await page.textContent('#iso-retired');
+    assert.ok(t.includes('BM-CĐ-08-01') && t.includes('Checksheet'), t);
+    assert.equal(await page.locator('.iso-map tbody tr').count(), 14);
+    assert.equal(await page.locator('.iso-map input[value="BM-CĐ-08-01"]').count(), 0);
+    assert.ok(await noOverflow(page));
+    await page.screenshot({ path: path.join(SHOTS, 'd446-web-iso-retired.png'), fullPage: true });
+    await page.fill('#iso-reason', 'Bỏ chỉ số điện nước');
+    await page.click('#iso-save');
+    await page.waitForSelector('.modal .pin-input');
+    await page.fill('.modal .pin-input', OWNER_PIN);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !document.querySelector('#iso-retired') && document.querySelectorAll('.iso-map tbody tr').length === 14, null, { timeout: 15000 });
+    const m = setting(env, 'iso_form_map');
+    assert.ok(!('BM-CĐ-08-01' in m));
+    assert.equal(Object.keys(m).length, 14);
+    assert.deepEqual(app.consoleErrors, []);
+  } finally { await app.close(); }
 });

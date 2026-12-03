@@ -288,13 +288,13 @@ test('máy chủ cũ (chưa có mẫu nhật ký dịch vụ): trigger nền 3 g
   assert.ok(i >= 0);
   sheet.deleteRow(i + 2);
   env.g.dbReset_();
-  assert.equal(env.rows('ReportDefinitions').length, 8);
+  assert.equal(env.rows('ReportDefinitions').length, 7);
   const rev0 = env.g.readState_().map['table_rev.ReportDefinitions'];
   env.g.runBackgroundJobs();
   env.g.dbReset_();
-  assert.equal(env.rows('ReportDefinitions').length, 9);
+  assert.equal(env.rows('ReportDefinitions').length, 8);
   assert.ok(env.g.readState_().map['table_rev.ReportDefinitions'] > rev0, 'app nhận mẫu mới qua sync.changes');
   env.g.runBackgroundJobs();
   env.g.dbReset_();
-  assert.equal(env.rows('ReportDefinitions').length, 9);
+  assert.equal(env.rows('ReportDefinitions').length, 8);
 });

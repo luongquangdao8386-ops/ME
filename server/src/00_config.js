@@ -5,7 +5,7 @@
  * ===================================================================== */
 
 var APP_ID = 'ME';
-var SERVER_VERSION = '1.0.0-d4.45';
+var SERVER_VERSION = '1.0.0-d4.46';
 var API_CONTRACT_VERSION = '1.0';
 var SCHEMA_VERSION = '1.5.7';  // 1.5.0 = Đợt 1; 1.5.2 = thêm 10 sheet Đợt 2; 1.5.3 = thêm 10 sheet Đợt 3; 1.5.4 = thêm ResetRuns, ResetFiles (Đợt 4);
                                // 1.5.5 = kế hoạch năm: MaintenancePlans.plan_group_id + sheet AnnualPlans ("đợt" 5, d4.18);
@@ -26,7 +26,8 @@ var SYSTEM_USER = 'SYSTEM';
 /**
  * d4.35: bảng ánh xạ mã biểu ISO → nguồn "ngày có hồ sơ" cho cửa đọc feed.isoEvidence của app ISO (HUONG_DAN Phần K repo ISO).
  * Nguồn (42_iso_feed.js ISO_SOURCES_): EQUIPMENT_EDIT, PLAN_EDIT, ANNUAL_PLAN, WO_ACCEPTED, REPAIR_REPORTED, REPAIR_COMPLETED,
- * REPAIR_DOWNTIME, CONTRACT_SERVICE, INSPECTION[:loại], MATERIAL_EDIT, METER_READING[:ELECTRICITY|WATER], REPORT_SAVED[:mã mẫu].
+ * REPAIR_DOWNTIME, CONTRACT_SERVICE, INSPECTION[:loại], MATERIAL_EDIT, REPORT_SAVED[:mã mẫu]. (METER_READING bỏ ở d4.46 — điện nước
+ * chuyển sang app Checksheet; BM-CĐ-08-01 không còn dòng mặc định.)
  * Checklist có mã biểu riêng (BM-CĐ-03-03a…i, 07-08, 07-09) tự tính theo mã của checklist, không cần dòng ở đây.
  */
 var ISO_FORM_MAP_DEFAULT_ = {
@@ -35,7 +36,7 @@ var ISO_FORM_MAP_DEFAULT_ = {
   'BM-CĐ-03-03': 'WO_ACCEPTED',
   'BM-CĐ-04-01': 'REPAIR_REPORTED', 'BM-CĐ-04-02': 'REPAIR_COMPLETED', 'BM-CĐ-04-03': 'REPAIR_COMPLETED',
   'BM-CĐ-05-06': 'CONTRACT_SERVICE', 'BM-CĐ-06-05': 'INSPECTION',
-  'BM-CĐ-05-01': 'MATERIAL_EDIT', 'BM-CĐ-06-01': 'INSPECTION:Hiệu chuẩn,校准', 'BM-CĐ-08-01': 'METER_READING',
+  'BM-CĐ-05-01': 'MATERIAL_EDIT', 'BM-CĐ-06-01': 'INSPECTION:Hiệu chuẩn,校准',
   'BM-CĐ-09-09': 'INSPECTION:Dụng cụ an toàn,安全工器具', 'BM-CĐ-14-01': 'REPORT_SAVED:RPT_MAINTENANCE,RPT_REPAIRS'
 };
 
@@ -107,7 +108,8 @@ var SETTINGS_DEFAULTS = [
   // d4.21: mã biểu mẫu ISO in trên từng loại PDF ({loại PDF: mã}; loại = WORK_ORDER, REPAIR, EQUIPMENT, ANNUAL_MONTH hoặc mã mẫu báo cáo).
   // Sửa ở Tài khoản → Quản trị → Mã biểu mẫu trên PDF; trống thì không in
   ['pdf_form_codes', 'JSON', {}, true, 5, 'Mã biểu mẫu in trên PDF (theo loại PDF)', 'PDF表单编号（按PDF类型）'],
-  // d4.26: ngưỡng thất thoát đồng hồ tổng – nhánh (%): chung theo loại + riêng từng đồng hồ tổng; sửa bằng meter.tolerance.set, không sửa ở đây
+  // d4.26: ngưỡng thất thoát đồng hồ tổng – nhánh (%). d4.46 (Tách điện nước – Phiên 2): cân bằng và meter.tolerance.set đã bỏ, khóa chỉ còn
+  // giữ chỗ (không ai đọc/sửa) tới Phiên 3 gỡ cùng các khóa điện nước khác
   ['meter_loss_tolerance', 'JSON', { ELECTRICITY: 3, WATER: 5, meters: {} }, true, 3, 'Ngưỡng thất thoát đồng hồ tổng – nhánh (%)', '总表与分表损耗允许范围（%）'],
   // d4.35: mã biểu ISO → nguồn ngày có hồ sơ cho app ISO (feed.isoEvidence); sửa ở Tài khoản → Quản trị → Kết nối app ISO
   ['iso_form_map', 'JSON', ISO_FORM_MAP_DEFAULT_, false, 1, 'Mã biểu ISO → nguồn ngày có hồ sơ (app ISO)', 'ISO表单编号 → 记录日期来源（ISO应用）'],

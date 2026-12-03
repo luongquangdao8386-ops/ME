@@ -1,5 +1,5 @@
 /* 32_reports: Báo cáo — 1.4 §5.6, §3.7.2; phụ lục 1.5 mục 4.4.10, 4.4.11 (export.pdf), 4.5, 5.3.9, 6.9.2.
- * Mẫu tích hợp (8 mẫu, 5.3.9) và mẫu do quản trị lập (chọn tập dữ liệu và cột hiển thị; không ghi đè số tính).
+ * Mẫu tích hợp (5.3.9; d4.21 thêm nhật ký dịch vụ nhà thầu, d4.46 bỏ Điện nước) và mẫu do quản trị lập (chọn tập dữ liệu và cột hiển thị; không ghi đè số tính).
  * Báo cáo xem trực tiếp tính lại mỗi lần; báo cáo đã lưu là bản chụp (ReportRuns + tệp JSON riêng tư trên Drive),
  * mã BC-yymm-001, có QR. Số liệu theo quyền xem và quyền giá của module nguồn; bản có chi phí mang COST_VIEW.
  * Màn, Excel, PDF không có logo hay cụm nhận diện app (1.4 §3.5). PDF dựng bằng Google Docs (font Việt + Trung, 5.4.7). */
@@ -14,7 +14,9 @@ function rc_(key, type, vi, zh, o) { var c = o || {}; c.key = key; c.type = type
 
 var RPT_BUILTIN_ = [
   ['RPT_EQUIPMENT', 'EQUIPMENT', 'equipment'], ['RPT_MAINTENANCE', 'MAINTENANCE', 'maintenance'], ['RPT_REPAIRS', 'REPAIRS', 'repairs'],
-  ['RPT_MATERIALS', 'MATERIALS', 'warehouse'], ['RPT_UTILITIES', 'UTILITIES', 'utilities'], ['RPT_CIRCUITS', 'CIRCUITS', 'circuits'],
+  // Tách điện nước – Phiên 2 (d4.46): bỏ RPT_UTILITIES (điện nước chuyển sang app Checksheet); dòng mẫu cũ còn trong sheet thì không ai
+  // xem/chạy được (không còn tập dữ liệu UTILITIES), Phiên 4 xóa hẳn
+  ['RPT_MATERIALS', 'MATERIALS', 'warehouse'], ['RPT_CIRCUITS', 'CIRCUITS', 'circuits'],
   ['RPT_CONTRACTS', 'CONTRACTS', 'contracts'], ['RPT_INSPECTIONS', 'INSPECTIONS', 'inspections'],
   // d4.21: nhật ký dịch vụ nhà thầu (thay sổ BM-CĐ-05-06 phần nhật ký thực hiện); máy chủ cũ nhận mẫu qua migrateSchema hoặc trigger 3 giờ
   ['RPT_CONTRACT_SERVICES', 'CONTRACT_SERVICES', 'contracts']
@@ -106,7 +108,7 @@ function inServiceYear_(e) {
   return /^\d{4}-/.test(String(e.install_date || '')) ? String(e.install_date).slice(0, 4) : '';
 }
 
-/* ---------------- Tập dữ liệu (8 mẫu tích hợp) ---------------- */
+/* ---------------- Tập dữ liệu (mẫu tích hợp) ---------------- */
 
 var REPORT_DATASETS_ = {
   EQUIPMENT: {
@@ -303,58 +305,6 @@ var REPORT_DATASETS_ = {
         summary: [sumItem_('Số dòng', '行数', rows.length), sumItem_('Số vật tư', '物料种类', Object.keys(matsN).length)],
         chart: null,
         notes: ['rpt.note.warehouse'].concat(cost ? ['rpt.note.manual_cost'] : [])
-      };
-    }
-  },
-  UTILITIES: {
-    module: 'utilities', view: 'utility.view', chart: 'LINE', filters: ['period_type', 'date', 'from', 'to', 'location_id', 'utility_type', 'meter_id'], dot: 3,
-    columns: [
-      rc_('meter_code', 'code', 'Mã đồng hồ', '表号'), rc_('name', 'bi', 'Đồng hồ', '计量表'),
-      rc_('utility_type', 'enum', 'Loại', '类型', { enumKey: 'utility_type' }), rc_('location', 'text', 'Khu vực', '区域'),
-      rc_('opening_value', 'num', 'Chỉ số trước', '前次读数'), rc_('opening_at', 'time', 'Đọc lúc', '读取时间'),
-      rc_('closing_value', 'num', 'Chỉ số mới', '本次读数'), rc_('closing_at', 'time', 'Đọc lúc', '读取时间'),
-      rc_('multiplier', 'num', 'Hệ số', '倍率'), rc_('consumption', 'num', 'Tiêu thụ', '用量'), rc_('unit', 'code', 'Đơn vị', '单位'),
-      rc_('status', 'enum', 'Trạng thái', '状态', { enumKey: 'utility_status' }),
-      rc_('cost', 'money', 'Chi phí', '费用', { cost: true, cur: 'currency' })
-    ],
-    build: function (ctx, f, L, cost) {
-      // d4.26: lọc một đồng hồ (meter_id) + cân bằng tổng – nhánh
-      var sf = {};
-      Object.keys(f).forEach(function (k) { sf[k] = f[k]; });
-      if (f.meter_id) sf.meter_ids = [f.meter_id];
-      var s = utilitySummary_(ctx, sf, { cost: cost && can_(ctx, 'tariff.view', { module: 'utilities' }), daily: true, balance: true });
-      var rows = s.rows.filter(function (r) { return r.status !== 'NO_READING'; }).map(function (r) {
-        var o = {
-          meter_code: r.meter_code, name_vi: r.name_vi, name_zh: r.name_zh, utility_type: r.utility_type, location: rptLoc_(L, r.location_id),
-          opening_value: r.opening_value === null ? '' : r.opening_value, opening_at: r.opening_at || '', closing_value: r.closing_value === null ? '' : r.closing_value,
-          closing_at: r.closing_at || '', multiplier: r.multiplier, consumption: r.consumption === null ? '' : r.consumption, unit: r.unit,
-          status: r.status, missing_side: r.missing_side || '', in_total: r.in_total
-        };
-        if (s.cost_visible) { o.cost = r.cost === undefined ? '' : r.cost; o.currency = r.currency || ''; }
-        return o;
-      });
-      var summary = [];
-      Object.keys(s.totals).forEach(function (ut) {
-        var t = s.totals[ut];
-        // Chưa đồng hồ nào đủ số trong kỳ: không ghi 0 (số giả), ghi lý do — kỳ chưa kết thúc hoặc chưa đủ số liệu
-        var none = !t.ok;
-        summary.push(sumItem_('', '', none ? null : t.consumption, { enumKey: 'utility_type', enum: ut, unit: t.unit, partial: !none && t.partial, missing: t.missing,
-          na_key: none ? (t.open ? 'utility_status.OPEN_PERIOD' : 'ut.no_valid') : undefined }));
-        if (s.cost_visible) Object.keys(t.cost || {}).forEach(function (cur) { summary.push(sumItem_('Chi phí', '费用', t.cost[cur], { enumKey: 'utility_type', enum: ut, currency: cur, money: true })); });
-      });
-      return {
-        rows: rows, summary: summary,
-        chart: { type: 'LINE', line: s.chart.line, by_location: s.chart.by_location.map(function (x) { return { location: rptLoc_(L, x.location_id), utility_type: x.utility_type, consumption: x.consumption }; }) },
-        notes: ['rpt.note.utility_rule'].concat(Object.keys(s.totals).some(function (k) { return s.totals[k].partial; }) ? ['ut.partial'] : []),
-        period: { period_type: s.period_type, period_start: s.period_start, period_end: s.period_end, window_hours: s.window_hours },
-        daily: s.daily || null,
-        balance: s.balance || [],
-        balance_daily: s.balance_daily || null,
-        meter: f.meter_id ? (function () {
-          var m = findOne_('Meters', 'meter_id', f.meter_id);
-          return m ? { meter_id: m.meter_id, meter_code: m.meter_code, name_vi: m.name_vi || '', name_zh: m.name_zh || '', utility_type: m.utility_type } : null;
-        })() : null,
-        cost_visible: s.cost_visible
       };
     }
   },
@@ -630,9 +580,7 @@ function reportFilters_(ds, f) {
     var v = f[k];
     if (v === undefined || v === null || v === '') return;
     if (k === 'from' || k === 'to' || k === 'date') { if (!isDateStr_(v)) errs.push(fieldError_('filters.' + k, 'INVALID_DATE')); else out[k] = v; return; }
-    if (k === 'location_id' || k === 'panel_id' || k === 'meter_id') { if (!isUuidV4_(v)) errs.push(fieldError_('filters.' + k, 'ID_INVALID')); else out[k] = v; return; }
-    if (k === 'period_type') { if (PERIOD_TYPES_.indexOf(v) < 0) errs.push(fieldError_('filters.' + k, 'INVALID_VALUE')); else out[k] = v; return; }
-    if (k === 'utility_type') { if (UTILITY_TYPES_.indexOf(v) < 0) errs.push(fieldError_('filters.' + k, 'INVALID_VALUE')); else out[k] = v; return; }
+    if (k === 'location_id' || k === 'panel_id') { if (!isUuidV4_(v)) errs.push(fieldError_('filters.' + k, 'ID_INVALID')); else out[k] = v; return; }
     if (k === 'due') { if (['ALL', 'DUE40', 'OVERDUE'].indexOf(v) < 0) errs.push(fieldError_('filters.' + k, 'INVALID_VALUE')); else out[k] = v; return; }
     out[k] = String(v).slice(0, 40);
   });
@@ -654,7 +602,6 @@ function reportCompute_(ctx, def, filters) {
   var cost = canViewCost_(ctx, ds.module);
   var L = rptLook_();
   var res = ds.build(ctx, f, L, cost);
-  if (ds.module === 'utilities') cost = !!res.cost_visible;
   var vis = Array.isArray(def.visible_columns) && def.visible_columns.length ? def.visible_columns : null;
   var cols = (vis ? vis.map(function (k) { return ds.columns.filter(function (c) { return c.key === k; })[0]; }).filter(Boolean) : ds.columns)
     .filter(function (c) { return !c.cost || cost; });
@@ -664,11 +611,9 @@ function reportCompute_(ctx, def, filters) {
     if (c.type === 'bi') { keys[c.key + '_vi'] = true; keys[c.key + '_zh'] = true; }
     if (c.cur) keys[c.cur] = true;
   });
-  if (ds.module === 'utilities') keys.utility_type = true; // PDF/bản xem trước chia trang theo loại dù mẫu ẩn cột Loại (d4.22)
   var rows = res.rows.map(function (r) { var o = {}; Object.keys(r).forEach(function (k) { if (keys[k]) o[k] = r[k]; }); return o; });
   var chartType = def.chart_type && def.chart_type !== 'AUTO' ? def.chart_type : ds.chart;
   var st = readState_();
-  if (ds.module === 'utilities' && res.period) f.window_hours = res.period.window_hours;
   return {
     definition: { report_definition_id: def.report_definition_id, code: def.code, dataset: def.dataset, builtin: !!def.builtin, chart_type: chartType },
     title_vi: def.title_vi, title_zh: def.title_zh,
@@ -676,9 +621,7 @@ function reportCompute_(ctx, def, filters) {
     rows: rows.slice(0, REPORT_ROW_MAX_), total_rows: rows.length, truncated: rows.length > REPORT_ROW_MAX_,
     summary: (res.summary || []).filter(function (s) { return !s.money || cost; }),
     chart: chartType === 'NONE' ? null : (res.chart || null),
-    notes: res.notes || [], period: res.period || null, filters: f,
-    daily: res.daily || null,
-    balance: res.balance || null, balance_daily: res.balance_daily || null, meter: res.meter || null,
+    notes: res.notes || [], filters: f,
     generated_at: isoVN_(now_()), generated_by_name: (userDirectory_()[ctx.user.user_id] || {}).display_name || '',
     source_revision: Number(stateGet_(st, 'sync_revision', 0)),
     cost_visible: !!cost, cost_hidden: !cost && ds.columns.some(function (c) { return c.cost; }),
@@ -697,7 +640,7 @@ function reportRun_(ctx) {
 
 /**
  * report.save {report_run_id, report_definition_id | code, filters}: chạy lại ở máy chủ rồi lưu bản chụp: tệp JSON riêng tư
- * (Documents REPORT_FILE, MODULE_VIEW hoặc COST_VIEW), dòng ReportRuns (BC-yymm-001), QR. Lưu giá trị W (điện nước).
+ * (Documents REPORT_FILE, MODULE_VIEW hoặc COST_VIEW), dòng ReportRuns (BC-yymm-001), QR.
  */
 function reportSave_(ctx) {
   var p = ctx.req.payload || {};
@@ -761,7 +704,8 @@ function reportSave_(ctx) {
 function reportRunOrThrow_(ctx, id) {
   if (!isUuidV4_(id)) throw validationError_([fieldError_('report_run_id', 'ID_INVALID')]);
   var run = findOne_('ReportRuns', 'report_run_id', id);
-  if (!run || run.archived_at) throw apiError_('NOT_FOUND');
+  // Bản lưu của tập dữ liệu đã bỏ (d4.46: Điện nước) coi như không còn
+  if (!run || run.archived_at || !REPORT_DATASETS_[run.dataset]) throw apiError_('NOT_FOUND');
   if (!reportRunVisible_(ctx, run, {})) throw apiError_('FORBIDDEN');
   return run;
 }
@@ -803,10 +747,7 @@ function reportExport_(ctx) {
   var out = { format: p.format, report: data, logo_rev: reportLogoRev_() };
   if (p.format === 'PDF') {
     if (data.rows.length > REPORT_PDF_ROW_MAX_) throw validationError_([fieldError_('format', 'PDF_TOO_MANY_ROWS')]);
-    // Ảnh biểu đồ app vẽ (PNG) gửi kèm cho báo cáo Điện nước: {ELECTRICITY, WATER}; ảnh sai bỏ qua (PDF vẫn dựng)
-    var charts = {};
-    if (p.charts && typeof p.charts === 'object') UTILITY_TYPES_.forEach(function (k) { var b = reportChartBlob_(p.charts[k]); if (b) charts[k] = b; });
-    var pdf = reportPdf_(data, { charts: charts });
+    var pdf = reportPdf_(data);
     out = { format: 'PDF', file_name: pdfFileName_(data), mime_type: 'application/pdf', content_b64: b64_(pdf), size_bytes: pdf.length };
   }
   withWriteLock_(function () {
@@ -950,13 +891,9 @@ function pdfFileName_(data) {
 function reportFilterLines_(data) {
   var f = data.filters || {};
   var lines = [];
-  if (data.period) lines.push(lab_('rpt.period') + ': ' + fmtDateVN_(data.period.period_start) + ' – ' + fmtDateVN_(data.period.period_end) + ' (' + lab_('period.' + data.period.period_type) + ')');
-  else if (f.from || f.to) lines.push(lab_('rpt.period') + ': ' + (f.from ? fmtDateVN_(f.from) : '…') + ' – ' + (f.to ? fmtDateVN_(f.to) : '…'));
+  if (f.from || f.to) lines.push(lab_('rpt.period') + ': ' + (f.from ? fmtDateVN_(f.from) : '…') + ' – ' + (f.to ? fmtDateVN_(f.to) : '…'));
   if (f.location_id) { var l = findOne_('Locations', 'location_id', f.location_id); if (l) lines.push(lab_('field.location') + ': ' + l.location_code + ' · ' + (l.name_vi || l.name_zh)); }
   if (f.status) lines.push(lab_('col.status') + ': ' + f.status);
-  if (f.utility_type) lines.push(lab_('utility_type.' + f.utility_type));
-  if (f.meter_id && data.meter) lines.push(lab_('ut.meters') + ': ' + data.meter.meter_code + (data.meter.name_vi ? ' · ' + data.meter.name_vi : ''));
-  if (f.window_hours) lines.push(lab_('ut.window_note', { W: f.window_hours }));
   return lines;
 }
 

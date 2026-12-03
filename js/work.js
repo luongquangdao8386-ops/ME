@@ -232,8 +232,7 @@ export async function pendingForMe() {
 export function pendingPanelHtml(items) {
   if (!items.length) return '';
   const label = { WO: 'wk.pending.wo', REPAIR: 'wk.pending.repair', MATREQ: 'wk.pending.matreq', DRAWING: 'wk.pending.drawing',
-    ANNUAL: 'wk.pending.annual', ANNUAL_RET: 'wk.pending.annual_returned', ANNUAL_TODO: 'wk.pending.annual_todo',
-    BALANCE_OVER: 'bal.pending_over', BALANCE_UNDER: 'bal.pending_under' };
+    ANNUAL: 'wk.pending.annual', ANNUAL_RET: 'wk.pending.annual_returned', ANNUAL_TODO: 'wk.pending.annual_todo' };
   return `<section class="card pending-me"><div class="card-head"><h2>${bi('wk.pending_me')} <span class="badge t-amber">${items.length}</span></h2></div>
     <ul class="list">${items.slice(0, 8).map((x) => `<li><a class="link-row row" href="#${esc(x.href)}"><span class="code">${esc(x.code)}</span><span>${bi(label[x.kind])}</span>${x.sub ? `<span class="muted small">${esc(x.sub)}</span>` : ''}</a></li>`).join('')}</ul>
     ${items.length > 8 ? `<p class="muted small">${bi('wk.pending_more', { N: items.length - 8 })}</p>` : ''}</section>`;

@@ -1,6 +1,8 @@
 // Kết nối app ISO (d4.35): bảng mã biểu ISO → nguồn "ngày có hồ sơ" (Settings iso_form_map) mà app ISO đọc qua feed.isoEvidence;
 // xem trước số ngày có hồ sơ 400 ngày gần nhất của từng mã (đúng như app ISO sẽ nhận); mã biểu của mẫu checklist (tự tính).
 // Chỉ Quản trị (settings.edit + iso.feed.preview). Mã kết nối tạo trong trình soạn Apps Script (adminCreateFeedKeyIso), không hiện trong app.
+// d4.46 (Tách điện nước – Phiên 2): nguồn "Chỉ số điện nước" (METER_READING) đã bỏ — dòng đang lưu còn nguồn này hiện ở dải báo
+// "nguồn không còn dùng", không vào bảng; bấm Lưu là bỏ hẳn (máy chủ mới cũng tự bỏ).
 import { api, bi, biText, esc, fmtDate, fmtNumber, resMsg } from '../core.js';
 import { $, $$, ICON, dialog, toast } from '../ui.js';
 import { writeWithPin, busy } from '../form.js';
@@ -17,6 +19,8 @@ const splitVal = (v) => {
 };
 const joinVal = (src, arg) => (arg ? `${src}:${arg}` : src);
 const rowsOf = (map) => Object.entries(map || {}).map(([code, v]) => ({ code, ...splitVal(v) }));
+const RETIRED_SRC = ['METER_READING'];
+const isRetired = (row) => RETIRED_SRC.includes(String(row.src || '').trim().toUpperCase());
 
 function statText(s) {
   if (!s) return `<span class="muted">${bi('iso.stat_none')}</span>`;
@@ -33,21 +37,16 @@ export async function renderIsoMap(view, { shell }) {
   view.innerHTML = spinner;
   const r = await api('iso.feed.preview', {}, { retry: true });
   if (!r.ok) { view.innerHTML = `<div class="card">${esc(resMsg(r))}</div>`; return; }
-  const st = { d: r.data, rows: rowsOf(r.data.map), draft: false };
-  const srcOf = (k) => st.d.sources.find((s) => s.key === k) || { key: k, arg: '', enabled: false };
+  const all = rowsOf(r.data.map);
+  const st = { d: r.data, rows: all.filter((x) => !isRetired(x)), retired: all.filter(isRetired), draft: false };
+  const sources = () => st.d.sources.filter((s) => !RETIRED_SRC.includes(s.key));
+  const srcOf = (k) => sources().find((s) => s.key === k) || { key: k, arg: '', enabled: false };
 
   const srcSelect = (row, i) => `<select class="inp sel" data-i="${i}" data-f="src" aria-label="${esc(biText('iso.col.src'))}">
-    ${st.d.sources.map((s) => `<option value="${esc(s.key)}"${s.key === row.src ? ' selected' : ''}>${esc(biText('iso.src.' + s.key))}${s.enabled ? '' : ` (${esc(biText('iso.src_off'))})`}</option>`).join('')}</select>`;
+    ${sources().map((s) => `<option value="${esc(s.key)}"${s.key === row.src ? ' selected' : ''}>${esc(biText('iso.src.' + s.key))}${s.enabled ? '' : ` (${esc(biText('iso.src_off'))})`}</option>`).join('')}</select>`;
   const argInput = (row, i) => {
     const a = srcOf(row.src).arg;
     if (!a) return '<span class="muted">—</span>';
-    if (a === 'utility') {
-      const v = row.arg.split(',').filter(Boolean);
-      const cur = v.length === 1 ? v[0] : '';
-      return `<select class="inp sel" data-i="${i}" data-f="arg" aria-label="${esc(biText('iso.col.arg'))}">
-        <option value=""${cur ? '' : ' selected'}>${esc(biText('iso.util_all'))}</option>
-        ${['ELECTRICITY', 'WATER'].map((u) => `<option value="${u}"${cur === u ? ' selected' : ''}>${esc(biText('utility_type.' + u))}</option>`).join('')}</select>`;
-    }
     return `<input class="inp" data-i="${i}" data-f="arg" value="${esc(row.arg)}" maxlength="300" autocomplete="off" placeholder="${esc(biText(ARG_PLACEHOLDER[a]))}" aria-label="${esc(biText('iso.col.arg'))}">`;
   };
 
@@ -61,6 +60,7 @@ export async function renderIsoMap(view, { shell }) {
         <p id="iso-key" class="banner ${d.key_set ? 'ok' : 'warn'}">${bi(d.key_set ? 'iso.key_on' : 'iso.key_off')}</p></section>
       <section class="card"><h2>${bi('iso.map')}</h2>
         <p class="muted small">${bi('iso.map_help')}</p>
+        ${st.retired.length ? `<p class="banner warn" id="iso-retired">${bi('iso.retired', { L: st.retired.map((x) => x.code).join(', ') })}</p>` : ''}
         <div class="table-wrap"><table class="tbl iso-map"><thead><tr><th>${bi('iso.col.code')}</th><th>${bi('iso.col.src')}</th><th>${bi('iso.col.arg')}</th><th>${bi('iso.col.stat')}</th><th></th></tr></thead>
         <tbody>${st.rows.map((row, i) => `<tr data-row="${i}">
           <td><input class="inp code" data-i="${i}" data-f="code" value="${esc(row.code)}" maxlength="40" autocomplete="off" aria-label="${esc(biText('iso.col.code'))}"></td>
@@ -141,7 +141,7 @@ export async function renderIsoMap(view, { shell }) {
       const yes = await dialog({ title: bi('iso.reset_default'), body: `<p>${bi('iso.reset_confirm')}</p>`,
         actions: [{ label: bi('btn.cancel'), value: false }, { label: bi('iso.reset_default'), kind: 'primary', value: true }] });
       if (!yes) return;
-      st.rows = rowsOf(st.d.default_map);
+      st.rows = rowsOf(st.d.default_map).filter((x) => !isRetired(x));
       await preview($('#iso-preview', view));
     });
     $('#iso-preview', view).addEventListener('click', (e) => preview(e.currentTarget));

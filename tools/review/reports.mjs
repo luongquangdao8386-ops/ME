@@ -16,7 +16,6 @@ function server() {
 }
 const codes = (g) => g.RPT_BUILTIN_.map((b) => b[0]);
 const FILTERS = {
-  RPT_UTILITIES: [{ period_type: 'MONTH', date: '2026-11-15' }, { period_type: 'DAY_1', date: '2026-11-20' }, { period_type: 'CUSTOM', from: '2026-10-01', to: '2026-11-25' }],
   RPT_MAINTENANCE: [{}, { from: '2026-01-01', to: '2026-12-31' }],
   RPT_REPAIRS: [{}, { from: '2026-01-01', to: '2026-12-31' }],
   RPT_MATERIALS: [{}],
@@ -31,7 +30,7 @@ function runAll(label, env, c, g, { expectEmpty = false, emptyLoc = null } = {})
     const variants = (FILTERS[code] || [{}]).slice();
     const ds = g.REPORT_DATASETS_[g.RPT_BUILTIN_.find((b) => b[0] === code)[1]];
     if (emptyLoc && ds.filters.includes('location_id')) variants.push({ ...(variants[0] || {}), location_id: emptyLoc });
-    if (ds.filters.includes('from') && code !== 'RPT_UTILITIES') variants.push({ ...(variants[0] || {}), from: '2027-06-01', to: '2027-06-30' }); // tương lai
+    if (ds.filters.includes('from')) variants.push({ ...(variants[0] || {}), from: '2027-06-01', to: '2027-06-30' }); // tương lai
     for (const f of variants) {
       const r = c.call('report.run', { code, filters: f });
       if (!r.ok) {

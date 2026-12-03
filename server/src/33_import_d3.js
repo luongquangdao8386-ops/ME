@@ -1,48 +1,7 @@
-/* 33_import_d3: Mẫu Excel Đợt 3 — phụ lục 1.5 mục 6.9.2 ("Excel: mẫu meters, meter_readings, panels, circuits, circuit_loads,
- * metadata bản vẽ"), 1.4 §11.2.
- * meters: sheet meters (thêm/sửa đồng hồ; khóa dòng để sheet chỉ số tham chiếu đồng hồ mới) + meter_readings (chỉ thêm, ghi theo
- *   thứ tự giờ đọc; người nhập là người đọc khi có quyền ghi chỉ số). Xuất ra sheet chỉ số trống (sổ chỉ số xem ở Báo cáo).
- * utility_tariffs: lô nhạy cảm (giá) — người nhập lập nháp, người commit (khác người nhập) duyệt; bản đã duyệt không sửa qua Excel.
- * circuits: panels, circuits, circuit_loads, circuit_drawings (liên kết https; chờ duyệt như bản vẽ tải lên trong app). */
-
-IMPORT_TEMPLATES_.meters = { module: 'utilities', dot: 3, sheets: [
-  { name: 'meters', table: 'Meters', entity: 'METER', id: 'meter_id', code: 'meter_code', cols: [
-    ic_('meter_id', 'id', 'ID (trống = thêm mới)', 'ID（空=新增）'),
-    ic_('row_key', 'key', 'Khóa dòng (để sheet chỉ số tham chiếu đồng hồ mới)', '行键（供读数表引用新计量表）'),
-    ic_('meter_code', 'code', 'Mã đồng hồ (trống = tự cấp)', '表号（空=自动）'),
-    ic_('name_vi', 'text', 'Tên tiếng Việt', '越南语名称', { pair: 'name', max: 200 }), ic_('name_zh', 'text', 'Tên tiếng Trung', '中文名称', { pair: 'name', max: 200 }),
-    ic_('utility_type', 'enum', 'Loại (ELECTRICITY = điện, WATER = nước)', '类型（ELECTRICITY=电，WATER=水）', { req: 'add', options: UTILITY_TYPES_, fixed: 1 }),
-    ic_('location_code', 'ref', 'Mã khu vực', '区域编号', { ref: 'Locations', to: 'location_id' }),
-    ic_('parent_meter_code', 'ref', 'Mã đồng hồ tổng', '总表表号', { ref: 'Meters', to: 'parent_meter_id', self: 1, upper: 1 }),
-    ic_('serial', 'text', 'Số serial', '序列号', { max: 120, keep: 1 }),
-    ic_('multiplier', 'num', 'Hệ số (trống = 1)', '倍率（空=1）'),
-    ic_('reading_cycle_type', 'enum', 'Chu kỳ ghi chỉ số', '抄表周期', { options: ['DAY_1', 'DAY_5', 'DAY_10', 'MONTH'] }),
-    ic_('assignee_code', 'ref', 'Mã NV ghi chỉ số', '抄表人员工编号', { ref: 'Users', to: 'assigned_user_id' }),
-    ic_('position_vi', 'text', 'Vị trí lắp (Việt)', '安装位置（越）', { pair: 'position', opt: 1, max: 200 }),
-    ic_('position_zh', 'text', 'Vị trí lắp (Trung)', '安装位置（中）', { pair: 'position', opt: 1, max: 200 }),
-    ic_('opening_value', 'num', 'Chỉ số mở (khi thêm; trống = lần đọc đầu là mốc gốc)', '初始读数（新增时；空=首次读数为基准）'),
-    ic_('opening_at', 'time', 'Lúc đọc chỉ số mở (dd/mm/yyyy hh:mm)', '初始读数时间（dd/mm/yyyy hh:mm）'),
-    ic_('active', 'bool', 'Đang dùng', '使用中'), ic_('record_version', 'ver', 'Phiên bản bản ghi', '记录版本')] },
-  { name: 'meter_readings', table: 'MeterReadings', entity: 'METER_READING', id: 'reading_id', addOnly: true, exportEmpty: true, orderBy: 'measured_at', cols: [
-    ic_('reading_id', 'id', 'ID (để trống)', 'ID（留空）'),
-    ic_('meter_key', 'ref', 'Mã đồng hồ hoặc khóa dòng', '表号或行键', { req: 1, ref: 'Meters', to: 'meter_id', fileSheet: 'meters', upper: 1 }),
-    ic_('measured_at', 'time', 'Đọc lúc (dd/mm/yyyy hh:mm)', '读取时间（dd/mm/yyyy hh:mm）', { req: 1 }),
-    ic_('cumulative_value', 'num', 'Chỉ số lũy kế', '累计读数', { req: 1 }),
-    ic_('note_vi', 'text', 'Ghi chú (Việt)', '备注（越）', { pair: 'note', opt: 1, max: 500 }), ic_('note_zh', 'text', 'Ghi chú (Trung)', '备注（中）', { pair: 'note', opt: 1, max: 500 })] }] };
-
-IMPORT_TEMPLATES_.utility_tariffs = { module: 'utilities', dot: 3, sensitive: true, requires: 'tariff.edit', exportRequires: 'tariff.view', sheets: [
-  { name: 'utility_tariffs', table: 'UtilityTariffs', entity: 'TARIFF', id: 'tariff_id', cols: [
-    ic_('tariff_id', 'id', 'ID (trống = thêm mới)', 'ID（空=新增）'),
-    ic_('utility_type', 'enum', 'Loại (ELECTRICITY = điện, WATER = nước)', '类型（ELECTRICITY=电，WATER=水）', { req: 'add', options: UTILITY_TYPES_, fixed: 1 }),
-    ic_('location_code', 'ref', 'Mã khu vực (trống = toàn nhà máy)', '区域编号（空=全厂）', { ref: 'Locations', to: 'location_id' }),
-    ic_('name_vi', 'text', 'Tên biểu giá (Việt)', '价目名称（越）', { pair: 'name', opt: 1, max: 200 }), ic_('name_zh', 'text', 'Tên biểu giá (Trung)', '价目名称（中）', { pair: 'name', opt: 1, max: 200 }),
-    ic_('effective_from', 'date', 'Hiệu lực từ ngày', '生效日期', { req: 'add' }),
-    ic_('effective_to', 'date', 'Hiệu lực đến ngày (trống = đang áp dụng)', '失效日期（空=持续有效）'),
-    ic_('unit_price', 'num', 'Đơn giá (mỗi kWh hoặc m³)', '单价（每 kWh 或 m³）', { req: 'add', cost: 1 }),
-    ic_('currency', 'text', 'Tiền tệ (trống = VND)', '币种（空=VND）', { cost: 1, max: 3, upper: 1 }),
-    ic_('tax_rate', 'num', 'Thuế (%)', '税率（%）', { cost: 1 }),
-    ic_('status', 'text', 'Trạng thái (máy chủ ghi)', '状态（系统填写）', { readonly: 1 }),
-    ic_('record_version', 'ver', 'Phiên bản bản ghi', '记录版本')] }] };
+/* 33_import_d3: Mẫu Excel Đợt 3 — phụ lục 1.5 mục 6.9.2 ("Excel: mẫu … panels, circuits, circuit_loads, metadata bản vẽ"), 1.4 §11.2.
+ * circuits: panels, circuits, circuit_loads, circuit_drawings (liên kết https; chờ duyệt như bản vẽ tải lên trong app).
+ * d4.46 (Tách điện nước – Phiên 2): bỏ mẫu meters (đồng hồ + chỉ số) và utility_tariffs (biểu giá) — điện nước chuyển sang app Checksheet;
+ * lô cũ của hai mẫu này còn dở thì không ghi tiếp được (không còn mẫu). */
 
 IMPORT_TEMPLATES_.circuits = { module: 'circuits', dot: 3, sheets: [
   { name: 'panels', table: 'Panels', entity: 'PANEL', id: 'panel_id', code: 'panel_code', cols: [
@@ -91,21 +50,19 @@ IMPORT_TEMPLATES_.circuits = { module: 'circuits', dot: 3, sheets: [
     ic_('external_url', 'text', 'Liên kết bản vẽ (https://…)', '图纸链接（https://…）', { req: 1, max: 2000, keep: 1 }),
     ic_('document_date', 'date', 'Ngày bản vẽ', '图纸日期')] }] };
 
-REF_CODE_COL_.Meters = 'meter_code';
 REF_CODE_COL_.Panels = 'panel_code';
 REF_CODE_COL_.Circuits = 'circuit_code';
 
-/** Danh mục mã thêm trong mẫu: đồng hồ, tủ, lộ (mã · tên) */
+/** Danh mục mã thêm trong mẫu: tủ, lộ (mã · tên) */
 function importTemplateListsD3_(t, addList) {
   var pick = function (sheet, code) {
     return readRows_(sheet).filter(function (r) { return !r.archived_at && r.active !== false; }).map(function (r) { return [r[code], r.name_vi || r.name_zh]; })
       .sort(function (a, b) { return String(a[0]).localeCompare(String(b[0])); });
   };
-  if (t.module === 'utilities') addList('meters', pick('Meters', 'meter_code'));
   if (t.module === 'circuits') { addList('panels', pick('Panels', 'panel_code')); addList('circuits', pick('Circuits', 'circuit_code')); }
 }
 
-/** Mẫu Đợt 3 cần quyền riêng ngoài cờ Nhập của module (biểu giá: quyền lập biểu giá) */
+/** Mẫu cần quyền riêng ngoài cờ Nhập của module (t.requires / t.exportRequires; từ d4.46 không mẫu nào dùng — giữ cho mẫu sau) */
 function assertImportTemplateUse_(ctx, t, forExport) {
   var a = forExport ? (t.exportRequires || t.requires) : t.requires;
   if (a && !can_(ctx, a, { module: t.module })) throw apiError_('FORBIDDEN');
@@ -113,54 +70,11 @@ function assertImportTemplateUse_(ctx, t, forExport) {
 
 function numOk_(v, min, max) { return v === undefined || v === '' || (Number(v) >= min && Number(v) <= max); }
 
-/** Kiểm thêm theo dòng (lượt 2, đã có tham chiếu). st: trạng thái dùng chung của cả lô (chỉ số trùng trong file) */
+/** Kiểm thêm theo dòng (lượt 2, đã có tham chiếu). st: trạng thái dùng chung của cả lô */
 function importRowCheckD3_(x, st) {
   if (!x.sh) return;
   var v = x.vals, cur = x.cur || {};
-  var val = function (f) { return v[f] !== undefined ? v[f] : cur[f]; };
-  var nowMs = now_().getTime() + 5 * 60000;
-  var future = function (f) { var t0 = v[f] ? parseTime_(v[f]) : null; return !!t0 && t0.getTime() > nowMs; };
   switch (x.sh.table) {
-    case 'Meters':
-      if (x.action === 'UPDATE') {
-        ['opening_value', 'opening_at'].forEach(function (f) { if (v[f] !== undefined && v[f] !== '') x.errs.push([f, 'INVALID_VALUE']); });
-      } else {
-        if (v.opening_at && (v.opening_value === undefined || v.opening_value === '')) x.errs.push(['opening_value', 'REQUIRED']);
-        if (!numOk_(v.opening_value, 0, 1e12)) x.errs.push(['opening_value', 'INVALID_VALUE']);
-        if (future('opening_at')) x.errs.push(['opening_at', 'TIME_ORDER_INVALID']);
-      }
-      if (v.multiplier !== undefined && v.multiplier !== '' && !(Number(v.multiplier) > 0 && Number(v.multiplier) <= 1e6)) x.errs.push(['multiplier', 'INVALID_VALUE']);
-      break;
-    case 'MeterReadings': {
-      if (!numOk_(v.cumulative_value, 0, 1e12)) x.errs.push(['cumulative_value', 'INVALID_VALUE']);
-      if (future('measured_at')) x.errs.push(['measured_at', 'TIME_ORDER_INVALID']);
-      var mid = x.refs.meter_id;
-      var t1 = v.measured_at ? parseTime_(v.measured_at) : null;
-      if (!mid || !t1) break;
-      var m = readRowsCached_('Meters').filter(function (r) { return r.meter_id === mid; })[0];
-      if (m && (m.active === false || m.archived_at)) x.errs.push(['meter_key', 'METER_INACTIVE']);
-      var k = mid + '|' + t1.getTime();
-      st.readings = st.readings || {};
-      var dup = st.readings[k] || readRowsCached_('MeterReadings').some(function (r) {
-        if (r.meter_id !== mid || r.status === 'VOID') return false;
-        var t2 = parseTime_(r.measured_at);
-        return !!t2 && t2.getTime() === t1.getTime();
-      });
-      if (dup) x.errs.push(['measured_at', 'READING_DUPLICATE']);
-      st.readings[k] = true;
-      break;
-    }
-    case 'UtilityTariffs': {
-      var a = val('effective_from'), b = val('effective_to');
-      if (a && b && b < a) x.errs.push(['effective_to', 'INVALID_DATE']);
-      if (!numOk_(v.unit_price, 0, 1e12)) x.errs.push(['unit_price', 'INVALID_VALUE']);
-      if (!numOk_(v.tax_rate, 0, 100)) x.errs.push(['tax_rate', 'INVALID_VALUE']);
-      if (v.currency && !/^[A-Z]{3}$/.test(String(v.currency))) x.errs.push(['currency', 'INVALID_VALUE']);
-      // Biểu giá đã duyệt/ngừng không sửa qua Excel (đổi giá = thêm biểu giá mới); dòng xuất ra nhập lại nguyên trạng thì bỏ qua
-      if (x.action === 'UPDATE' && cur.status !== 'DRAFT' && cur.status !== 'REJECTED' &&
-        !importRowUnchanged_(x.sh, { action: 'UPDATE', entity_id: x.entityId, normalized_payload_json: { v: v, r: x.refs } }, cur)) x.errs.push(['tariff_id', 'STATUS_INVALID']);
-      break;
-    }
     case 'Panels':
       ['supply_voltage', 'rated_current'].forEach(function (f) { if (!numOk_(v[f], 0, 1e9)) x.errs.push([f, 'INVALID_VALUE']); });
       break;
@@ -182,7 +96,7 @@ function importRowCheckD3_(x, st) {
   }
 }
 
-/** Người chạy thao tác của dòng: người nhập nếu có quyền đó (người đọc chỉ số, người tải bản vẽ), không thì người commit */
+/** Người chạy thao tác của dòng: người nhập nếu có quyền đó (người tải bản vẽ), không thì người commit */
 function importActor_(ctx, importer, action, module) {
   if (!importer || importer.user_id === ctx.user.user_id) return null;
   var sub = { user: importer, req: { payload: {} } };
@@ -192,20 +106,6 @@ function importActor_(ctx, importer, action, module) {
 /** Ghi một dòng của mẫu Đợt 3; undefined = không phải bảng Đợt 3 */
 function commitImportRowD3_(ctx, b, sh, r, importer, run, p, ev, add) {
   switch (sh.table) {
-    case 'Meters':
-      if (p.active === false) p.reason = 'Excel ' + b.import_batch_id.slice(0, 8);
-      if (!add) { delete p.opening_value; delete p.opening_at; delete p.utility_type; }
-      return run('meter.edit', p, r.import_row_id, ev);
-    case 'MeterReadings':
-      return run('reading.create', p, r.import_row_id, 0, importActor_(ctx, importer, 'reading.create', 'utilities'));
-    case 'UtilityTariffs': {
-      // Người nhập lập/sửa nháp; người commit duyệt (commit lô nhạy cảm là duyệt)
-      delete p.status;
-      run('tariff.edit', p, r.import_row_id, ev, importer);
-      var tf = findOne_('UtilityTariffs', 'tariff_id', r.entity_id);
-      if (tf && tf.status === 'DRAFT') run('tariff.approve', { tariff_id: r.entity_id, decision: 'APPROVE' }, uuidFrom_(r.import_row_id + ':approve'), tf.record_version);
-      return true;
-    }
     case 'Panels': p.entity = 'PANEL'; return run('circuit.edit', p, r.import_row_id, ev);
     case 'Circuits': p.entity = 'CIRCUIT'; return run('circuit.edit', p, r.import_row_id, ev);
     case 'CircuitLoads': p.entity = 'LOAD'; if (!add) delete p.circuit_id; return run('circuit.edit', p, r.import_row_id, ev);

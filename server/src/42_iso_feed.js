@@ -13,7 +13,7 @@ var ISO_FEED_DAYS_ = 400;
 var ISO_FEED_MAX_ITEMS_ = 60000;
 var ISO_MAP_MAX_ = 120;
 
-/** Nguồn ngày có hồ sơ: đợt có bảng nguồn, kiểu tham số (types = loại kiểm định; utility = loại đồng hồ; reports = mã mẫu báo cáo) */
+/** Nguồn ngày có hồ sơ: đợt có bảng nguồn, kiểu tham số (types = loại kiểm định; reports = mã mẫu báo cáo) */
 var ISO_SOURCES_ = {
   EQUIPMENT_EDIT: { dot: 1 },
   PLAN_EDIT: { dot: 2 },
@@ -25,10 +25,21 @@ var ISO_SOURCES_ = {
   CONTRACT_SERVICE: { dot: 1 },
   INSPECTION: { dot: 1, arg: 'types' },
   MATERIAL_EDIT: { dot: 1 },
-  METER_READING: { dot: 3, arg: 'utility' },
   REPORT_SAVED: { dot: 3, arg: 'reports' }
 };
 var ISO_SOURCE_LIST_ = Object.keys(ISO_SOURCES_);
+/**
+ * Nguồn đã bỏ (d4.46 — Tách điện nước – Phiên 2: METER_READING, điện nước chuyển sang app Checksheet). Dòng của bảng đã lưu còn nguồn
+ * này: cửa đọc bỏ qua, trang Kết nối app ISO báo "nguồn không còn dùng", lưu bảng thì dòng đó tự bỏ (không báo lỗi).
+ */
+var ISO_RETIRED_SOURCES_ = ['METER_READING'];
+
+/** Nguồn (phần trước dấu :) của một giá trị bảng ánh xạ là nguồn đã bỏ */
+function isoRetiredSrc_(v) {
+  var s = trimStr_(v === null || v === undefined ? '' : String(v));
+  var i = s.indexOf(':');
+  return ISO_RETIRED_SOURCES_.indexOf((i < 0 ? s : s.slice(0, i)).trim().toUpperCase()) >= 0;
+}
 
 /* ---------------- Bảng ánh xạ ---------------- */
 
@@ -42,16 +53,14 @@ function isoMapEntry_(v) {
   var args = i < 0 ? [] : s.slice(i + 1).split(',').map(function (a) { return trimStr_(a); }).filter(Boolean);
   if (args.length > 10 || args.some(function (a) { return a.length > 60; })) return null;
   if (args.length && !ISO_SOURCES_[src].arg) return null;
-  if (ISO_SOURCES_[src].arg === 'utility' && args.some(function (a) { return UTILITY_KINDS_ISO_.indexOf(a.toUpperCase()) < 0; })) return null;
-  if (ISO_SOURCES_[src].arg === 'utility' || ISO_SOURCES_[src].arg === 'reports') args = args.map(function (a) { return a.toUpperCase(); });
+  if (ISO_SOURCES_[src].arg === 'reports') args = args.map(function (a) { return a.toUpperCase(); });
   return { src: src, args: args };
 }
-var UTILITY_KINDS_ISO_ = ['ELECTRICITY', 'WATER'];
 
 function isoMapValue_(e) { return e.src + (e.args.length ? ':' + e.args.join(',') : ''); }
 
 /**
- * Settings iso_form_map: {mã biểu: nguồn}. Mã ≤ 40 ký tự, không xuống dòng; nguồn trống → bỏ dòng; ≤ 120 dòng.
+ * Settings iso_form_map: {mã biểu: nguồn}. Mã ≤ 40 ký tự, không xuống dòng; nguồn trống hoặc nguồn đã bỏ → bỏ dòng; ≤ 120 dòng.
  * Trả bản đã chuẩn hóa ("NGUỒN:tham số"); sai → bad().
  */
 function parseIsoFormMap_(v, bad) {
@@ -65,7 +74,7 @@ function parseIsoFormMap_(v, bad) {
     var code = trimStr_(k).replace(/\s+/g, ' ');
     if (!code || code.length > 40 || /[\r\n]/.test(code)) throw bad();
     var raw = o[k];
-    if (raw === null || raw === undefined || trimStr_(String(raw)) === '') return;
+    if (raw === null || raw === undefined || trimStr_(String(raw)) === '' || isoRetiredSrc_(raw)) return;
     var e = isoMapEntry_(raw);
     if (!e) throw bad();
     out[code] = isoMapValue_(e);
@@ -133,7 +142,6 @@ function isoEvidence_(opts) {
   if (bySrc.CONTRACT_SERVICE) want(['ContractServices']);
   if (bySrc.INSPECTION) want(['Inspections', 'InspectionRequirements', 'InspectionTypes']);
   if (bySrc.MATERIAL_EDIT) want(['Materials']);
-  if (bySrc.METER_READING) want(['MeterReadings', 'Meters']);
   if (bySrc.REPORT_SAVED) want(['ReportRuns', 'ReportDefinitions']);
   var tc = tableCache_(Object.keys(need), readState_());
   var counts = {}, src = {};
@@ -227,15 +235,6 @@ function isoEvidence_(opts) {
       recDays(m).forEach(function (d) { addAll(bySrc.MATERIAL_EDIT, d); });
     });
   }
-  if (bySrc.METER_READING) {
-    var mtype = {};
-    tc.rows('Meters').forEach(function (m) { mtype[m.meter_id] = m.utility_type; });
-    tc.rows('MeterReadings').forEach(function (r) {
-      if (r.archived_at || r.status === 'VOID') return;
-      var ut = mtype[r.meter_id];
-      addAll(bySrc.METER_READING, isoDay_(r.measured_at), function (e) { return !e.args.length || e.args.indexOf(String(ut || '')) >= 0; });
-    });
-  }
   if (bySrc.REPORT_SAVED) {
     var defCode = {};
     tc.rows('ReportDefinitions').forEach(function (d) { defCode[d.report_definition_id] = String(d.code || '').toUpperCase(); });
@@ -302,6 +301,7 @@ function adminCreateFeedKeyIso() {
 /**
  * iso.feed.preview {map?} (C4): đã có mã kết nối chưa, bảng ánh xạ (đang lưu hoặc bản nháp gửi lên), mặc định,
  * và số ngày có hồ sơ 400 ngày gần nhất của từng mã — như app ISO sẽ nhận. Không ghi gì.
+ * retired: dòng của bảng đang lưu có nguồn đã bỏ (d4.46: chỉ số điện nước) — app báo và bỏ khi Lưu.
  */
 function isoFeedPreview_(ctx) {
   var p = ctx.req.payload || {};
@@ -310,6 +310,10 @@ function isoFeedPreview_(ctx) {
     map = parseIsoFormMap_(p.map, function () { return validationError_([fieldError_('map', 'INVALID_VALUE')]); });
   }
   var saved = setting_('iso_form_map');
+  var retired = [];
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    Object.keys(saved).forEach(function (code) { if (isoRetiredSrc_(saved[code])) retired.push({ code: trimStr_(code), value: String(saved[code]) }); });
+  }
   var r = isoEvidence_({ map: map || saved });
   var dot = releasedDot_();
   return {
@@ -319,6 +323,6 @@ function isoFeedPreview_(ctx) {
     sources: ISO_SOURCE_LIST_.map(function (k) { return { key: k, arg: ISO_SOURCES_[k].arg || '', enabled: ISO_SOURCES_[k].dot <= dot }; }),
     stats: Object.keys(r.stats).map(function (k) { return r.stats[k]; }),
     since: r.since, today: r.today, truncated: r.truncated, checklist_codes: r.checklist_codes,
-    total_items: r.items.length
+    total_items: r.items.length, retired: retired
   };
 }

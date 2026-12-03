@@ -13,14 +13,13 @@ Kết quả ghi ra thư mục tạm (`$S` = scratchpad), không ghi vào repo. S
 | Request ngẫu nhiên sai vào mọi action | `ROUNDS=20 node tools/review/fuzz.mjs $S/fuzz.json` | `internal 0` là đạt |
 | Mở mọi màn (87) × 6 cấp × iPhone/web | `node tools/review/crawl.mjs $S/crawl.json $S/shots` (~25 phút; `WHO=NV-001:604817 DEV=iphone` để chạy một lượt; `DEV=se,tab,tabweb` = 320 px, máy tính bảng 1024 px chạm / chuột) | chỉ `ERRBOX #/circuits/trace` và `#/print` (mở không tham số) là đúng thiết kế; `OVERFLOW` = tràn ngang |
 | Biểu mẫu trống + mất mạng | `node tools/review/forms-offline.mjs $S/fo.json $S/shots2` | biểu mẫu mới phải `stay`, không `CREATED`; mất mạng không `CONSOLE`/`TIMEOUT` |
-| App ↔ máy chủ tính kỳ điện nước | `node tools/review/parity.mjs` | `bad 0` |
 | Lưu không đổi gì có gửi không | `node tools/review/noop.mjs` | `version N → N`, không `writes` |
-| Excel xuất → nhập lại (máy chủ, mọi mẫu) | `node tools/review/excel-roundtrip.mjs` | `mẫu 16 lỗi 0` |
+| Excel xuất → nhập lại (máy chủ, mọi mẫu) | `node tools/review/excel-roundtrip.mjs` | `mẫu 14 lỗi 0` |
 | Excel tệp .xlsx thật qua trình duyệt (mọi mẫu) | `node tools/review/excel-ui.mjs $S/xl` | `mẫu 14 lỗi 0` |
 | Giả lập 16 tháng sinh phiếu bảo trì | `node tools/review/time-sim.mjs` (~5 phút) | mọi kế hoạch `ĐẠT`, `lỗi làm phiếu 0` |
 | Chữ quá dài vào từng trường (> 50 000 ký tự/ô Sheets) | `ME_MUT=$S/l.jsonl ME_MUT_LONG=60000 node --test "tests/server/*.test.mjs"` (~1 phút) | không có tệp l.jsonl = không lỗi máy chủ |
 | Dữ liệu lớn (1 000 thiết bị, 5 000 phiếu × 10 bước, 20 000 chỉ số) | `node tools/review/bigdata.mjs` (~2 phút; `EQ= WO= RES= METERS= DAYS= PAGE=` đổi cỡ) | `sai 0`, `lỗi máy chủ 0`; số trang bootstrap, cỡ trang |
-| Báo cáo 9 mẫu × 0 / vài / 600–2 100 dòng | `node tools/review/reports.mjs` | `lỗi 0`; > 500 dòng PDF báo `PDF_TOO_MANY_ROWS` là đúng |
+| Báo cáo 8 mẫu × 0 / vài / 600–2 100 dòng | `node tools/review/reports.mjs` | `lỗi 0`; > 500 dòng PDF báo `PDF_TOO_MANY_ROWS` là đúng |
 | Quyền trên giao diện: bấm mọi nút theo vai trò | `node tools/review/clickall.mjs $S/click.json` (~30–60 phút; chia `WHO=` chạy song song; `ROUTES=/repairs` thu hẹp) | không có `FORBIDDEN` / `INTERNAL_ERROR` / `CONSOLE` |
 | Hai người sửa cùng hồ sơ (10 biểu mẫu + nút thao tác) | `node tools/review/conflicts.mjs` | mọi dòng `ĐẠT`, `lỗi 0` |
 | Hàng chờ offline (gộp, rớt mạng giữa chừng, mất phản hồi, xung đột, đổi người) | `node tools/review/queue-sim.mjs` | `lỗi 0` |
@@ -29,6 +28,6 @@ Kết quả ghi ra thư mục tạm (`$S` = scratchpad), không ghi vào repo. S
 | Đồng bộ khi quyền xem đổi (mẫu báo cáo, bản vẽ, bảng quyền, đổi cấp…) | `node tools/review/sync-visibility.mjs` | `lệch 0` |
 | Bảo mật phiên trên giao diện (token sửa tay, hết hạn, thu hồi, sai PIN, reauth, máy dùng chung) | `node tools/review/session-ui.mjs` (~2 phút) | `lỗi 0` |
 
-**Tách điện nước (d4.45, Phiên 1):** màn Điện nước đã gỡ khỏi app — các dòng Đồng hồ / Biểu giá / chỉ số trong `crawl`, `forms-offline`, `conflicts`, `noop`, `queue-sim` (giao diện) không còn chạy được, bỏ qua tới khi dọn ở Phiên 4; phần máy chủ (`parity`, `excel-roundtrip`, `fuzz`, `bigdata`, `reports`) còn đúng tới khi Phiên 2 gỡ action điện nước.
+**Tách điện nước (d4.45, Phiên 1):** màn Điện nước đã gỡ khỏi app — các dòng Đồng hồ / Biểu giá / chỉ số trong `crawl`, `forms-offline`, `conflicts`, `noop`, `queue-sim` (giao diện) không còn chạy được, bỏ qua tới khi dọn ở Phiên 4; **Phiên 2 (d4.46):** máy chủ bỏ báo cáo Điện nước, cân bằng/ngưỡng thất thoát, mẫu Excel `meters`/`utility_tariffs`, bước chỉ số/ảnh của Lưu trữ năm, nguồn ISO `METER_READING` — `parity.mjs` (so app ↔ máy chủ tính kỳ điện nước) đã xóa vì app không còn `js/meters.js`; `reports` còn 8 mẫu, `excel-roundtrip` 14 mẫu; `bigdata` vẫn dựng đồng hồ/chỉ số (bảng còn tới Phiên 3).
 
 Móc giả lập ở `tests/review-hooks.mjs` (mặc định tắt). Khi thêm biểu mẫu sửa mới: gọi `sameAsRecord` (js/form.js) trước khi gửi.

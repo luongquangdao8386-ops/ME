@@ -197,27 +197,6 @@ test('PDF phiếu bảo trì: bảng thông tin nhãn – giá trị, checklist 
   assert.equal(cl.rows[2].cells[3].children[0].st.HORIZONTAL_ALIGNMENT, 'RIGHT', 'số đo căn phải');
 });
 
-test('PDF Điện nước kỳ 1 ngày (không có bảng theo ngày, app không gửi ảnh): biểu đồ theo kỳ bằng thanh màu cam; kỳ chưa có số ghi chữ, không vẽ thanh 0', () => {
-  const { env, c, c3 } = setup();
-  const dn = userClient(env, 'U-DN', 2, '583016', 'DOC_DIEN_NUOC');
-  const m = uuid();
-  ok(c.write('meter.edit', { meter_id: m, name_vi: 'Điện xưởng A', utility_type: 'ELECTRICITY', multiplier: 1, reading_cycle_type: 'DAY_1' }));
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: m, measured_at: T('2026-10-05T07:45'), cumulative_value: 12350 }));
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: m, measured_at: T('2026-10-06T08:00'), cumulative_value: 12480 }));
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: m, measured_at: T('2026-10-07T08:00'), cumulative_value: 12600 }));
-  ok(c3.call('report.export', { format: 'PDF', code: 'RPT_UTILITIES', filters: { period_type: 'DAY_1', date: '2026-10-06' } }));
-  assert.equal(pdfHeadOf(lastDoc(env)).title[2], 'Điện · 电', 'trang Điện');
-  const d = lastDoc(env);
-  const bars = d.body.children.filter((x) => x.kind === 'table').find((t) => t.rows.some((r) => r.cells.length === 3 && /█/.test(r.cells[1].getText())));
-  assert.ok(bars, 'có biểu đồ điện');
-  const full = bars.rows.find((r) => /█/.test(r.cells[1].getText()));
-  assert.equal(full.cells[1].st.FOREGROUND_COLOR, '#EB6834');
-  assert.ok(full.cells[2].getText().startsWith('130'), 'số ghi bằng chữ');
-  const none = bars.rows.filter((r) => !r.cells[1].getText());
-  assert.ok(none.length >= 1, 'kỳ không có số: không vẽ thanh');
-  assert.ok(none.every((r) => /Chưa|chưa|Kỳ/.test(r.cells[2].getText())), 'ghi lý do thay vì 0');
-});
-
 test('report.run / report.view / report.export (XLSX) trả logo_rev hiện tại để app biết khi nào lấy logo mới', () => {
   const { c, c3 } = setup();
   assert.equal(ok(c3.call('report.run', { code: 'RPT_EQUIPMENT', filters: {} })).data.logo_rev, '');

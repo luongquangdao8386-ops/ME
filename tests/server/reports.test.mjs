@@ -1,4 +1,4 @@
-// Báo cáo Đợt 3: 8 mẫu tích hợp, đúng số liệu nguồn, theo quyền xem và quyền giá, lưu bản chụp (BC-yymm-001, QR),
+// Báo cáo Đợt 3: mẫu tích hợp (8 mẫu từ d4.46 — Tách điện nước Phiên 2 bỏ mẫu Điện nước), đúng số liệu nguồn, theo quyền xem và quyền giá, lưu bản chụp (BC-yymm-001, QR),
 // xuất Excel/PDF không logo, mẫu do quản trị lập, In/xuất PDF hồ sơ (4.4.10, 4.4.11, 4.5, 5.3.9, 6.9.2)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,88 +13,58 @@ function setup(now = '2026-10-20T10:00') {
   c.reauth = () => c.call('auth.reauth', { pin: OWNER_PIN }).data.reauth_token;
   const c3 = userClient(env, 'U-C3', 3, '694127');
   c3.reauth = () => c3.call('auth.reauth', { pin: '694127' }).data.reauth_token;
-  const dn = userClient(env, 'U-DN', 2, '583016', 'DOC_DIEN_NUOC');
   const kt = userClient(env, 'U-KT', 2, '583017', 'KY_THUAT');
-  return { env, c, c3, dn, kt };
+  const hd = userClient(env, 'U-HD', 2, '583018', 'HD_KD');
+  return { env, c, c3, kt, hd };
 }
 
-/** Đồng hồ điện 12 350 → 12 480 (130 kWh, kỳ 01–05/10), biểu giá 2 000 đ/kWh + thuế 8 % → 280 800 đ */
-function utilityData(env, c, c3, dn) {
-  const m = uuid();
-  ok(c.write('meter.edit', { meter_id: m, name_vi: 'Điện xưởng A', utility_type: 'ELECTRICITY', multiplier: 1, reading_cycle_type: 'DAY_5' }));
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: m, measured_at: T('2026-10-01T07:45'), cumulative_value: 12350 }));
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: m, measured_at: T('2026-10-06T08:00'), cumulative_value: 12480 }));
-  const t = uuid();
-  ok(c3.write('tariff.edit', { tariff_id: t, utility_type: 'ELECTRICITY', effective_from: '2026-01-01', unit_price: 2000, tax_rate: 8, name_vi: 'Giá điện 2026' }));
-  const tv = env.rows('UtilityTariffs').find((x) => x.tariff_id === t).record_version;
-  ok(c.write('tariff.approve', { tariff_id: t, decision: 'APPROVE' }, { expected_version: tv, reauth_token: c.reauth() }));
-  return m;
+/** Hợp đồng còn hiệu lực có giá trị 120 000 000 đ (HĐ lập) — tập dữ liệu có cột giá */
+function contractData(hd, extra = {}) {
+  const id = uuid();
+  ok(hd.write('contract.create', {
+    contract_id: id, title_vi: 'Bảo trì điều hòa', contract_number: 'HĐ-2026/01', start_date: '2026-01-01', end_date: '2026-12-31',
+    renewal_notice_date: '2026-11-30', value: 120000000, ...extra
+  }));
+  return id;
 }
-const UF = { period_type: 'DAY_5', date: '2026-10-03' };
 
-test('8 mẫu tích hợp đồng bộ xuống app theo quyền xem; ĐN thấy mẫu Điện nước; tập dữ liệu không lộ cột giá cho người không có quyền giá', () => {
-  const { c, dn } = setup();
+test('8 mẫu tích hợp đồng bộ xuống app theo quyền xem (không còn mẫu Điện nước); tập dữ liệu không lộ cột giá cho người không có quyền giá', () => {
+  const { env, c, kt, hd } = setup();
   const defs = (cl) => (cl.call('sync.bootstrap', {}).data.records.REPORT_DEFINITION || []).map((d) => d.code).sort();
-  assert.equal(defs(c).length, 9, '8 mẫu + nhật ký dịch vụ nhà thầu (d4.21)');
-  assert.ok(defs(dn).includes('RPT_UTILITIES'));
-  const info = ok(dn.call('report.view', { datasets: true })).data.datasets;
-  assert.ok(info.UTILITIES.columns.some((x) => x.key === 'consumption'));
-  assert.ok(!info.UTILITIES.columns.some((x) => x.key === 'cost'), 'ĐN không có quyền giá điện nước');
-  assert.ok(ok(c.call('report.view', { datasets: true })).data.datasets.UTILITIES.columns.some((x) => x.key === 'cost'));
+  assert.equal(defs(c).length, 8, '7 mẫu + nhật ký dịch vụ nhà thầu (d4.21); bỏ RPT_UTILITIES (d4.46)');
+  assert.ok(!defs(c).includes('RPT_UTILITIES'));
+  assert.ok(defs(kt).includes('RPT_CONTRACTS'));
+  const info = ok(kt.call('report.view', { datasets: true })).data.datasets;
+  assert.ok(!('UTILITIES' in info), 'không còn tập dữ liệu Điện nước');
+  assert.ok(info.CONTRACTS.columns.some((x) => x.key === 'contract_code'));
+  assert.ok(!info.CONTRACTS.columns.some((x) => x.key === 'value'), 'KT không có quyền giá hợp đồng');
+  assert.ok(ok(hd.call('report.view', { datasets: true })).data.datasets.CONTRACTS.columns.some((x) => x.key === 'value'));
+  assert.equal(c.call('report.run', { code: 'RPT_UTILITIES', filters: {} }).ok, false, 'mẫu Điện nước không chạy được');
+  // Máy chủ cũ còn dòng RPT_UTILITIES trong sheet: tự ẩn (không còn tập dữ liệu), không ai chạy được
+  const g = env.g;
+  g.dbReset_();
+  g.withWriteLock_(() => g.insertRows_('ReportDefinitions', [Object.assign({}, env.rows('ReportDefinitions')[0], {
+    report_definition_id: uuid(), code: 'RPT_UTILITIES', dataset: 'UTILITIES', title_vi: 'Điện nước', title_zh: '水电', group_key: 'utilities'
+  })]));
+  g.dbReset_();
+  assert.ok(env.rows('ReportDefinitions').some((x) => x.code === 'RPT_UTILITIES'));
+  assert.ok(!defs(c).includes('RPT_UTILITIES'), 'dòng cũ không xuống app');
+  assert.equal(c.call('report.run', { code: 'RPT_UTILITIES', filters: {} }).ok, false);
 });
 
-test('báo cáo Điện nước khớp nguồn (130 kWh, 280 800 đ) với C3; ĐN cùng số nhưng không có cột/tổng chi phí; có chú thích quy tắc chốt kỳ và W', () => {
-  const { env, c, c3, dn } = setup();
-  const m = utilityData(env, c, c3, dn);
-  const r = ok(c3.call('report.run', { code: 'RPT_UTILITIES', filters: UF })).data;
-  assert.equal(r.title_vi, 'Điện nước');
-  const row = r.rows.find((x) => x.meter_code === 'DH-0001');
-  assert.equal(row.consumption, 130);
-  assert.equal(row.cost, 280800);
+test('báo cáo Hợp đồng khớp nguồn; C3 có cột/giá trị, KT cùng số dòng nhưng không có cột giá', () => {
+  const { c3, kt, hd } = setup();
+  contractData(hd);
+  const r = ok(c3.call('report.run', { code: 'RPT_CONTRACTS', filters: {} })).data;
+  assert.equal(r.title_vi, 'Hợp đồng thuê ngoài');
+  const row = r.rows.find((x) => x.contract_code === 'HD-0001');
+  assert.equal(row.value, 120000000);
   assert.equal(row.currency, 'VND');
-  assert.equal(row.status, 'OK');
-  assert.equal(r.period.period_start, '2026-10-01');
-  assert.equal(r.filters.window_hours, 24);
-  assert.ok(r.summary.some((s) => s.enum === 'ELECTRICITY' && s.value === 130 && !s.money));
-  assert.ok(r.summary.some((s) => s.money && s.value === 280800));
   assert.equal(r.has_cost, true);
-  // Cùng số liệu như màn Điện nước
-  const live = ok(c3.call('utility.view', { summary: UF })).data.rows.find((x) => x.meter_id === m);
-  assert.equal(live.consumption, row.consumption);
-  const d = ok(dn.call('report.run', { code: 'RPT_UTILITIES', filters: UF })).data;
-  assert.equal(d.rows[0].consumption, 130);
-  assert.ok(!('cost' in d.rows[0]) && !d.columns.some((x) => x.key === 'cost'));
-  assert.ok(!d.summary.some((s) => s.money));
+  const d = ok(kt.call('report.run', { code: 'RPT_CONTRACTS', filters: {} })).data;
+  assert.equal(d.rows.length, 1);
+  assert.ok(!('value' in d.rows[0]) && !d.columns.some((x) => x.key === 'value'));
   assert.equal(d.cost_hidden, true);
-  assert.ok(d.notes.includes('rpt.note.utility_rule'));
-  assert.equal(c3.call('report.run', { code: 'RPT_UTILITIES', filters: { period_type: 'X' } }).errors[0].field, 'filters.period_type');
-});
-
-test('báo cáo Điện nước: loại chưa đồng hồ nào đủ số trong kỳ (nước thiếu số chốt) → tóm tắt không ghi 0 mà ghi "Chưa đủ số liệu để tính"; PDF cùng chữ', () => {
-  const { env, c, c3, dn } = setup();
-  utilityData(env, c, c3, dn);
-  const w = uuid();
-  ok(c.write('meter.edit', { meter_id: w, name_vi: 'Nước xưởng A', utility_type: 'WATER', multiplier: 1, reading_cycle_type: 'DAY_5', opening_value: 600, opening_at: T('2026-10-01T07:00') }));
-  // Lần đọc đầu sau mốc 06/10 00:00 là 07/10 00:30 (quá W = 24 giờ) → kỳ 01–05/10 thiếu số chốt
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: w, measured_at: T('2026-10-07T00:30'), cumulative_value: 625 }));
-  const r = ok(c3.call('report.run', { code: 'RPT_UTILITIES', filters: UF })).data;
-  assert.equal(r.rows.find((x) => x.meter_code === 'DH-0002').status, 'MISSING_READING');
-  const water = r.summary.find((s) => s.enum === 'WATER' && !s.money);
-  assert.equal(water.value, null, 'không ghi 0 giả');
-  assert.equal(water.na_key, 'ut.no_valid');
-  assert.ok(!water.partial);
-  assert.ok(r.summary.some((s) => s.enum === 'ELECTRICITY' && s.value === 130), 'điện vẫn đủ số');
-  // Kỳ đang chạy (có số mở, chưa tới mốc chốt): ghi "Kỳ chưa kết thúc", không 0
-  const e = env.rows('Meters').find((x) => x.meter_code === 'DH-0001').meter_id;
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: e, measured_at: T('2026-10-16T08:00'), cumulative_value: 12600 }));
-  const cur = ok(c3.call('report.run', { code: 'RPT_UTILITIES', filters: { period_type: 'DAY_5', date: '2026-10-20' } })).data;
-  assert.equal(cur.rows.find((x) => x.meter_code === 'DH-0001').status, 'OPEN_PERIOD');
-  const ce = cur.summary.find((s) => s.enum === 'ELECTRICITY' && !s.money);
-  assert.equal(ce.value, null);
-  assert.equal(ce.na_key, 'utility_status.OPEN_PERIOD');
-  const pdf = ok(c3.call('report.export', { format: 'PDF', code: 'RPT_UTILITIES', filters: UF }));
-  const text = Buffer.from(pdf.data.content_b64, 'base64').toString('utf8');
-  assert.ok(text.includes('Chưa đủ số liệu để tính'), 'PDF ghi lý do thay vì 0');
 });
 
 test('báo cáo Thiết bị và Sự cố khớp nguồn: số thiết bị, sự cố đang mở theo máy, thời gian dừng máy; lọc khu vực gồm khu vực con', () => {
@@ -118,39 +88,39 @@ test('báo cáo Thiết bị và Sự cố khớp nguồn: số thiết bị, s�
   assert.equal(rp.rows[0].status, 'REPORTED');
 });
 
-test('lưu báo cáo: mã BC-2610-001, QR, bản chụp không đổi khi nguồn đổi; có chi phí → COST_VIEW: ĐN không thấy, không mở QR; không chi phí → ĐN thấy', () => {
-  const { env, c, c3, dn } = setup();
-  const m = utilityData(env, c, c3, dn);
-  assert.equal(dn.write('report.save', { report_run_id: uuid(), code: 'RPT_UTILITIES', filters: UF }).code, 'FORBIDDEN', 'cấp 2 không có cờ xuất ở Báo cáo');
+test('lưu báo cáo: mã BC-2610-001, QR, bản chụp không đổi khi nguồn đổi; có chi phí → COST_VIEW: KT không thấy, không mở QR; không chi phí → KT thấy', () => {
+  const { env, c3, kt, hd } = setup();
+  contractData(hd);
+  assert.equal(kt.write('report.save', { report_run_id: uuid(), code: 'RPT_CONTRACTS', filters: {} }).code, 'FORBIDDEN', 'cấp 2 không có cờ xuất ở Báo cáo');
   const id = uuid();
-  const s = ok(c3.write('report.save', { report_run_id: id, code: 'RPT_UTILITIES', filters: UF }));
+  const s = ok(c3.write('report.save', { report_run_id: id, code: 'RPT_CONTRACTS', filters: {} }));
   assert.equal(s.data.display_code, 'BC-2610-001');
   assert.ok(s.data.qr_key);
   const run = env.rows('ReportRuns').find((x) => x.report_run_id === id);
   assert.equal(run.access_scope, 'COST_VIEW');
   assert.equal(run.row_count, 1);
-  assert.equal(run.filters_json.window_hours, 24, 'lưu W lúc tạo');
   const doc = env.rows('Documents').find((x) => x.document_id === run.file_document_id);
   assert.equal(doc.kind, 'REPORT_FILE');
   assert.equal(doc.access_scope, 'COST_VIEW');
-  // Nguồn đổi: số 07:00 ngày 6 thành số chốt mới (120 kWh) — bản chụp giữ 130
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: m, measured_at: T('2026-10-06T07:00'), cumulative_value: 12470 }));
-  assert.equal(ok(c3.call('report.run', { code: 'RPT_UTILITIES', filters: UF })).data.rows[0].consumption, 120);
+  // Nguồn đổi: thêm hợp đồng thứ hai — bản chụp giữ 1 dòng
+  contractData(hd, { title_vi: 'Bảo trì thang máy', contract_number: 'HĐ-2026/02', value: 50000000 });
+  assert.equal(ok(c3.call('report.run', { code: 'RPT_CONTRACTS', filters: {} })).data.rows.length, 2);
   const v = ok(c3.call('report.view', { report_run_id: id })).data;
-  assert.equal(v.snapshot.rows[0].consumption, 130);
+  assert.equal(v.snapshot.rows.length, 1);
+  assert.equal(v.snapshot.rows[0].value, 120000000);
   assert.equal(v.run.report_run_code, 'BC-2610-001');
-  // ĐN: không thấy bản có chi phí (danh sách, mở trực tiếp, QR, đồng bộ)
-  assert.equal(dn.call('report.view', { report_run_id: id }).code, 'FORBIDDEN');
-  assert.ok(!ok(dn.call('report.view', {})).data.items.some((x) => x.report_run_id === id));
-  assert.equal(ok(dn.call('qr.resolve', { qr_key: s.data.qr_key })).data.qr_state, 'UNAVAILABLE');
+  // KT: không thấy bản có chi phí (danh sách, mở trực tiếp, QR, đồng bộ)
+  assert.equal(kt.call('report.view', { report_run_id: id }).code, 'FORBIDDEN');
+  assert.ok(!ok(kt.call('report.view', {})).data.items.some((x) => x.report_run_id === id));
+  assert.equal(ok(kt.call('qr.resolve', { qr_key: s.data.qr_key })).data.qr_state, 'UNAVAILABLE');
   assert.equal(ok(c3.call('qr.resolve', { qr_key: s.data.qr_key })).data.entity_type, 'REPORT_RUN');
-  assert.ok(!(dn.call('sync.bootstrap', {}).data.records.REPORT_RUN || []).some((x) => x.report_run_id === id));
-  // Bản không có chi phí (Lộ điện) → ĐN thấy
+  assert.ok(!(kt.call('sync.bootstrap', {}).data.records.REPORT_RUN || []).some((x) => x.report_run_id === id));
+  // Bản không có chi phí (Lộ điện) → KT thấy
   const id2 = uuid();
   const s2 = ok(c3.write('report.save', { report_run_id: id2, code: 'RPT_CIRCUITS', filters: {} }));
   assert.equal(s2.data.display_code, 'BC-2610-002');
   assert.equal(env.rows('ReportRuns').find((x) => x.report_run_id === id2).access_scope, 'MODULE_VIEW');
-  assert.ok(ok(dn.call('report.view', {})).data.items.some((x) => x.report_run_id === id2));
+  assert.ok(ok(kt.call('report.view', {})).data.items.some((x) => x.report_run_id === id2));
   // Gửi lại cùng operation_id: không tạo bản thứ hai
   const op = uuid();
   const id3 = uuid();
@@ -160,50 +130,51 @@ test('lưu báo cáo: mã BC-2610-001, QR, bản chụp không đổi khi nguồ
   assert.equal(env.rows('ReportRuns').filter((x) => x.report_run_id === id3).length, 1);
 });
 
-test('xuất: Excel trả dữ liệu để dựng tệp; PDF dựng ở máy chủ, có số báo cáo, Người lập/Người duyệt; chưa tải logo công ty → không ảnh; không cụm M&E; ghi nhật ký; ĐN không xuất', () => {
-  const { env, c, c3, dn } = setup();
-  utilityData(env, c, c3, dn);
+test('xuất: Excel trả dữ liệu để dựng tệp; PDF dựng ở máy chủ, có số báo cáo, Người lập/Người duyệt; chưa tải logo công ty → không ảnh; không cụm M&E; ghi nhật ký; KT không xuất', () => {
+  const { env, c3, kt, hd } = setup();
+  contractData(hd);
   const id = uuid();
-  ok(c3.write('report.save', { report_run_id: id, code: 'RPT_UTILITIES', filters: UF }));
+  ok(c3.write('report.save', { report_run_id: id, code: 'RPT_CONTRACTS', filters: {} }));
   const x = ok(c3.call('report.export', { format: 'XLSX', report_run_id: id })).data;
-  assert.equal(x.report.rows[0].consumption, 130);
+  assert.equal(x.report.rows[0].value, 120000000);
   assert.equal(x.report.report_run_code, 'BC-2610-001');
   const p = ok(c3.call('report.export', { format: 'PDF', report_run_id: id })).data;
   assert.equal(p.mime_type, 'application/pdf');
   assert.equal(p.file_name, 'BC-2610-001_2026-10-20.pdf');
   const text = Buffer.from(p.content_b64, 'base64').toString('utf8');
   assert.ok(text.startsWith('%PDF'));
-  for (const s of ['Điện nước', '水电', 'BC-2610-001', 'Người lập', 'Người duyệt', '12\u202F480', '280\u202F800\u00A0VND', '01/10/2026']) assert.ok(text.includes(s), s);
+  for (const s of ['Hợp đồng thuê ngoài', '外包合同', 'BC-2610-001', 'Người lập', 'Người duyệt', 'HD-0001', '120 000 000 VND', '31/12/2026']) assert.ok(text.includes(s), s);
   assert.ok(!text.includes('[IMAGE]') && !text.includes('M&E') && !/logo/i.test(text), 'chưa có logo công ty → không ảnh; không cụm nhận diện app');
   // Tệp Docs tạm đã bỏ vào thùng rác
   assert.ok([...env.drive._docs.keys()].every((k) => env.drive._files.get(k)?.trashed !== false));
-  assert.equal(dn.call('report.export', { format: 'XLSX', code: 'RPT_UTILITIES', filters: UF }).code, 'FORBIDDEN');
+  assert.equal(kt.call('report.export', { format: 'XLSX', code: 'RPT_CONTRACTS', filters: {} }).code, 'FORBIDDEN');
   assert.ok(env.rows('AuditLogs').filter((a) => a.action === 'report.export').length >= 2);
   assert.equal(c3.call('report.export', { format: 'DOCX', report_run_id: id }).errors[0].field, 'format');
 });
 
 test('mẫu do quản trị lập (C4): chọn tập dữ liệu, cột, cấp xem; C3 không sửa mẫu; mẫu tích hợp không đổi tên/tập dữ liệu; mẫu ngừng thì không chạy', () => {
-  const { env, c, c3, dn } = setup();
-  utilityData(env, c, c3, dn);
+  const { env, c, c3, kt, hd } = setup();
+  contractData(hd);
   const id = uuid();
-  assert.equal(c3.write('report.definition.edit', { report_definition_id: id, code: 'RPT_DIEN', title_vi: 'Điện theo kỳ', dataset: 'UTILITIES' }).code, 'FORBIDDEN');
-  assert.equal(c.write('report.definition.edit', { report_definition_id: uuid(), code: 'x', title_vi: 'Sai', dataset: 'UTILITIES' }).errors[0].field, 'code');
+  assert.equal(c3.write('report.definition.edit', { report_definition_id: id, code: 'RPT_HD', title_vi: 'Giá trị hợp đồng', dataset: 'CONTRACTS' }).code, 'FORBIDDEN');
+  assert.equal(c.write('report.definition.edit', { report_definition_id: uuid(), code: 'x', title_vi: 'Sai', dataset: 'CONTRACTS' }).errors[0].field, 'code');
   assert.equal(c.write('report.definition.edit', { report_definition_id: uuid(), code: 'RPT_X', title_vi: 'Sai', dataset: 'NOPE' }).errors[0].field, 'dataset');
-  ok(c.write('report.definition.edit', { report_definition_id: id, code: 'rpt_dien', title_vi: 'Điện theo kỳ', dataset: 'UTILITIES' }));
+  assert.equal(c.write('report.definition.edit', { report_definition_id: uuid(), code: 'RPT_Y', title_vi: 'Sai', dataset: 'UTILITIES' }).errors[0].field, 'dataset', 'tập dữ liệu Điện nước đã bỏ');
+  ok(c.write('report.definition.edit', { report_definition_id: id, code: 'rpt_hd', title_vi: 'Giá trị hợp đồng', dataset: 'CONTRACTS' }));
   const ver = () => env.rows('ReportDefinitions').find((x) => x.report_definition_id === id).record_version;
-  assert.equal(c.write('report.definition.edit', { report_definition_id: id, visible_columns: ['meter_code', 'nope'] }, { expected_version: ver() }).errors[0].field, 'visible_columns');
-  ok(c.write('report.definition.edit', { report_definition_id: id, visible_columns: ['meter_code', 'consumption', 'cost'], allowed_roles: '3,4', chart_type: 'BAR' }, { expected_version: ver() }));
-  const r = ok(c3.call('report.run', { report_definition_id: id, filters: UF })).data;
-  assert.deepEqual(r.columns.map((x) => x.key), ['meter_code', 'consumption', 'cost']);
-  assert.equal(r.definition.code, 'RPT_DIEN');
+  assert.equal(c.write('report.definition.edit', { report_definition_id: id, visible_columns: ['contract_code', 'nope'] }, { expected_version: ver() }).errors[0].field, 'visible_columns');
+  ok(c.write('report.definition.edit', { report_definition_id: id, visible_columns: ['contract_code', 'end_date', 'value'], allowed_roles: '3,4', chart_type: 'BAR' }, { expected_version: ver() }));
+  const r = ok(c3.call('report.run', { report_definition_id: id, filters: {} })).data;
+  assert.deepEqual(r.columns.map((x) => x.key), ['contract_code', 'end_date', 'value']);
+  assert.equal(r.definition.code, 'RPT_HD');
   assert.equal(r.definition.chart_type, 'BAR');
-  assert.equal(dn.call('report.run', { report_definition_id: id, filters: UF }).code, 'FORBIDDEN', 'cấp 2 ngoài cấp xem của mẫu');
+  assert.equal(kt.call('report.run', { report_definition_id: id, filters: {} }).code, 'FORBIDDEN', 'cấp 2 ngoài cấp xem của mẫu');
   // Mẫu tích hợp
-  const b = env.rows('ReportDefinitions').find((x) => x.code === 'RPT_UTILITIES');
+  const b = env.rows('ReportDefinitions').find((x) => x.code === 'RPT_CONTRACTS');
   assert.equal(c.write('report.definition.edit', { report_definition_id: b.report_definition_id, title_vi: 'Đổi tên' }, { expected_version: b.record_version }).errors[0].code, 'BUILTIN_FIXED');
   ok(c.write('report.definition.edit', { report_definition_id: b.report_definition_id, active: false }, { expected_version: b.record_version }));
-  assert.equal(c3.call('report.run', { code: 'RPT_UTILITIES', filters: UF }).code, 'FORBIDDEN');
-  assert.ok(!(c3.call('sync.bootstrap', {}).data.records.REPORT_DEFINITION || []).some((x) => x.code === 'RPT_UTILITIES'));
+  assert.equal(c3.call('report.run', { code: 'RPT_CONTRACTS', filters: {} }).code, 'FORBIDDEN');
+  assert.ok(!(c3.call('sync.bootstrap', {}).data.records.REPORT_DEFINITION || []).some((x) => x.code === 'RPT_CONTRACTS'));
 });
 
 test('In/xuất PDF hồ sơ (export.pdf): thiết bị, phiếu sửa; không logo; chi phí theo quyền giá; cấp 2 không có cờ xuất → FORBIDDEN', () => {

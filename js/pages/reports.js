@@ -408,7 +408,9 @@ function wireRun(view, ctx, def, f) {
 
 /** Mẫu không tìm thấy: mẫu Điện nước (đã gỡ khỏi M&E) báo "không còn dùng", còn lại "Không tìm thấy" */
 async function retiredOr(code) {
-  const hit = !code || (await recs('REPORT_DEFINITION')).some((d) => d.code === String(code).toUpperCase() && !shownDs(d));
+  const up = String(code).toUpperCase();
+  // d4.46: máy chủ không còn gửi mẫu RPT_UTILITIES xuống app — link cũ tới mẫu này vẫn báo "không còn dùng"
+  const hit = !code || up === 'RPT_UTILITIES' || (await recs('REPORT_DEFINITION')).some((d) => d.code === up && !shownDs(d));
   return hit ? `<div class="card empty-state ut-retired">${ICON.reports}<p><strong>${bi('ut_retired.title')}</strong></p><p class="muted">${bi('ut_retired.hint')}</p></div>`
     : `<div class="card">${bi('err.not_found')}</div>`;
 }

@@ -1,5 +1,5 @@
 // Tách điện nước – Phiên 1 (d4.45): Điện nước gỡ khỏi app M&E (chuyển sang app Checksheet). Máy chủ giả lập vẫn còn đồng hồ, chỉ số,
-// biểu giá, báo cáo Điện nước đã lưu (dữ liệu thử, Phiên 3 mới xóa) — app không được hiện chúng: không báo thất thoát ở "Chờ bạn xử lý",
+// biểu giá, báo cáo Điện nước đã lưu (dữ liệu thử, Phiên 3 mới xóa; Phiên 2 – d4.46 máy chủ đã bỏ mẫu Điện nước) — app không được hiện chúng: không báo thất thoát ở "Chờ bạn xử lý",
 // không mục Ngưỡng thất thoát, không mẫu Excel Đồng hồ/Biểu giá (Lộ điện vẫn còn), không báo cáo Điện nước (mẫu, bản đã lưu, lập mẫu mới);
 // lần đọc đồng hồ còn trong hàng chờ ghi "Không còn dùng".
 import { test } from 'node:test';
@@ -35,8 +35,20 @@ function setup() {
   }
   const c3 = userClient(env, 'U-C3', 3, '694127');
   const runUt = uuid(), runEq = uuid();
-  ok(c3.write('report.save', { report_run_id: runUt, code: 'RPT_UTILITIES', filters: { period_type: 'MONTH', date: month } }));
+  // Từ d4.46 máy chủ không còn mẫu Điện nước: dựng dòng mẫu + bản lưu cũ (như sheet THẬT còn từ bản ≤ d4.45) thẳng vào sheet
+  ok(c3.write('report.save', { report_run_id: runUt, code: 'RPT_EQUIPMENT', filters: {} }));
   ok(c3.write('report.save', { report_run_id: runEq, code: 'RPT_EQUIPMENT', filters: {} }));
+  const g = env.g;
+  g.dbReset_();
+  const defUt = uuid();
+  g.withWriteLock_(() => {
+    g.insertRows_('ReportDefinitions', [Object.assign({}, g.readRows_('ReportDefinitions')[0], {
+      report_definition_id: defUt, code: 'RPT_UTILITIES', dataset: 'UTILITIES', title_vi: 'Điện nước', title_zh: '水电', group_key: 'utilities'
+    })]);
+    const r = g.readRows_('ReportRuns').find((x) => x.report_run_id === runUt);
+    g.writeCells_('ReportRuns', r.__row, { report_definition_id: defUt, dataset: 'UTILITIES', title_vi: 'Điện nước', title_zh: '水电' });
+  });
+  g.dbReset_();
   return { env, id, runUt, runEq };
 }
 
@@ -82,8 +94,9 @@ test('web C4: không báo thất thoát ở Chờ bạn xử lý, không Ngưỡ
     assert.equal(await page.locator('[data-view="RPT_UTILITIES"]').count(), 0);
     assert.equal(await page.locator(`a[href="#/reports/saved/${s.runUt}"]`).count(), 0, 'bản lưu Điện nước ẩn');
     assert.equal(await page.locator(`a[href="#/reports/saved/${s.runEq}"]`).count(), 1, 'bản lưu Thiết bị còn');
+    // Mở thẳng link bản lưu Điện nước cũ: máy chủ trả "không tìm thấy" (app ghi "không còn dùng" nếu máy còn bản ghi cũ)
     await go(page, `#/reports/saved/${s.runUt}`);
-    await page.waitForSelector('.view .ut-retired', { timeout: 15000 });
+    await page.waitForSelector('.view .ut-retired, .view .banner.warn', { timeout: 15000 });
     // Lập mẫu mới: không có nguồn Điện nước
     await go(page, '#/reports/templates/new');
     await page.waitForSelector('#f-dataset', { timeout: 15000 });

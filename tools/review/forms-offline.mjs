@@ -105,7 +105,7 @@ function routes(ids) {
     '/utilities', '/utilities/meters', '/utilities/meters/new', `/utilities/meters/${ids.meter}`, `/utilities/meters/${ids.meter}/edit`, `/utilities/meters/${ids.meter}/event`,
     `/utilities/read/${ids.meter}`, '/utilities/tariffs', '/utilities/loss', '/utilities/tariffs/new', `/utilities/tariffs/${ids.tariff}`,
     '/circuits', '/circuits/trace', '/circuits/p/new', `/circuits/p/${ids.panel}`, `/circuits/p/${ids.panel}/edit`, '/circuits/c/new', `/circuits/c/${ids.circuit}`, `/circuits/c/${ids.circuit}/edit`,
-    '/reports', '/reports/run/RPT_UTILITIES', '/reports/run/RPT_EQUIPMENT', '/reports/run/RPT_REPAIRS', '/reports/run/RPT_MAINTENANCE', '/reports/run/RPT_INSPECTIONS', '/reports/run/RPT_CONTRACTS',
+    '/reports', '/reports/run/RPT_EQUIPMENT', '/reports/run/RPT_REPAIRS', '/reports/run/RPT_MAINTENANCE', '/reports/run/RPT_INSPECTIONS', '/reports/run/RPT_CONTRACTS',
     '/reports/run/RPT_MATERIALS', '/reports/run/RPT_CIRCUITS', '/reports/run/RPT_CONTRACT_SERVICES', `/reports/saved/${ids.reportRun}`, '/reports/templates', `/reports/templates/${ids.reportDef}`,
     '/alerts', '/alerts/month', '/account', '/account/drafts',
     '/equipment', '/equipment/new', `/equipment/${ids.equipment}`, `/equipment/${ids.equipment}/edit`, '/materials', '/materials/new', `/materials/${ids.material}`, `/materials/${ids.material}/edit`,
