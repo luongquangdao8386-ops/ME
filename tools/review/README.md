@@ -29,4 +29,6 @@ Kết quả ghi ra thư mục tạm (`$S` = scratchpad), không ghi vào repo. S
 | Đồng bộ khi quyền xem đổi (mẫu báo cáo, bản vẽ, bảng quyền, đổi cấp…) | `node tools/review/sync-visibility.mjs` | `lệch 0` |
 | Bảo mật phiên trên giao diện (token sửa tay, hết hạn, thu hồi, sai PIN, reauth, máy dùng chung) | `node tools/review/session-ui.mjs` (~2 phút) | `lỗi 0` |
 
+**Tách điện nước (d4.45, Phiên 1):** màn Điện nước đã gỡ khỏi app — các dòng Đồng hồ / Biểu giá / chỉ số trong `crawl`, `forms-offline`, `conflicts`, `noop`, `queue-sim` (giao diện) không còn chạy được, bỏ qua tới khi dọn ở Phiên 4; phần máy chủ (`parity`, `excel-roundtrip`, `fuzz`, `bigdata`, `reports`) còn đúng tới khi Phiên 2 gỡ action điện nước.
+
 Móc giả lập ở `tests/review-hooks.mjs` (mặc định tắt). Khi thêm biểu mẫu sửa mới: gọi `sameAsRecord` (js/form.js) trước khi gửi.

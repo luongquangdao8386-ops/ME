@@ -10,24 +10,22 @@ const ok = (r) => { assert.equal(r.ok, true, JSON.stringify(r)); return r; };
 function setup() {
   const env = freshServer();
   const c = ownerClient(env);
-  const ids = { eq: uuid(), mat: uuid(), co: uuid(), meter: uuid(), panel: uuid(), cl: uuid(), loc: uuid() };
+  const ids = { eq: uuid(), mat: uuid(), co: uuid(), panel: uuid(), cl: uuid(), loc: uuid() };
   ok(c.write('location.edit', { location_id: ids.loc, name_vi: 'Xưởng A', type: 'WORKSHOP' }));
   ok(c.write('equipment.create', { equipment_id: ids.eq, name_vi: 'Máy nén', manufacture_year: 2019, location_id: ids.loc }));
   ok(c.write('material.create', { material_id: ids.mat, name_vi: 'Lọc', base_unit: 'cái' }));
   ok(c.write('contract.create', { contract_id: ids.co, title_vi: 'HĐ bảo trì', start_date: '2026-01-01', end_date: '2027-01-01' }));
-  ok(c.write('meter.edit', { meter_id: ids.meter, name_vi: 'Điện', utility_type: 'ELECTRICITY', multiplier: 1, reading_cycle_type: 'DAY_1' }));
   ok(c.write('circuit.edit', { entity: 'PANEL', panel_id: ids.panel, name_vi: 'Tủ tổng', panel_type: 'MAIN_SWITCHBOARD', supply_voltage: 400 }));
   ok(c.write('maintenance.checklist.edit', { template_id: ids.cl, template_name_vi: 'Bảo dưỡng', items: [{ label_vi: 'Dầu', result_type: 'PASS_FAIL' }, { label_vi: 'Áp suất', result_type: 'NUMBER', unit: 'bar', min_value: 6, max_value: 8 }] }));
   return { env, ids };
 }
 
-test('web + iPhone: Lưu không đổi gì ở 6 biểu mẫu sửa → không gửi, báo Không có thay đổi, quay về hồ sơ; checklist giữ phiên bản; sửa một ô vẫn lưu', async () => {
+test('web + iPhone: Lưu không đổi gì ở 5 biểu mẫu sửa (d4.45: bỏ Đồng hồ) → không gửi, báo Không có thay đổi, quay về hồ sơ; checklist giữ phiên bản; sửa một ô vẫn lưu', async () => {
   const { env, ids } = setup();
   const forms = [
     [`/equipment/${ids.eq}/edit`, `#/equipment/${ids.eq}`, 'Equipment', 'equipment_id', ids.eq],
     [`/materials/${ids.mat}/edit`, `#/materials/${ids.mat}`, 'Materials', 'material_id', ids.mat],
     [`/contracts/${ids.co}/edit`, `#/contracts/${ids.co}`, 'Contracts', 'contract_id', ids.co],
-    [`/utilities/meters/${ids.meter}/edit`, `#/utilities/meters/${ids.meter}`, 'Meters', 'meter_id', ids.meter],
     [`/circuits/p/${ids.panel}/edit`, `#/circuits/p/${ids.panel}`, 'Panels', 'panel_id', ids.panel]
   ];
   for (const dev of [{ viewport: { width: 1440, height: 900 }, mobile: false }, { viewport: { width: 390, height: 844 }, mobile: true }]) {

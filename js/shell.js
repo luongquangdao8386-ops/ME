@@ -14,13 +14,14 @@ export function setReleasedDot(b) {
   return RELEASED_DOT;
 }
 
-/** 9 mục theo từ điển 3.4, đúng thứ tự lưới 3 × 3 của HOME-01 */
+/**
+ * 8 mục theo từ điển 3.4 (lưới HOME-01 và menu trái). Tách điện nước (d4.45): bỏ mục Điện nước — điện nước quản lý ở app Checksheet.
+ */
 export const MODULES = [
   { key: 'equipment', icon: 'equipment', path: '/equipment', dot: 1 },
   { key: 'maintenance', icon: 'maintenance', path: '/maintenance', dot: 2 },
   { key: 'repairs', icon: 'repairs', path: '/repairs', dot: 2 },
   { key: 'warehouse', icon: 'warehouse', path: '/materials', dot: 1 },
-  { key: 'utilities', icon: 'utilities', path: '/utilities', dot: 3 },
   { key: 'reports', icon: 'reports', path: '/reports', dot: 3 },
   { key: 'circuits', icon: 'circuits', path: '/circuits', dot: 3 },
   { key: 'contracts', icon: 'contracts', path: '/contracts', dot: 1 },

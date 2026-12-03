@@ -197,7 +197,7 @@ export async function renderCircuitList(view, ctx) {
         <td>${loadsOf(g, c, eqs).map((x) => `<div>${x.rec ? biName(x.rec) : '—'}${x.load.supply_role === 'BACKUP' ? ` ${badge('ci.backup_tag')}` : ''}</div>`).join('') || '<span class="muted">—</span>'}</td>
         <td class="num">${c.voltage ? fmtNumber(c.voltage) + '\u00A0V' : ''}</td><td>${breakerText(c)}</td><td>${cableText(c)}</td><td>${badge('circuit_status.' + (c.status || 'IN_USE'))}</td>
         <td>${c.qr_key ? `<a class="icon-btn" href="#/qr/CIRCUIT/${esc(c.circuit_id)}" aria-label="${esc(biText('btn.view_qr'))}">${ICON.qr}</a>` : ''}</td></tr>`; }).join('')}</tbody></table></div>
-      <div class="row pager"><span class="muted small">${bi('ut.showing', { A: circuits.length ? FL.page * PAGE + 1 : 0, B: Math.min(circuits.length, (FL.page + 1) * PAGE), N: circuits.length })}</span>
+      <div class="row pager"><span class="muted small">${bi('list.showing', { A: circuits.length ? FL.page * PAGE + 1 : 0, B: Math.min(circuits.length, (FL.page + 1) * PAGE), N: circuits.length })}</span>
         ${circuits.length > PAGE ? `<button type="button" class="btn small" id="ci-pp" ${FL.page ? '' : 'disabled'}>‹</button><span class="muted small">${FL.page + 1} / ${Math.ceil(circuits.length / PAGE)}</span><button type="button" class="btn small" id="ci-np" ${(FL.page + 1) * PAGE < circuits.length ? '' : 'disabled'}>›</button>` : ''}</div>`;
   } else if (FL.mode === 'panels') {
     // iPhone: danh sách tủ (như bảng Tủ điện của web) — loại tủ, khu vực, số lộ, xác minh; chạm mở hồ sơ tủ
@@ -631,7 +631,7 @@ export async function renderPanelForm(view, ctx) {
   const locOpts = await locOptions();
   view.innerHTML = `<form class="card form-card" novalidate><div class="form-grid">
     ${bilingualInputs('name', pn, { required: true })}
-    ${textInput('panel_code', 'ci.panel_code', pn ? pn.panel_code : '', { maxlength: 32, upper: true, hint: pn ? '' : bi('ut.code_hint') })}
+    ${textInput('panel_code', 'ci.panel_code', pn ? pn.panel_code : '', { maxlength: 32, upper: true, hint: pn ? '' : bi('field.code_auto') })}
     ${selectInput('panel_type', 'ci.panel_type', PANEL_TYPES.map((t) => [t, bi('panel_type.' + t)]), pn ? pn.panel_type : 'DISTRIBUTION_BOARD', { required: true, empty: '' })}
     ${selectInput('equipment_id', 'ci.equipment_of_panel', eqs.map((e) => [e.equipment_id, `${esc(e.equipment_code)} · ${esc(nameText(e))}`]), pn ? pn.equipment_id : '', { hint: bi('ci.panel_eq_hint'), empty: 'ci.equipment_none' })}
     ${selectInput('location_id', 'field.location', locOpts, pn ? pn.location_id : '', { hint: bi('ci.location_hint') })}
@@ -694,7 +694,7 @@ export async function renderCircuitForm(view, ctx) {
     .map((x) => [x.circuit_id, `${esc(x.circuit_code)} · ${esc(nameText(x))} (${esc((g.panels.get(x.panel_id) || {}).panel_code || '')})`]);
   view.innerHTML = `<form class="card form-card" novalidate><div class="form-grid">
     ${bilingualInputs('name', c, { required: true })}
-    ${textInput('circuit_code', 'ci.circuit_code', c ? c.circuit_code : '', { maxlength: 32, upper: true, hint: c ? '' : bi('ut.code_hint') })}
+    ${textInput('circuit_code', 'ci.circuit_code', c ? c.circuit_code : '', { maxlength: 32, upper: true, hint: c ? '' : bi('field.code_auto') })}
     ${selectInput('panel_id', 'ci.parent_panel', panels.map((pn) => [pn.panel_id, `${esc(pn.panel_code)} · ${esc(nameText(pn))}`]), panel0, { required: true })}
     ${selectInput('upstream_circuit_id', 'ci.upstream', upOpts, c ? c.upstream_circuit_id : '', { empty: 'ci.upstream_none' })}
     ${selectInput('supply_role', 'ci.supply_role', ROLES.map((r) => [r, bi('supply_role.' + r)]), c ? c.supply_role : 'PRIMARY', { empty: '' })}

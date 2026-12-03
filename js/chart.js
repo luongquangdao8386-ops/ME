@@ -171,7 +171,7 @@ export function columnChartHtml({ title, titleText = '', unit = '', tone = 'neut
     ${title ? `<figcaption class="vz-title">${title}${unit ? ` <span class="muted small">(${esc(unit)})</span>` : ''}</figcaption>` : ''}
     <div class="vz-svg" tabindex="0" role="img" aria-label="${esc(aria)}"><div class="vz-tip" role="status" hidden><strong></strong><span></span><em></em></div></div>
     <div class="vz-keys">${model.avg ? `<span class="vz-key"><i class="vz-key-avg"></i><span>${bi('chart.avg')}: ${fmtNumber(model.avg, 1)}${u}</span></span>` : ''}
-      ${hollow ? `<span class="vz-key"><i class="vz-key-hollow"></i><span>${bi('ut.chart_hollow')}</span></span>` : ''}
+      ${hollow ? `<span class="vz-key"><i class="vz-key-hollow"></i><span>${bi('chart.hollow')}</span></span>` : ''}
       ${empty ? `<span class="vz-key"><i class="vz-key-none"></i><span>${bi('chart.no_data')}</span></span>` : ''}</div>
     ${note ? `<p class="vz-note muted small">${note}</p>` : ''}
     <details class="vz-table"><summary>${bi('chart.table_view')}</summary>

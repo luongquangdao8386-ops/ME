@@ -8,7 +8,7 @@ import { freshServer, ownerClient, OWNER_CODE, OWNER_PIN } from '../helpers.mjs'
 const IPHONE = { viewport: { width: 390, height: 844 }, mobile: true };
 const go = (page, h) => page.evaluate((x) => { location.hash = x; }, h);
 
-test('iPhone C4: gõ "TU-0" vào ô tìm kiếm của 9 danh sách — ô giữ nguyên phần tử và focus sau mỗi lần vẽ lại; Thiết bị lọc đúng theo mã; về trang chủ rồi vào lại thì ô tìm trống', async () => {
+test('iPhone C4: gõ "TU-0" vào ô tìm kiếm của 8 danh sách (d4.45: bỏ Đồng hồ) — ô giữ nguyên phần tử và focus sau mỗi lần vẽ lại; Thiết bị lọc đúng theo mã; về trang chủ rồi vào lại thì ô tìm trống', async () => {
   const env = freshServer();
   ownerClient(env);
   env.g.pocSeedSampleData();
@@ -25,7 +25,7 @@ test('iPhone C4: gõ "TU-0" vào ô tìm kiếm của 9 danh sách — ô giữ 
       EventTarget.prototype.addEventListener = function (t, ...r) { if (t === 'input') this.__n = (this.__n || 0) + 1; return orig.call(this, t, ...r); };
     });
     const lists = [['#/equipment', '#eq-q'], ['#/repairs', '#rp-q'], ['#/work', '#wk-q'], ['#/maintenance', '#mt-q'], ['#/materials', '#mt-q'],
-      ['#/contracts', '#co-q'], ['#/inspections', '#in-q'], ['#/circuits', '#ci-q'], ['#/utilities/meters', '#ml-q']];
+      ['#/contracts', '#co-q'], ['#/inspections', '#in-q'], ['#/circuits', '#ci-q']];
     for (const [hash, sel] of lists) {
       await go(page, hash);
       await page.waitForSelector(sel);

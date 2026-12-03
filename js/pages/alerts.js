@@ -142,7 +142,7 @@ export async function renderMonth(view, { shell }) {
     const label = `${fmtDate(d)} · ${list.length}`;
     return `<button type="button" class="${cls}" data-day="${d}" aria-label="${esc(label)}" aria-pressed="${d === selDay}">
       <span class="cal-num">${Number(d.slice(8, 10))}</span>
-      <span class="cal-pills">${list.slice(0, 3).map((x) => `<span class="cal-ev ck-${x.kind.toLowerCase()} ${calState(x, t)}">${esc(x.kind === 'READING' ? biText('home.meters_due', { N: x.code }) : x.code || biText(kindKey(x.kind)))}</span>`).join('')}
+      <span class="cal-pills">${list.slice(0, 3).map((x) => `<span class="cal-ev ck-${x.kind.toLowerCase()} ${calState(x, t)}">${esc(x.code || biText(kindKey(x.kind)))}</span>`).join('')}
         ${list.length > 3 ? `<span class="cal-more">${bi('cal.more', { N: list.length - 3 })}</span>` : ''}</span>
       <span class="cal-dots">${list.slice(0, 4).map((x) => `<i class="cal-dot ck-${x.kind.toLowerCase()} ${calState(x, t)}"></i>`).join('')}${list.length > 4 ? '<i class="cal-dot plus"></i>' : ''}</span>
     </button>`;
@@ -153,7 +153,7 @@ export async function renderMonth(view, { shell }) {
     const list = byDay.get(d) || [];
     return `<div class="cal-group"><div class="cal-date${d === t ? ' today' : ''}"><strong>${esc(fmtDate(d))}</strong> <span class="muted">${bi('weekday.' + weekday(d))}</span></div>
       ${list.length ? list.map((x) => `<a class="cal-item k-${x.kind.toLowerCase()} ${calState(x, t)}" href="#${esc(x.href)}">
-        <div class="cal-item-top">${kindTag(x.kind)}${x.kind !== 'READING' && x.code ? `<span class="code">${esc(x.code)}</span>` : ''}${x.sub ? `<span class="muted small">${bi(x.sub === 'END' ? 'field.end_date' : 'field.renewal_notice_date')}</span>` : ''}${calBadge(x, t)}</div>
+        <div class="cal-item-top">${kindTag(x.kind)}${x.code ? `<span class="code">${esc(x.code)}</span>` : ''}${x.sub ? `<span class="muted small">${bi(x.sub === 'END' ? 'field.end_date' : 'field.renewal_notice_date')}</span>` : ''}${calBadge(x, t)}</div>
         ${x.title ? `<div class="cal-item-title">${esc(x.title)}</div>` : ''}</a>`).join('') : `<p class="muted small">${bi('cal.no_items_day')}</p>`}</div>`;
   }).join('');
   const agendaHead = selDay
@@ -191,5 +191,5 @@ export async function renderMonth(view, { shell }) {
 }
 
 function kindKey(k) {
-  return { INSPECTION: 'home.item_inspection', CONTRACT: 'home.item_contract', SERVICE: 'home.item_service', WO: 'home.item_wo', PLAN: 'cal.item_plan', READING: 'home.item_reading' }[k];
+  return { INSPECTION: 'home.item_inspection', CONTRACT: 'home.item_contract', SERVICE: 'home.item_service', WO: 'home.item_wo', PLAN: 'cal.item_plan' }[k];
 }

@@ -10,12 +10,13 @@ import { freshServer, ownerClient, userClient, uuid, OWNER_CODE, OWNER_PIN } fro
 const go = (page, h) => page.evaluate((x) => { location.hash = '#/__x' + Math.random(); location.hash = x; }, h);
 const row = (env, s, k, id) => env.rows(s).find((x) => x[k] === id);
 
-test('web: Đồng hồ, Thiết bị, Phiếu báo sự cố — người khác lưu trước → hộp xung đột → Sửa tiếp giữ ô tôi sửa + ô người kia; Dùng bản máy chủ', async () => {
+test('web: Tủ điện, Thiết bị, Phiếu báo sự cố — người khác lưu trước → hộp xung đột → Sửa tiếp giữ ô tôi sửa + ô người kia; Dùng bản máy chủ', async () => {
   const env = freshServer();
   const c = ownerClient(env);
   const other = userClient(env, 'U-C3', 3, '694127');
   const m = uuid(), eq = uuid(), rp = uuid();
-  assert.equal(c.write('meter.edit', { meter_id: m, name_vi: 'Điện xưởng', utility_type: 'ELECTRICITY', multiplier: 1, reading_cycle_type: 'DAY_1' }).ok, true);
+  // d4.45 tách điện nước: biểu mẫu Đồng hồ không còn trong M&E → thử bằng biểu mẫu Tủ điện (cùng đường xử lý xung đột chung)
+  assert.equal(c.write('circuit.edit', { entity: 'PANEL', panel_id: m, name_vi: 'Tủ xưởng', panel_type: 'DISTRIBUTION_BOARD' }).ok, true);
   assert.equal(c.write('equipment.create', { equipment_id: eq, name_vi: 'Máy nén 01' }).ok, true);
   assert.equal(c.write('repair.report', { repair_id: rp, equipment_id: eq, symptom_vi: 'Kêu to', severity: 'MEDIUM' }).ok, true);
   const app = await openApp({ env, viewport: { width: 1440, height: 900 }, mobile: false });
@@ -23,24 +24,24 @@ test('web: Đồng hồ, Thiết bị, Phiếu báo sự cố — người khác
   try {
     await page.fill('#emp', OWNER_CODE); await page.fill('#pin', OWNER_PIN); await page.click('#login-btn');
     await page.waitForSelector('.grid9', { timeout: 20000 });
-    // Đồng hồ: tôi đổi tên, người khác đổi vị trí
-    await go(page, `#/utilities/meters/${m}/edit`);
+    // Tủ điện: tôi đổi tên, người khác đổi dòng định mức
+    await go(page, `#/circuits/p/${m}/edit`);
     await page.waitForSelector('#f-name_vi');
-    assert.equal(c.write('meter.edit', { meter_id: m, position_vi: 'Tủ MSB' }, { expected_version: row(env, 'Meters', 'meter_id', m).record_version }).ok, true);
-    await page.fill('#f-name_vi', 'Điện xưởng A');
+    assert.equal(c.write('circuit.edit', { entity: 'PANEL', panel_id: m, rated_current: 250 }, { expected_version: row(env, 'Panels', 'panel_id', m).record_version }).ok, true);
+    await page.fill('#f-name_vi', 'Tủ xưởng A');
     await page.click('#fm-save');
     await page.waitForSelector('.modal .tbl.conflict');
-    assert.match(await page.textContent('.modal'), /Điện xưởng A/);
+    assert.match(await page.textContent('.modal'), /Tủ xưởng A/);
     await page.locator('.modal .btn.primary').click(); // Sửa tiếp trên bản máy chủ
     // biểu mẫu mở lại theo bản máy chủ (vị trí của người kia) rồi điền lại ô tôi sửa
     await page.waitForFunction(() => /giữ các ô bạn đã sửa/.test(document.querySelector('#toast').textContent));
-    assert.equal(await page.inputValue('#f-position_vi'), 'Tủ MSB');
-    assert.equal(await page.inputValue('#f-name_vi'), 'Điện xưởng A');
+    assert.equal(await page.inputValue('#f-rated_current'), '250');
+    assert.equal(await page.inputValue('#f-name_vi'), 'Tủ xưởng A');
     await page.click('#fm-save');
-    await page.waitForFunction((id) => location.hash === '#/utilities/meters/' + id, m);
-    const mr = row(env, 'Meters', 'meter_id', m);
-    assert.equal(mr.name_vi, 'Điện xưởng A');
-    assert.equal(mr.position_vi, 'Tủ MSB');
+    await page.waitForFunction((id) => location.hash === '#/circuits/p/' + id, m);
+    const mr = row(env, 'Panels', 'panel_id', m);
+    assert.equal(mr.name_vi, 'Tủ xưởng A');
+    assert.equal(Number(mr.rated_current), 250);
     // Thiết bị (trước có hộp riêng, Sửa tiếp bắt gõ lại): nay điền lại
     await go(page, `#/equipment/${eq}/edit`);
     await page.waitForSelector('#f-name_vi');

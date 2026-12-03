@@ -24,14 +24,15 @@ const go = (page, h) => page.evaluate((x) => { location.hash = x; }, h);
 const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 
 for (const [name, vp] of [['iphone', IPHONE], ['web', WEB]]) {
-  test(`trang chủ ${name}: lưới 9 ô (Đợt 3 đã chạy: đủ 9 ô), nav/menu, logo chỉ ở trang chủ, không M&E ở header nghiệp vụ (NT1-01, 02, 04)`, async () => {
+  test(`trang chủ ${name}: lưới 8 ô (Đợt 3 đã chạy, d4.45 tách điện nước: không còn ô Điện nước), nav/menu, logo chỉ ở trang chủ, không M&E ở header nghiệp vụ (NT1-01, 02, 04)`, async () => {
     const app = await openApp({ env: seeded(), ...vp });
     try {
       const { page } = app;
       await login(page);
-      assert.equal(await page.locator('.grid9 > .tile').count(), 9);
+      assert.equal(await page.locator('.grid9 > .tile').count(), 8);
+      assert.equal(await page.locator('.grid9 [href="#/utilities"], .side-nav [href="#/utilities"]').count(), 0, 'không còn Điện nước');
       assert.equal(await page.locator('.grid9 > .tile.dim[aria-disabled="true"]').count(), 0, 'Đợt 3 đã chạy: không còn ô "Sắp có"');
-      for (const h of ['maintenance', 'repairs', 'utilities', 'reports', 'circuits']) assert.equal(await page.locator(`.grid9 > a.tile[href="#/${h}"]`).count(), 1, h);
+      for (const h of ['maintenance', 'repairs', 'reports', 'circuits']) assert.equal(await page.locator(`.grid9 > a.tile[href="#/${h}"]`).count(), 1, h);
       const grid = await page.textContent('.grid9');
       assert.ok(grid.includes('Kho vật tư · 物料库') && grid.includes('Tra cứu lộ điện · 电路查询'), 'C1');
       assert.ok(!grid.includes('Sắp có'));
@@ -42,7 +43,7 @@ for (const [name, vp] of [['iphone', IPHONE], ['web', WEB]]) {
         assert.equal(await page.getAttribute('.bnav-item[data-nav="work"]', 'aria-disabled'), null, 'Công việc đã mở (Đợt 2)');
         assert.ok((await page.textContent('.bnav')).includes('Nhắc hạn'));
       } else {
-        assert.equal(await page.locator('.side-nav .side-item').count(), 13);
+        assert.equal(await page.locator('.side-nav .side-item').count(), 12);
         assert.ok((await page.textContent('.side-title')).includes('Danh mục · 功能菜单'));
         assert.ok((await page.textContent('.home-today')).includes('Công việc hôm nay · 今日工作'));
         // d4.23: menu trái có nền màu nhẹ (khác nền trắng), mục đang mở là thẻ trắng có ô biểu tượng navy, mục khác ô biểu tượng trắng
@@ -74,7 +75,7 @@ for (const [name, vp] of [['iphone', IPHONE], ['web', WEB]]) {
       assert.equal(await page.locator('img.brand-logo').count(), 0);
       assert.ok(!(await page.textContent('.hdr')).includes('M&E'));
       for (const h of ['#/alerts', '#/account', '#/account/drafts', '#/materials', '#/alerts/month', '#/work', '#/maintenance', '#/repairs', '#/maintenance/checklists',
-        '#/utilities', '#/utilities/meters', '#/utilities/tariffs', '#/circuits', '#/reports', '#/reports/templates']) {
+        '#/utilities', '#/circuits', '#/reports', '#/reports/templates']) {
         await go(page, h);
         await page.waitForTimeout(400);
         assert.ok(await noOverflow(page), h);
@@ -96,7 +97,7 @@ test('máy chủ đã dán Code.gs Đợt 2 nhưng chưa chạy migrateSchema: a
   try {
     const { page } = app;
     await login(page);
-    assert.equal(await page.locator('.grid9 > .tile.dim[aria-disabled="true"]').count(), 5);
+    assert.equal(await page.locator('.grid9 > .tile.dim[aria-disabled="true"]').count(), 4);
     assert.equal(await page.getAttribute('.bnav-item[data-nav="work"]', 'aria-disabled'), 'true');
     await go(page, '#/maintenance');
     await page.waitForFunction(() => document.querySelector('.view').textContent.includes('Chức năng sẽ có ở đợt sau'));
@@ -104,7 +105,7 @@ test('máy chủ đã dán Code.gs Đợt 2 nhưng chưa chạy migrateSchema: a
   } finally { await app.close(); }
 });
 
-test('máy chủ đã dán Code.gs Đợt 3 nhưng chưa chạy migrateSchema: app giữ Đợt 2 — Điện nước, Báo cáo, Tra cứu lộ điện mờ "Sắp có", chạm báo đợt sau', async () => {
+test('máy chủ đã dán Code.gs Đợt 3 nhưng chưa chạy migrateSchema: app giữ Đợt 2 — Báo cáo, Tra cứu lộ điện mờ "Sắp có", chạm báo đợt sau', async () => {
   const env = seeded();
   const g = env.g;
   g.dbReset_();
@@ -115,10 +116,10 @@ test('máy chủ đã dán Code.gs Đợt 3 nhưng chưa chạy migrateSchema: a
     const { page } = app;
     await login(page);
     const dims = page.locator('.grid9 > .tile.dim[aria-disabled="true"]');
-    assert.equal(await dims.count(), 3);
-    for (let i = 0; i < 3; i++) assert.ok((await dims.nth(i).textContent()).includes('Sắp có · 即将推出'));
+    assert.equal(await dims.count(), 2);
+    for (let i = 0; i < 2; i++) assert.ok((await dims.nth(i).textContent()).includes('Sắp có · 即将推出'));
     const dimText = (await dims.allTextContents()).join('|');
-    assert.ok(dimText.includes('Điện nước') && dimText.includes('Báo cáo') && dimText.includes('Tra cứu lộ điện'), dimText);
+    assert.ok(!dimText.includes('Điện nước') && dimText.includes('Báo cáo') && dimText.includes('Tra cứu lộ điện'), dimText);
     assert.equal(await page.locator('.grid9 > a.tile[href="#/maintenance"]').count(), 1);
     assert.equal(await page.getAttribute('.bnav-item[data-nav="work"]', 'aria-disabled'), null, 'Công việc vẫn mở (Đợt 2)');
     // Chạm ô mờ: không chuyển màn, báo "Chức năng sẽ có ở đợt sau"
@@ -127,10 +128,13 @@ test('máy chủ đã dán Code.gs Đợt 3 nhưng chưa chạy migrateSchema: a
     assert.equal(await page.evaluate(() => location.hash), '#/');
     await page.waitForFunction(() => document.querySelector('#toast').textContent.includes('该功能将在后续版本推出'));
     // Mở thẳng địa chỉ màn Đợt 3 (tem QR, link cũ): báo đợt sau, không gọi action chưa bật
-    for (const h of ['#/utilities', '#/reports', '#/circuits']) {
+    for (const h of ['#/reports', '#/circuits']) {
       await go(page, h);
       await page.waitForFunction(() => document.querySelector('.view').textContent.includes('Chức năng sẽ có ở đợt sau'));
     }
+    // d4.45: địa chỉ cũ Điện nước báo không còn dùng trong M&E (ở mọi đợt)
+    await go(page, '#/utilities');
+    await page.waitForSelector('.view .ut-retired');
     // Nút Báo cáo ở module đã chạy (Thiết bị) còn mờ "Sắp có", chưa có nút xuất PDF hồ sơ
     await go(page, '#/equipment');
     await page.waitForSelector('.view button.btn[data-soon="1"]');

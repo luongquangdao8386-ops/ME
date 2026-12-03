@@ -1,4 +1,4 @@
-// d4.30: trang chủ bố cục Mẫu 3 (người dùng chọn 04/11/2026) — trái 9 ô chức năng to, phải bảng Việc cần làm
+// d4.30: trang chủ bố cục Mẫu 3 (người dùng chọn 04/11/2026) — trái 9 ô chức năng to (d4.45 tách điện nước: 8 ô), phải bảng Việc cần làm
 // (ô số Quá hạn / Sắp tới hạn / Việc tuần này, dải 7 ngày có chấm, danh sách việc); không tràn (iPhone 390, web 1440),
 // web hai cột cao bằng nhau; khi chưa có việc: một dòng "Không có việc quá hạn…" + "Tuần này chưa có việc nào"
 import { test } from 'node:test';
@@ -47,13 +47,13 @@ const noOverflow = (page) => page.evaluate(() => {
 });
 
 for (const [name, vp] of [['iphone', IPHONE], ['web', WEB]]) {
-  test(`trang chủ ${name}: Mẫu 3 — 9 ô, bảng Việc cần làm (ô số, 7 ngày, việc quá hạn + hôm nay), không tràn, không còn nút chọn bố cục`, async () => {
+  test(`trang chủ ${name}: Mẫu 3 — 8 ô, bảng Việc cần làm (ô số, 7 ngày, việc quá hạn + hôm nay), không tràn, không còn nút chọn bố cục`, async () => {
     const app = await openApp({ env: seeded(), ...vp });
     try {
       const { page } = app;
       await login(page);
       assert.equal(await page.locator('.hl-pick').count(), 0, 'đã bỏ dải nút chọn bố cục');
-      assert.equal(await page.locator('.hl-mods .grid9 > .tile').count(), 9);
+      assert.equal(await page.locator('.hl-mods .grid9 > .tile').count(), 8);
       assert.equal(await page.locator('.hl-strip .hl-pill').count(), 7);
       assert.equal(await page.locator('.hl-pill.today').count(), 1);
       const panel = await page.textContent('.hl-panel');
@@ -76,7 +76,10 @@ for (const [name, vp] of [['iphone', IPHONE], ['web', WEB]]) {
         assert.ok(overCodes.length >= 2, JSON.stringify(overCodes));
         for (const code of overCodes) assert.ok(panel.includes(code), `${code} quá hạn ở bảng dưới phải có ở bảng trên`);
       } else {
-        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.home .tile')).flexDirection), 'column');
+        // d4.45 (8 ô): iPhone 2 cột × 4 hàng, ô nằm ngang (biểu tượng trái, chữ phải); máy hẹp ≤ 360 px mới dựng đứng
+        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.home .tile')).flexDirection), 'row');
+        const xs = await page.$$eval('.hl-mods .grid9 > .tile', (ts) => [...new Set(ts.map((t) => Math.round(t.getBoundingClientRect().x)))].length);
+        assert.equal(xs, 2, '2 cột');
       }
       // bấm dòng quá hạn đầu tiên → mở đúng phiếu
       await page.click('.hl-sec.over .hl-row');

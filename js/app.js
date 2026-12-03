@@ -24,8 +24,8 @@ export function entityPath(type, id) {
   return {
     EQUIPMENT: '/equipment/', MATERIAL: '/materials/', INSPECTION_REQUIREMENT: '/inspections/', INSPECTION: '/inspections/record/',
     CONTRACT: '/contracts/', MAINTENANCE_PLAN: '/maintenance/plans/', WORK_ORDER: '/maintenance/wo/', REPAIR: '/repairs/',
-    // Đợt 3: tem đồng hồ mở thẳng màn nhập chỉ số (người không ghi được chỉ số thì sang hồ sơ đồng hồ)
-    METER: '/utilities/read/', PANEL: '/circuits/p/', CIRCUIT: '/circuits/c/', REPORT_RUN: '/reports/saved/'
+    // Đợt 3: tủ, lộ điện, báo cáo đã lưu (đồng hồ điện nước đã gỡ khỏi M&E — tem cũ báo "không còn dùng", xem openResolved)
+    PANEL: '/circuits/p/', CIRCUIT: '/circuits/c/', REPORT_RUN: '/reports/saved/'
   }[type] + encodeURIComponent(id);
 }
 
@@ -178,7 +178,17 @@ export function scanAndOpen() {
   });
 }
 
+/** Tem đồng hồ điện nước cũ (Tách điện nước, d4.45): điện nước không còn trong M&E */
+async function meterRetired() {
+  await dialog({
+    title: bi('nav.scan'),
+    body: `<p>${bi('ut_retired.qr')}</p><p class="muted small">${bi('ut_retired.hint')}</p>`,
+    actions: [{ label: bi('btn.close'), kind: 'primary', value: true }]
+  });
+}
+
 export async function openResolved(r) {
+  if (r.entity_type === 'METER') { await meterRetired(); return; }
   if (r.qr_state === 'OK' && r.entity_type && r.entity_id) { navigate(entityPath(r.entity_type, r.entity_id)); return; }
   if (r.qr_state === 'UNAVAILABLE' && r.offline) { toast(bi('sync.need_network'), 'err'); return; }
   const key = r.qr_state === 'INACTIVE' && r.entity_type ? null : qrStateText(r.qr_state);
@@ -220,18 +230,9 @@ function registerRoutes() {
   route('/repairs/new', soonOr(2, lazy('./pages/repairs.js', 'renderReportForm')), { nav: 'repairs' });
   route('/repairs/:id', soonOr(2, lazy('./pages/repairs.js', 'renderRepair')), { nav: 'repairs' });
   route('/repairs/:id/edit', soonOr(2, lazy('./pages/repairs.js', 'renderReportForm')), { nav: 'repairs' });
-  // Đợt 3: Điện nước (UT-01..03, WEB-UT-01), Lộ điện (CI-01..03, WEB-CI-01), Báo cáo (RE-01..03, WEB-RE-01)
-  route('/utilities', soonOr(3, lazy('./pages/utilities.js', 'renderUtilities')), { nav: 'utilities' });
-  route('/utilities/meters', soonOr(3, lazy('./pages/utilities.js', 'renderMeterList')), { nav: 'utilities' });
-  route('/utilities/meters/new', soonOr(3, lazy('./pages/utilities.js', 'renderMeterForm')), { nav: 'utilities' });
-  route('/utilities/meters/:id', soonOr(3, lazy('./pages/utilities.js', 'renderMeter')), { nav: 'utilities' });
-  route('/utilities/meters/:id/edit', soonOr(3, lazy('./pages/utilities.js', 'renderMeterForm')), { nav: 'utilities' });
-  route('/utilities/meters/:id/event', soonOr(3, lazy('./pages/utilities.js', 'renderEventForm')), { nav: 'utilities' });
-  route('/utilities/read/:id', soonOr(3, lazy('./pages/utilities.js', 'renderReadingForm')), { nav: 'utilities' });
-  route('/utilities/tariffs', soonOr(3, lazy('./pages/utilities.js', 'renderTariffs')), { nav: 'utilities' });
-  route('/utilities/loss', soonOr(3, lazy('./meter-balance.js', 'renderLossTolerance')), { nav: 'utilities' });
-  route('/utilities/tariffs/new', soonOr(3, lazy('./pages/utilities.js', 'renderTariffForm')), { nav: 'utilities' });
-  route('/utilities/tariffs/:id', soonOr(3, lazy('./pages/utilities.js', 'renderTariffForm')), { nav: 'utilities' });
+  // Tách điện nước (d4.45): Điện nước không còn trong M&E — mọi địa chỉ cũ #/utilities… (đánh dấu, link cũ) chỉ báo "không còn dùng"
+  for (const p of ['/utilities', '/utilities/:a', '/utilities/:a/:b', '/utilities/:a/:b/:c']) route(p, lazy('./pages/misc.js', 'renderUtilitiesRetired'), { nav: '' });
+  // Đợt 3: Lộ điện (CI-01..03, WEB-CI-01), Báo cáo (RE-01..03, WEB-RE-01)
   route('/circuits', soonOr(3, lazy('./pages/circuits.js', 'renderCircuitList')), { nav: 'circuits' });
   route('/circuits/trace', soonOr(3, lazy('./pages/circuits.js', 'renderTrace')), { nav: 'circuits' });
   route('/circuits/p/new', soonOr(3, lazy('./pages/circuits.js', 'renderPanelForm')), { nav: 'circuits' });
@@ -295,7 +296,7 @@ function registerRoutes() {
   for (const m of MODULES) if (m.dot > 3) route(m.path, lazy('./pages/misc.js', 'renderComingSoon'), { nav: m.key });
   route('/r/:key', async (view, ctx) => {
     const r = await resolveScan({ kind: 'qr', key: ctx.params.key });
-    if (r.qr_state === 'OK') { navigate(entityPath(r.entity_type, r.entity_id), { replace: true }); return; }
+    if (r.qr_state === 'OK' && r.entity_type !== 'METER') { navigate(entityPath(r.entity_type, r.entity_id), { replace: true }); return; }
     navigate('/', { replace: true });
     await openResolved(r);
   }, { nav: '' });
@@ -342,7 +343,7 @@ function refreshIfAccount() { if (app.shell && currentPath().startsWith('/accoun
 
 // Màn xem (danh sách, chi tiết phiếu) có nhãn "Đã lưu trên máy": tự gửi nháp xong thì vẽ lại theo bản máy chủ.
 // Không vẽ lại màn nhập (…/new, …/edit, Excel), khi đang mở hộp thoại hoặc đang gõ trong ô nhập (mất chữ chưa lưu).
-const VIEW_PAGE = /^\/(work|maintenance|repairs|materials|utilities|utilities\/meters|utilities\/meters\/[^/]+|circuits|maintenance\/(wo|plans)\/[^/]+|repairs\/[^/]+|equipment\/[^/]+|contracts\/[^/]+|inspections\/[^/]+)?$/;
+const VIEW_PAGE = /^\/(work|maintenance|repairs|materials|circuits|maintenance\/(wo|plans)\/[^/]+|repairs\/[^/]+|equipment\/[^/]+|contracts\/[^/]+|inspections\/[^/]+)?$/;
 function refreshAfterSend(r) {
   if (!app.shell) return;
   const path = currentPath();
@@ -352,14 +353,6 @@ function refreshAfterSend(r) {
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('.view')) return;
   refresh();
 }
-
-// d4.26: mục Chờ bạn xử lý lấy thêm từ máy chủ (thất thoát điện nước) → cập nhật số trên nút Công việc, vẽ lại trang chủ / Công việc
-window.addEventListener('me:pending-changed', () => {
-  updateSyncStatus().catch(() => {});
-  const path = currentPath();
-  const a = document.activeElement;
-  if ((path === '/' || path === '/work') && !document.querySelector('.modal') && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) refresh();
-});
 
 window.addEventListener('online', async () => {
   app.offline = false;

@@ -1,23 +1,14 @@
-// Đợt 3 trên giao diện: Điện nước (UT-01..03, WEB-UT-01), Lộ điện (CI-01..03, WEB-CI-01, B2), Báo cáo (RE-01..03, WEB-RE-01)
-// — 390×844 và 1440×900; nhập chỉ số khi mất mạng; quét tem đồng hồ mở màn nhập chỉ số; báo cáo không logo
+// Đợt 3 trên giao diện: Lộ điện (CI-01..03, WEB-CI-01, B2), Báo cáo (RE-01..03, WEB-RE-01) — 390×844 và 1440×900; báo cáo không logo.
+// Tách điện nước (d4.45): Điện nước gỡ khỏi M&E — trang chủ 8 ô, địa chỉ cũ #/utilities… và tem đồng hồ cũ báo "không còn dùng";
+// máy chủ giả lập vẫn có đồng hồ/chỉ số (dữ liệu thử, Phiên 3 mới xóa) để thử app không hiện chúng
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import zlib from 'node:zlib';
 import { openApp, SHOTS } from './harness.mjs';
 import { freshServer, ownerClient, userClient, OWNER_CODE, OWNER_PIN, uuid, fakePdfB64 } from '../helpers.mjs';
 
 const IPHONE = { viewport: { width: 390, height: 844 }, mobile: true };
 const WEB = { viewport: { width: 1440, height: 900 }, mobile: false };
-function png(w = 32, h = 24, rgb = [200, 60, 40]) {
-  const crcT = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcT[n] = c >>> 0; }
-  const crc = (b) => { let c = 0xffffffff; for (const x of b) c = crcT[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([len, td, c]); };
-  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 2;
-  const raw = Buffer.alloc((w * 3 + 1) * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set(rgb, y * (w * 3 + 1) + 1 + x * 3);
-  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
-}
 const go = (page, h) => page.evaluate((x) => { location.hash = x; }, h);
 /** Không phần tử nào thò ra ngoài bề ngang màn hình (trừ nội dung trong khung cuộn ngang .table-wrap/.chips) */
 const noOverflow = (page) => page.evaluate(() => {
@@ -29,7 +20,6 @@ const noOverflow = (page) => page.evaluate(() => {
     return r.width > 0 && r.right > w + 1;
   });
 });
-const queue = (page) => page.evaluate(async () => (await (await import('./js/sync.js')).queueItems()).map((o) => ({ a: o.action, id: o.entity_id, parent: o.parent_id, state: o.state })));
 const viewText = (page) => page.textContent('.view');
 
 async function login(page, code = OWNER_CODE, pin = OWNER_PIN) {
@@ -37,11 +27,6 @@ async function login(page, code = OWNER_CODE, pin = OWNER_PIN) {
   await page.fill('#pin', pin);
   await page.click('#login-btn');
   await page.waitForSelector('.grid9', { timeout: 15000 });
-}
-
-async function waitQueueEmpty(page) {
-  for (let i = 0; i < 80 && (await queue(page)).length > 0; i++) await page.waitForTimeout(400);
-  assert.deepEqual(await queue(page), []);
 }
 
 /** Ngày giờ Việt Nam theo đồng hồ thật lùi n ngày: 'YYYY-MM-DD' */
@@ -99,58 +84,39 @@ function setup() {
   return { env, c, loc, elec, water, a, b, eqDb, eqM, DB, MSB, c5, dn, kt };
 }
 
-test('iPhone C4: trang chủ có Điện nước/Lộ điện/Báo cáo; UT-01 kỳ 5 ngày 130 kWh + biểu đồ; UT-02 đồng hồ; UT-03 nhập chỉ số khi mất mạng → có mạng gửi đúng 1 chỉ số; báo cáo điện nước không logo', async () => {
+test('iPhone C4: tách điện nước (d4.45) — trang chủ 8 ô, không còn Điện nước; địa chỉ cũ #/utilities… và mẫu báo cáo Điện nước báo "không còn dùng"; báo cáo Lộ điện không logo, lưu có số BC', async () => {
   const s = setup();
   const app = await openApp({ env: s.env, ...IPHONE });
-  const { page, context, env } = app;
+  const { page, env } = app;
   try {
     await login(page);
-    for (const k of ['utilities', 'circuits', 'reports']) assert.equal(await page.locator(`.grid9 a.tile[href="#/${k}"]`).count(), 1, k + ' đã mở (không còn Sắp có)');
+    assert.equal(await page.locator('.grid9 .tile').count(), 8, 'lưới 8 ô');
+    assert.equal(await page.locator('.grid9 a.tile[href="#/utilities"]').count(), 0, 'không còn ô Điện nước');
+    for (const k of ['circuits', 'reports']) assert.equal(await page.locator(`.grid9 a.tile[href="#/${k}"]`).count(), 1, k + ' đã mở (không còn Sắp có)');
     assert.ok((await page.textContent('.grid9')).includes('lộ'), 'ô Lộ điện có số lộ');
+    assert.ok(!(await viewText(page)).includes('cần đọc'), 'trang chủ không còn "N cần đọc"');
+    assert.ok(await noOverflow(page));
     await page.screenshot({ path: path.join(SHOTS, 'd3-home-iphone.png'), fullPage: true });
-    // UT-01: lùi về kỳ đã chốt
-    await go(page, '#/utilities');
-    await page.waitForSelector('.ut-filters');
-    const elecKpi = () => page.textContent('.kpi.tone-elec .kpi-value').catch(() => '');
-    for (let i = 0; i < 4 && !(await elecKpi()).includes('130'); i++) { await page.click('#ut-prev'); await page.waitForTimeout(600); }
-    await page.waitForFunction(() => document.querySelector('.kpi.tone-elec .kpi-value') && document.querySelector('.kpi.tone-elec .kpi-value').textContent.includes('130'));
-    assert.ok((await page.textContent('.kpis')).includes('kWh'));
-    assert.ok((await page.textContent('.kpis')).includes('15'), 'nước 15 m³');
-    assert.equal(await page.locator('.vz').count(), 2, 'biểu đồ điện và nước tách riêng');
+    // Địa chỉ cũ (đánh dấu, link cũ): trang báo không còn dùng, không lỗi
+    for (const h of ['#/utilities', '#/utilities/meters', `#/utilities/meters/${s.elec}`, `#/utilities/read/${s.elec}`, '#/utilities/loss']) {
+      await go(page, h);
+      await page.waitForFunction((x) => location.hash === x && document.querySelector('.view .ut-retired'), h, { timeout: 15000 });
+      assert.ok((await viewText(page)).includes('không còn dùng trong M&E'), h);
+    }
     assert.ok(await noOverflow(page));
-    await page.screenshot({ path: path.join(SHOTS, 'd3-ut01-iphone.png'), fullPage: true });
-    // UT-02
-    await go(page, '#/utilities/meters');
-    await page.waitForSelector('.meter-card');
-    assert.equal(await page.locator('.meter-card').count(), 2);
-    assert.ok(await noOverflow(page));
-    await page.screenshot({ path: path.join(SHOTS, 'd3-ut02-iphone.png'), fullPage: true });
-    // Hồ sơ đồng hồ điện
-    await go(page, `#/utilities/meters/${s.elec}`);
-    await page.waitForSelector('.ut-head');
-    assert.ok((await viewText(page)).includes('12 480') || (await viewText(page)).includes('12 480'));
-    await page.screenshot({ path: path.join(SHOTS, 'd3-meter-iphone.png'), fullPage: true });
-    // UT-03: mất mạng → lưu trên máy
-    await go(page, `#/utilities/read/${s.elec}`);
-    await page.waitForSelector('#f-val');
-    await context.setOffline(true);
-    await page.fill('#f-val', '12610');
-    await page.waitForFunction(() => document.querySelector('#ut-use').textContent.includes('130'));
-    await page.screenshot({ path: path.join(SHOTS, 'd3-ut03-iphone.png'), fullPage: true });
-    await page.click('#ut-send');
-    await page.waitForSelector('[data-tab="readings"]', { timeout: 15000 });
-    const q = await queue(page);
-    assert.deepEqual(q.map((x) => x.a), ['reading.create']);
-    assert.ok((await viewText(page)).includes('Đã lưu trên máy'));
-    await context.setOffline(false);
-    await waitQueueEmpty(page);
-    const reads = env.rows('MeterReadings').filter((r) => r.meter_id === s.elec);
-    assert.equal(reads.length, 3);
-    assert.equal(reads.filter((r) => r.cumulative_value === 12610).length, 1);
-    // Báo cáo điện nước kỳ đã chốt: không logo, có số báo cáo khi lưu
+    await page.screenshot({ path: path.join(SHOTS, 'd3-ut-retired-iphone.png'), fullPage: true });
+    // Báo cáo: danh sách không có mẫu Điện nước; link cũ tới mẫu → "không còn dùng"
+    await go(page, '#/reports');
+    await page.waitForSelector('.rp-list');
+    assert.equal(await page.locator('.view a[href*="RPT_UTILITIES"]').count(), 0, 'không có mẫu Điện nước');
+    assert.ok((await page.locator('.view a[href*="RPT_CIRCUITS"]').count()) > 0);
     await go(page, `#/reports/run/RPT_UTILITIES?period_type=DAY_5&date=${s.a}`);
-    await page.waitForSelector('.paper');
-    assert.ok((await page.textContent('.paper')).includes('130'));
+    await page.waitForSelector('.view .ut-retired', { timeout: 15000 });
+    assert.equal(await page.locator('#f-meter_id, [data-pt], .paper').count(), 0);
+    // Báo cáo Lộ điện: không logo, có số báo cáo khi lưu
+    await go(page, '#/reports/run/RPT_CIRCUITS');
+    await page.waitForSelector('.paper', { timeout: 15000 });
+    assert.ok((await page.textContent('.paper')).includes('Lộ máy nén khí'));
     assert.equal(await page.locator('.view .brand, .view img[src*="logo"], .paper svg.brand-logo').count(), 0, 'không logo trên báo cáo');
     assert.ok(await noOverflow(page));
     await page.screenshot({ path: path.join(SHOTS, 'd3-re02-iphone.png'), fullPage: true });
@@ -308,37 +274,30 @@ test('web C4: bản vẽ KT tải lên hiện ở "Chờ bạn xử lý" (Công 
   } finally { await app2.close(); }
 });
 
-test('iPhone ĐN: quét tem đồng hồ mở thẳng màn nhập chỉ số; KT quét cùng tem thì sang hồ sơ đồng hồ (không ghi chỉ số)', async () => {
+test('iPhone ĐN, KT: quét tem đồng hồ cũ → báo "Tem đồng hồ này không còn dùng trong M&E" (không mở màn nhập chỉ số, không hồ sơ đồng hồ)', async () => {
   const s = setup();
   const qr = s.env.rows('QrRegistry').find((q) => q.entity_id === s.water).qr_key;
-  for (const [code, pin, sel] of [['U-DN', '583016', '#f-val'], ['U-KT', '583017', '.ut-head']]) {
+  for (const [code, pin] of [['U-DN', '583016'], ['U-KT', '583017']]) {
     const app = await openApp({ env: s.env, ...IPHONE });
     try {
       await login(app.page, code, pin);
       await go(app.page, `#/r/${qr}`);
-      await app.page.waitForSelector(sel, { timeout: 15000 });
-      if (code === 'U-KT') assert.equal(await app.page.locator('#f-val').count(), 0);
+      await app.page.waitForSelector('.modal', { timeout: 15000 });
+      assert.ok((await app.page.textContent('.modal')).includes('Tem đồng hồ này không còn dùng trong M&E'));
+      assert.equal(await app.page.locator('#f-val, .ut-head').count(), 0);
+      await app.page.click('.modal .btn.primary');
+      await app.page.waitForSelector('.grid9');
       assert.deepEqual(app.consoleErrors, []);
     } finally { await app.close(); }
   }
 });
 
-test('web C4: WEB-UT-01 bảng đồng hồ + hai biểu đồ; WEB-CI-01 bảng lộ + vùng hồ sơ; WEB-RE-01 mẫu + xem trước như trang in + báo cáo đã lưu', async () => {
+test('web C4: WEB-CI-01 bảng lộ + vùng hồ sơ; WEB-RE-01 mẫu + xem trước như trang in + báo cáo đã lưu (không có mẫu Điện nước)', async () => {
   const s = setup();
   const app = await openApp({ env: s.env, ...WEB });
   const { page, env } = app;
   try {
     await login(page);
-    await go(page, '#/utilities');
-    await page.waitForSelector('.ut-filters');
-    const elecKpi = () => page.textContent('.kpi.tone-elec .kpi-value').catch(() => '');
-    for (let i = 0; i < 4 && !(await elecKpi()).includes('130'); i++) { await page.click('#ut-prev'); await page.waitForTimeout(600); }
-    await page.waitForSelector('.ut-table');
-    assert.equal(await page.locator('.ut-table tbody tr').count(), 2);
-    assert.ok((await page.textContent('.ut-table')).includes('280'), 'C4 thấy chi phí theo biểu giá');
-    assert.equal(await page.locator('.ut-charts.two .vz').count(), 2);
-    assert.ok(await noOverflow(page));
-    await page.screenshot({ path: path.join(SHOTS, 'd3-web-ut01.png'), fullPage: true });
     await go(page, '#/circuits');
     await page.waitForSelector('.ci-table');
     await page.click(`tr[data-href="/circuits/c/${s.c5}"]`);
@@ -349,6 +308,7 @@ test('web C4: WEB-UT-01 bảng đồng hồ + hai biểu đồ; WEB-CI-01 bảng
     await page.screenshot({ path: path.join(SHOTS, 'd3-web-ci01.png'), fullPage: true });
     await go(page, '#/reports');
     await page.waitForSelector('.rp-web');
+    assert.equal(await page.locator('[data-view="RPT_UTILITIES"]').count(), 0, 'không có mẫu Điện nước');
     await page.click('[data-view="RPT_CIRCUITS"]');
     await page.waitForSelector('#rp-paper .paper', { timeout: 15000 });
     assert.ok((await page.textContent('#rp-paper')).includes('Lộ máy nén khí'));
@@ -363,85 +323,6 @@ test('web C4: WEB-UT-01 bảng đồng hồ + hai biểu đồ; WEB-CI-01 bảng
     await page.screenshot({ path: path.join(SHOTS, 'd3-web-re01.png'), fullPage: true });
     assert.deepEqual(app.consoleErrors, []);
   } finally { await app.close(); }
-});
-
-test('iPhone: Điện nước mở nhanh — vào lại hiện ngay số đã lưu trên máy, hỏi lại máy chủ ở nền rồi vẽ lại khi số đổi; ‹ dùng kỳ lấy sẵn', async () => {
-  const s = setup();
-  const app = await openApp({ env: s.env, ...IPHONE });
-  const { page, calls } = app;
-  const sumCalls = () => calls.filter((x) => x === 'utility.view').length;
-  const elecKpi = () => page.textContent('.kpi.tone-elec .kpi-value').catch(() => '');
-  try {
-    await login(page);
-    await go(page, '#/utilities');
-    await page.waitForSelector('.ut-filters');
-    await page.click('[data-period="DAY_5"]');
-    await page.waitForSelector('.kpi.tone-elec');
-    for (let i = 0; i < 4 && !(await elecKpi()).includes('130'); i++) { await page.click('#ut-prev'); await page.waitForTimeout(700); }
-    assert.ok((await elecKpi()).includes('130'));
-    // Máy khác ghi số chốt sớm hơn trong cửa sổ (07:00 = 12 470) → tiêu thụ kỳ đó thành 120
-    assert.equal(s.dn.write('reading.create', { reading_id: uuid(), meter_id: s.elec, measured_at: T(s.b, '07:00'), cumulative_value: 12470 }).ok, true);
-    await go(page, '#/');
-    await page.waitForSelector('.grid9');
-    // Ghi lại mọi giá trị ô Điện xuất hiện khi vào lại màn
-    await page.evaluate(() => {
-      window.__kpi = [];
-      new MutationObserver(() => { const el = document.querySelector('.kpi.tone-elec .kpi-value'); const t = el ? el.textContent : ''; if (t && window.__kpi[window.__kpi.length - 1] !== t) window.__kpi.push(t); })
-        .observe(document.body, { childList: true, subtree: true, characterData: true });
-    });
-    const before = sumCalls();
-    await page.evaluate(() => history.back());
-    await page.waitForFunction(() => (window.__kpi || []).some((t) => t.includes('120')), null, { timeout: 15000 });
-    const seen = await page.evaluate(() => window.__kpi);
-    assert.ok(seen[0].includes('130'), 'hiện ngay số đã lưu: ' + JSON.stringify(seen));
-    assert.ok(sumCalls() > before, 'có hỏi lại máy chủ ở nền');
-    // Kỳ trước đã lấy sẵn: bấm ‹ là có số ngay (không vòng chờ)
-    await page.click('#ut-prev');
-    await page.waitForSelector('.ut-filters');
-    assert.equal(await page.locator('.ut-loading').count(), 0, 'kỳ trước hiện ngay');
-    assert.deepEqual(app.consoleErrors, []);
-  } finally { await app.close(); }
-});
-
-test('iPhone ĐN: nhập chỉ số kèm ảnh khi mất mạng → có mạng: chỉ số và đúng 1 ảnh lên máy chủ (ảnh xem bằng link); trang đồng hồ hiện ảnh ở máy này và máy tính của quản trị', async () => {
-  const s = setup();
-  const app = await openApp({ env: s.env, ...IPHONE });
-  const { page, context, env } = app;
-  try {
-    await login(page, 'U-DN', '583016');
-    await go(page, `#/utilities/read/${s.elec}`);
-    await page.waitForSelector('#f-val');
-    await context.setOffline(true);
-    await page.fill('#f-val', '12610');
-    await page.setInputFiles('#ut-photo', [{ name: 'dong-ho.png', mimeType: 'image/png', buffer: png() }]);
-    await page.waitForSelector('#ut-photos figure');
-    await page.click('#ut-send');
-    await page.waitForSelector('[data-tab="readings"]', { timeout: 15000 });
-    const q = await queue(page);
-    assert.deepEqual(q.map((x) => x.a), ['reading.create', 'doc.upload']);
-    assert.equal(q[1].parent, q[0].id, 'ảnh gửi sau chỉ số');
-    await context.setOffline(false);
-    await page.evaluate(() => window.dispatchEvent(new Event('online')));
-    await waitQueueEmpty(page);
-    const rd = env.rows('MeterReadings').find((r) => r.cumulative_value === 12610);
-    assert.ok(rd, 'chỉ số đã lên máy chủ');
-    const docs = env.rows('Documents').filter((d) => d.entity_type === 'METER_READING' && d.entity_id === rd.reading_id);
-    assert.equal(docs.length, 1, 'đúng 1 ảnh');
-    assert.equal(docs[0].kind, 'PHOTO_METER');
-    assert.equal(docs[0].access_scope, 'LINK_VIEW');
-    // Máy này: trang đồng hồ hiện ảnh
-    await go(page, '#/');
-    await go(page, `#/utilities/meters/${s.elec}`);
-    await page.waitForSelector('.ut-reads .photos img', { timeout: 15000 });
-  } finally { await app.close(); }
-  // Máy tính quản trị đăng nhập sau: thấy ảnh ở dòng chỉ số
-  const web = await openApp({ env: s.env, ...WEB });
-  try {
-    await login(web.page);
-    await go(web.page, `#/utilities/meters/${s.elec}`);
-    await web.page.waitForSelector('.ut-reads .photos img', { timeout: 15000 });
-    assert.deepEqual(web.consoleErrors, []);
-  } finally { await web.close(); }
 });
 
 test('web C4: Tra cứu lộ điện chưa có lộ nào → hiện bảng Tủ điện với tủ đã lưu; bảng Lộ điện trống có lời chỉ dẫn', async () => {
@@ -463,34 +344,6 @@ test('web C4: Tra cứu lộ điện chưa có lộ nào → hiện bảng Tủ 
     await page.click('.ci-mode [data-mode="panels"]');
     await page.click('tr[data-href^="/circuits/p/"]');
     await page.waitForSelector('#ci-pane a[href^="#/circuits/c/new?panel="]');
-    assert.deepEqual(app.consoleErrors, []);
-  } finally { await app.close(); }
-});
-
-test('web C4: máy tính chưa đồng bộ vẫn thấy ảnh chỉ số mới ở trang đồng hồ; quay lại tab sau hơn 1 phút thì tự lấy thay đổi', async () => {
-  const s = setup();
-  const app = await openApp({ env: s.env, ...WEB });
-  const { page, calls } = app;
-  try {
-    await login(page);
-    // ĐN ghi chỉ số kèm ảnh trên máy khác
-    const rid = uuid();
-    assert.equal(s.dn.write('reading.create', { reading_id: rid, meter_id: s.elec, measured_at: new Date(Date.now() - 60000).toISOString(), cumulative_value: 12650 }).ok, true);
-    const up = s.dn.write('doc.upload', { document_id: uuid(), entity_type: 'METER_READING', entity_id: rid, kind: 'PHOTO_METER', mime_type: 'image/png', content_b64: png().toString('base64'), title_vi: 'Ảnh đồng hồ' });
-    assert.equal(up.ok, true, JSON.stringify(up).slice(0, 200));
-    // Chưa đồng bộ: trang đồng hồ hỏi máy chủ, có cả ảnh
-    await go(page, `#/utilities/meters/${s.elec}`);
-    await page.waitForSelector('.ut-reads .photos img', { timeout: 15000 });
-    // Quay lại tab: lần đồng bộ cuối cũ hơn 1 phút → tự gọi sync.changes, dữ liệu trên máy có ảnh
-    await page.evaluate(async () => { const m = await import('./js/sync.js'); await m.setMeta('last_sync', '2026-01-01T00:00:00+07:00'); });
-    const n0 = calls.length;
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    for (let i = 0; i < 60 && !calls.slice(n0).includes('sync.changes'); i++) await page.waitForTimeout(250);
-    await page.waitForFunction(async (r) => {
-      const m = await import('./js/sync.js');
-      return (await m.getRecords('DOCUMENT')).some((d) => d.entity_id === r);
-    }, rid, { timeout: 15000 });
-    assert.ok(calls.slice(n0).includes('sync.changes'));
     assert.deepEqual(app.consoleErrors, []);
   } finally { await app.close(); }
 });

@@ -185,8 +185,6 @@ export async function pendingForMe() {
   // d4.18: kế hoạch năm chờ duyệt / bị trả lại / nhắc lập năm sau (tải động: lỗi phần này không làm hỏng ô Chờ bạn xử lý)
   let annual = [];
   try { const m = await import('./pages/mtannual.js'); if (typeof m.annualPending === 'function') annual = await m.annualPending(); } catch (e) { annual = []; }
-  // d4.26: thất thoát điện nước vượt ngưỡng tháng vừa kết thúc (Trưởng bộ phận, Quản trị)
-  try { const m = await import('./meter-balance.js'); if (typeof m.balancePending === 'function') annual = annual.concat(await m.balancePending()); } catch (e) { /* phần phụ */ }
   if (!cw && !cr && !cm && !cd) return annual;
   const eqs = await mapOf('EQUIPMENT');
   const eqText0 = (id) => { const e = eqs.get(id); return e ? e.equipment_code : ''; };

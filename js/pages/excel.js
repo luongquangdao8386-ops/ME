@@ -11,21 +11,22 @@ import { handleWriteError } from './equipment.js';
 const MODULE_OF = {
   glossary: 'catalog', locations: 'catalog', lookups: 'catalog', vendors: 'catalog', materials: 'warehouse', equipment: 'equipment', equipment_parts: 'equipment',
   inspection_types: 'inspections', inspection_requirements: 'inspections', inspections: 'inspections', contracts: 'contracts',
-  maintenance_plans: 'maintenance', repairs_history: 'repairs',
-  meters: 'utilities', utility_tariffs: 'utilities', circuits: 'circuits'
+  maintenance_plans: 'maintenance', repairs_history: 'repairs', circuits: 'circuits'
 };
+/** Tách điện nước (d4.45): mẫu đồng hồ + chỉ số, biểu giá không còn dùng trong M&E (mẫu Lộ điện `circuits` giữ) */
+const RETIRED = new Set(['meters', 'utility_tariffs']);
 const DUE_FILTER = { inspection_requirements: true, contracts: true };
 /** Các mẫu cùng nhóm (chip chuyển nhanh) và màn quay lại */
-const GROUPS = [['equipment', 'equipment_parts'], ['materials', 'equipment_parts'], ['inspection_requirements', 'inspections', 'inspection_types'], ['contracts'], ['glossary', 'locations', 'lookups', 'vendors'], ['alerts'], ['maintenance_plans'], ['repairs_history'], ['meters', 'utility_tariffs'], ['circuits']];
+const GROUPS = [['equipment', 'equipment_parts'], ['materials', 'equipment_parts'], ['inspection_requirements', 'inspections', 'inspection_types'], ['contracts'], ['glossary', 'locations', 'lookups', 'vendors'], ['alerts'], ['maintenance_plans'], ['repairs_history'], ['circuits']];
 const BACK = {
   equipment: '/equipment', equipment_parts: '/equipment', materials: '/materials', inspection_requirements: '/inspections', inspections: '/inspections', inspection_types: '/inspections',
   contracts: '/contracts', glossary: '/admin/catalog', locations: '/admin/catalog', lookups: '/admin/catalog', vendors: '/admin/catalog', alerts: '/alerts',
-  maintenance_plans: '/maintenance', repairs_history: '/repairs', meters: '/utilities', utility_tariffs: '/utilities/tariffs', circuits: '/circuits'
+  maintenance_plans: '/maintenance', repairs_history: '/repairs', circuits: '/circuits'
 };
 /** Sheet trong tệp theo mẫu (mẫu nhiều sheet) */
 const SHEETS = {
   equipment: ['equipment', 'equipment_specs'], contracts: ['contracts', 'contract_equipment'], maintenance_plans: ['checklists', 'maintenance_plans'],
-  meters: ['meters', 'meter_readings'], circuits: ['panels', 'circuits', 'circuit_loads', 'circuit_drawings']
+  circuits: ['panels', 'circuits', 'circuit_loads', 'circuit_drawings']
 };
 const CHUNK = 150;
 const state = { batch: null, summary: null, progress: '' };
@@ -187,6 +188,7 @@ export async function renderExcel(view, { shell, params }) {
   const key = params.key;
   shell.setScreen({ title: 'excel.title', back: BACK[key] || '/' });
   const module = MODULE_OF[key];
+  if (RETIRED.has(key)) { view.innerHTML = `<div class="card empty-state ut-retired">${ICON.utilities}<p><strong>${bi('ut_retired.title')}</strong></p><p class="muted">${bi('ut_retired.hint')}</p></div>`; return; }
   if (!module && key !== 'alerts') { view.innerHTML = `<div class="card">${bi('err.not_found')}</div>`; return; }
   const canExport = await can('export.xlsx');
   const canImport = module ? await can('import.template') : false;

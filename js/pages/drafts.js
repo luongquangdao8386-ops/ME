@@ -34,6 +34,13 @@ async function workCodes() {
   };
 }
 
+/** Thao tác điện nước còn trong hàng chờ (chỉ số, ảnh chỉ số…): điện nước không còn dùng trong M&E (tách điện nước, d4.45) */
+export function isUtilityOp(o) {
+  const p = o.payload || {};
+  return /^(reading|meter|tariff|utility)\./.test(o.action || '') || o.entity_type === 'METER_READING' || o.entity_type === 'METER'
+    || (o.action === 'doc.upload' && (p.entity_type === 'METER_READING' || p.entity_type === 'METER'));
+}
+
 function photoCount(o) {
   const p = o.payload || {};
   return (p.mime_type && /^image\//.test(p.mime_type) ? 1 : 0) + (Array.isArray(p.photos) ? p.photos.length : 0);
@@ -64,6 +71,7 @@ export async function renderDrafts(view, { shell }) {
       return `<div class="card rec-card" data-op="${esc(o.operation_id)}">
         <div class="rec-top"><strong>${actionLabel(o.action)}</strong>${badge('op_state.' + (o.blocked && o.state === 'QUEUED' ? 'BLOCKED' : (o.state === 'SENDING' ? 'SENDING' : o.state)))}</div>
         <div class="muted small">${o.result && o.result.display_code ? esc(o.result.display_code) : (codeOf(o) ? esc(codeOf(o)) : bi('tag.pending_code'))} · ${bi('draft.created')}: ${esc(fmtDateTime(o.local_created_at))}</div>
+        ${isUtilityOp(o) ? `<div class="banner warn small ut-retired-op">${bi('ut_retired.draft')}</div>` : ''}
         ${o.blocked && o.state === 'QUEUED' ? `<div class="muted small">${bi('draft.blocked_hint')}</div>` : ''}
         <div class="muted small">${n ? bi('draft.photos', { N: n }) + ' · ' : ''}${bi('draft.size')}: ${fmtNumber(Math.ceil(size / 1024))} KB${o.last_code ? ` · ${bi('draft.error_code')}: <code>${esc(o.last_code)}</code>` : ''}</div>
         ${(o.errors || []).map((e) => `<div class="err small">${esc(e.field || '')} ${esc(e.message_vi || e.code)} · ${esc(e.message_zh || '')}</div>`).join('')}
@@ -148,8 +156,7 @@ export async function renderConflict(view, { shell, params }) {
       await rebaseQueued(op.operation_id, op.conflict.server_version);
       toast(bi('conflict.rebased'), 'ok');
       await syncNow({ quiet: true });
-      const target = op.entity_type === 'WORK_ORDER' || op.entity_type === 'REPAIR' ? entityPath(op.entity_type, op.entity_id)
-      : (op.action === 'reading.create' && op.payload && op.payload.meter_id ? '/utilities/meters/' + encodeURIComponent(op.payload.meter_id) : '/account/drafts');
+      const target = op.entity_type === 'WORK_ORDER' || op.entity_type === 'REPAIR' ? entityPath(op.entity_type, op.entity_id) : '/account/drafts';
       navigate(target || '/account/drafts', { replace: true });
       return;
     }

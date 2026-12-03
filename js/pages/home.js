@@ -1,4 +1,4 @@
-// HOME-01 / WEB-HOME-01: logo 57 + M&E/机电管理 trên nền nhà máy, lưới 9 mục, bảng Việc cần làm (lịch tuần + thời hạn), bảng Công việc hôm nay (6.6)
+// HOME-01 / WEB-HOME-01: logo 57 + M&E/机电管理 trên nền nhà máy, lưới 8 mục (d4.45 bỏ Điện nước), bảng Việc cần làm (lịch tuần + thời hạn), bảng Công việc hôm nay (6.6)
 import { bi, biText, esc, fmtDate, badge, nameText, session } from '../core.js';
 import { brandHtml, ICON } from '../ui.js';
 import * as shellMod from '../shell.js';
@@ -19,7 +19,7 @@ export async function deadlineText(it) {
   return nameText(it.rec, 'title');
 }
 
-const KIND_KEY = { INSPECTION: 'home.item_inspection', CONTRACT: 'home.item_contract', SERVICE: 'home.item_service', WO: 'home.item_wo', PLAN: 'cal.item_plan', REPAIR: 'home.item_repair', READING: 'home.item_reading' };
+const KIND_KEY = { INSPECTION: 'home.item_inspection', CONTRACT: 'home.item_contract', SERVICE: 'home.item_service', WO: 'home.item_wo', PLAN: 'cal.item_plan', REPAIR: 'home.item_repair' };
 export function kindTag(kind) {
   return `<span class="kind k-${kind.toLowerCase()}">${bi(KIND_KEY[kind] || 'home.item_service')}</span>`;
 }
@@ -28,21 +28,9 @@ export function kindTag(kind) {
 const dot2 = () => shellMod.RELEASED_DOT >= 2;
 const dot3 = () => shellMod.RELEASED_DOT >= 3;
 
-/** Đồng hồ đang dùng và chỉ số của từng đồng hồ (máy chủ + chờ gửi trên máy) — Đợt 3 */
-async function meterReads() {
-  const meters = (await recs('METER')).filter((m) => !m.archived_at && m.active !== false);
-  const by = new Map(meters.map((m) => [m.meter_id, []]));
-  (await recs('METER_READING')).forEach((r) => { if (by.has(r.meter_id) && !r.archived_at) by.get(r.meter_id).push(r); });
-  const { queueItems } = await import('../sync.js');
-  (await queueItems().catch(() => [])).forEach((o) => {
-    if (o.action === 'reading.create' && o.state !== 'REJECTED' && by.has(o.payload.meter_id)) by.get(o.payload.meter_id).push({ ...o.payload, status: 'VALID' });
-  });
-  return { meters, by };
-}
-
 /**
  * Việc theo ngày trong [from, to] cho lịch tuần (trang chủ) và lịch tháng: hạn kiểm định, hạn hợp đồng (hạn báo gia hạn, ngày hết hạn),
- * dịch vụ HĐ chưa làm (6.6), phiếu bảo trì theo hạn (Đợt 2) — không có mốc đọc chỉ số điện nước (d4.22); `plans` thêm hạn kế tiếp của kế hoạch bảo trì
+ * dịch vụ HĐ chưa làm (6.6), phiếu bảo trì theo hạn (Đợt 2); `plans` thêm hạn kế tiếp của kế hoạch bảo trì
  * chưa sinh phiếu (lịch tháng). Mỗi mục {date, kind, code, title, href, done, sub}.
  */
 export async function calendarItems(from, to, { plans = false } = {}) {
@@ -73,8 +61,6 @@ export async function calendarItems(from, to, { plans = false } = {}) {
       out.push({ date: s.due_date, kind: 'SERVICE', code: c ? c.contract_code : '', href: '/contracts/' + s.contract_id, title: c ? nameText(c, 'title') : '' });
     }
   }
-  // Mốc đọc chỉ số điện nước không đưa vào lịch (người dùng yêu cầu 04/11/2026): việc đọc hằng ngày làm lịch rối;
-  // số đồng hồ cần đọc vẫn ở ô Điện nước của trang chủ.
   // Phiếu bảo trì theo hạn (Đợt 2); kế hoạch chưa sinh phiếu cho hạn kế tiếp (lịch tháng)
   if (dot2()) {
     const wos = (await recs('WORK_ORDER')).filter((w) => w.status !== 'CANCELLED' && w.due_date);
@@ -139,9 +125,9 @@ async function pendingHtml() {
   } catch (e) { console.warn(e); return ''; }
 }
 
-/* ---------------- Bố cục trang chủ (d4.30, người dùng chọn Mẫu 3): trái 9 ô chức năng to · phải bảng Việc cần làm ---------------- */
+/* ---------------- Bố cục trang chủ (d4.30, người dùng chọn Mẫu 3): trái ô chức năng to · phải bảng Việc cần làm ---------------- */
 
-/** Dữ liệu trang chủ: tuần này, thời hạn, 9 ô chức năng */
+/** Dữ liệu trang chủ: tuần này, thời hạn, 8 ô chức năng */
 async function homeData() {
   const t = today();
   const from = weekStart(t), to = addDays(from, 6);
@@ -179,7 +165,7 @@ async function overdueWork(t) {
   return out;
 }
 
-/** 9 ô chức năng: {m, soon, tail} — số hồ sơ, phiếu đang mở, đồng hồ cần đọc, số lộ, số mẫu báo cáo */
+/** 8 ô chức năng: {m, soon, tail} — số hồ sơ, phiếu đang mở, số lộ, số mẫu báo cáo */
 async function tileData() {
   const counts = {};
   for (const [k, type] of Object.entries(COUNT_TYPE)) counts[k] = (await recs(type)).length;
@@ -191,11 +177,6 @@ async function tileData() {
   }
   const extra = {};
   if (dot3()) {
-    const { readingDue } = await import('../meters.js');
-    const { meters, by } = await meterReads();
-    const due = meters.filter((m) => readingDue(m, by.get(m.meter_id) || []).state !== 'DONE').length;
-    if (due) extra.utilities = bi('home.meters_due', { N: due });
-    else if (meters.length) extra.utilities = bi('home.records', { N: meters.length });
     const nc = (await recs('CIRCUIT')).filter((c) => !c.archived_at).length;
     if (nc) extra.circuits = bi('home.circuits_n', { N: nc });
     const nr = (await recs('REPORT_DEFINITION')).filter((d) => !d.archived_at && d.active !== false).length;
@@ -209,7 +190,7 @@ async function tileData() {
   });
 }
 
-/** Lưới 9 ô: iPhone 3×3 ô đứng; web ô nằm ngang (biểu tượng trái, chữ phải), cao theo bảng việc bên phải */
+/** Lưới 8 ô (d4.45): 2 cột × 4 hàng, ô nằm ngang (biểu tượng trái, chữ phải); web cao theo bảng việc bên phải */
 function tilesHtml(tiles) {
   return `<section class="grid9" aria-label="${esc(biText('menu.title'))}">${tiles.map(({ m, soon, tail }) => soon
     ? `<button type="button" class="tile dim" aria-disabled="true" data-soon="1"><span class="tile-ic">${ICON[m.icon]}</span><span class="tile-txt"><span class="tile-label">${bi('module.' + m.key)}</span><span class="soon">${bi('tag.coming_soon')}</span></span></button>`

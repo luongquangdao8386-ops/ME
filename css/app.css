@@ -1316,7 +1316,7 @@ a.chip { text-decoration: none; display: inline-flex; align-items: center; }
 .rs-groups .kv > span { flex: 1; min-width: 0; }
 
 
-/* ---------- Trang chủ (d4.30, người dùng chọn Mẫu 3): trái 9 ô chức năng to · phải bảng Việc cần làm (số liệu, dải 7 ngày, danh sách việc) ---------- */
+/* ---------- Trang chủ (d4.30, người dùng chọn Mẫu 3): trái ô chức năng to · phải bảng Việc cần làm (số liệu, dải 7 ngày, danh sách việc) ---------- */
 .home .home-body.hl { display: flex; flex-direction: column; gap: 12px; padding: 0 12px; margin-top: -16px; position: relative; z-index: 2; }
 .home .card { margin: 0; }
 .hl-main, .hl-side { min-width: 0; display: flex; flex-direction: column; gap: 12px; }
@@ -1330,15 +1330,24 @@ a.chip { text-decoration: none; display: inline-flex; align-items: center; }
 .hl-ic.z3 { background: var(--z3-chip); color: var(--z3); }
 .hl-meta { font-size: 0.8125rem; color: var(--graphite); font-variant-numeric: tabular-nums; }
 
-/* Ô chức năng: ô biểu tượng màu khu z3, tên Việt đậm, Trung nhạt, số liệu dạng nhãn */
-.home .grid9 { margin: 0; gap: 8px; }
-.home .tile { gap: 6px; border: 1px solid #E3EAF1; border-radius: 14px; background: #fff; min-height: 112px; }
+/* Ô chức năng: ô biểu tượng màu khu z3, tên Việt đậm, Trung nhạt, số liệu dạng nhãn.
+   d4.45 (tách điện nước): 8 ô → 2 cột × 4 hàng, ô nằm ngang (biểu tượng trái, chữ phải) trên cả iPhone và web */
+.home .grid9 { margin: 0; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.home .tile { flex-direction: row; align-items: center; justify-content: flex-start; gap: 10px; padding: 10px 10px 10px 10px; text-align: left;
+  border: 1px solid #E3EAF1; border-radius: 14px; background: #fff; min-height: 76px; }
 .home .tile:not(.dim):hover { border-color: var(--z3); box-shadow: 0 6px 16px rgba(0,84,167,0.12); }
-.home .tile svg { width: 24px; height: 24px; }
-.home .tile-ic { width: 44px; height: 44px; border-radius: 12px; background: var(--z3-chip); color: var(--z3); display: inline-flex; align-items: center; justify-content: center; flex: none; }
-.home .tile-txt { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 0; }
+.home .tile svg { width: 22px; height: 22px; }
+.home .tile-ic { width: 40px; height: 40px; border-radius: 11px; background: var(--z3-chip); color: var(--z3); display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.home .tile-txt { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.home .tile-label .vi { font-size: 0.875rem; }
 .home .tile-count { display: inline-block; font-size: 0.6875rem; font-weight: 600; color: var(--z3); background: #E8F0FA; border-radius: 999px; padding: 1px 8px; }
 .home .tile.dim { opacity: 0.55; }
+@media (max-width: 360px) {
+  /* màn hẹp (iPhone SE): ô đứng (biểu tượng trên, chữ dưới) để tên dài không bị bẻ vụn */
+  .home .tile { flex-direction: column; align-items: center; text-align: center; gap: 6px; padding: 10px 6px 8px; min-height: 96px; }
+  .home .tile-txt { align-items: center; }
+  .home .tile-ic { width: 36px; height: 36px; }
+}
 
 /* Dòng việc: vạch màu theo loại, loại + mã, nội dung một dòng + nhãn hạn */
 .hl-row { position: relative; display: block; text-decoration: none; color: var(--text); padding: 8px 10px 8px 13px; margin-bottom: 6px; border-radius: 10px; background: #fff; border: 1px solid #E6ECF3; }
@@ -1412,7 +1421,7 @@ a.chip { text-decoration: none; display: inline-flex; align-items: center; }
   .hl-card { padding: 16px; }
   .hl-mods { flex: 1; display: flex; flex-direction: column; }
   .home .grid9 { flex: 1; gap: 12px; grid-auto-rows: 1fr; }
-  .home .tile { flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; padding: 16px; min-height: 122px; text-align: left; }
+  .home .tile { flex-direction: row; align-items: center; justify-content: flex-start; gap: 14px; padding: 14px 16px; min-height: 92px; text-align: left; }
   .home .tile-txt { align-items: flex-start; }
   .home .tile-ic { width: 52px; height: 52px; border-radius: 14px; }
   .home .tile-ic svg { width: 26px; height: 26px; }
