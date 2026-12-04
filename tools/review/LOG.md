@@ -68,6 +68,12 @@ Test phụ thuộc tháng: từ 01/12 "Chờ bạn xử lý" có thêm "Lập k�
 `dot2c.test` đợi số 2 trên nút Công việc → sửa test (bấm đúng dòng chờ duyệt; số = 2 + mục năm sau nếu có).
 **KẾT THÚC RÀ SOÁT** — đã rà hết danh sách dưới (trừ hiệu năng Apps Script thật: chỉ đo được trên THỬ thật, không làm được từ máy giả lập).
 
+## Rà cuối Tách điện nước (Phiên 4) — 04/12/2026, bản 1.0.0-d4.48 — không lỗi
+Đã rà: 244 + 148 test; ESLint Code.gs + js (không thêm cảnh báo nào so với d4.47); bảng quyền ↔ HANDLERS_ (164/159, 5 dòng chỉ-quyền, không còn
+action điện nước); grep meter/utility/reading/tariff/điện nước trong js, server/src (chỉ còn lối "không còn dùng" và khai báo vai trò đã gỡ);
+nhãn thừa (192 nhãn điện nước xóa, test nhãn đạt); CSS thừa (~110 dòng); crawl C4 + C1 × iPhone/web: 6 ERRBOX "Không tìm thấy" ở
+`#/circuits/trace`, `#/print` mở không tham số — đúng thiết kế.
+
 ## Phần CHƯA rà (lượt sau chọn 2–4 mục, làm xong thì chuyển lên mục của lượt)
 - [x] Excel: xuất → nhập lại nguyên tệp = "Không đổi" cho **mọi** mẫu (17 mẫu) với dữ liệu khó: dấu tiếng Việt tách rời (NFD), chữ Trung, số có
       phân cách nghìn, ngày 29/02, ô trống, mã có số 0 đầu; nhập file CSV windows-1258
