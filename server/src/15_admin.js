@@ -137,9 +137,19 @@ function migrateSchema() {
     formatColumns_(sheet, name, header.concat(missing), 0);
   });
   dbReset_();
+  // 1.5.8 (d4.48 — Tách điện nước – Phiên 4): xóa dữ liệu thử điện nước còn lại (44_retire_utilities.js). Hết giờ giữa chừng (nhiều ảnh)
+  // thì dừng ở đây, chưa ghi schema mới; chạy lại migrateSchema làm tiếp.
+  var ut = utRetire_();
+  var utText = ut.summary.length ? utSummaryText_(ut.summary) : '';
+  if (!ut.done) {
+    clearSysCaches_();
+    log_('migrateSchema CHƯA XONG: đang xóa ảnh điện nước cũ, còn ' + ut.left + ' tài liệu. Bấm Chạy migrateSchema lần nữa (schema_version chưa đổi).');
+    return;
+  }
   seedBaseRows_();
   clearSysCaches_();
-  log_('migrateSchema xong. Thêm: ' + (added.length ? added.join('; ') : 'không có') + '. schema_version=' + SCHEMA_VERSION);
+  log_('migrateSchema xong. Thêm: ' + (added.length ? added.join('; ') : 'không có') + '.' +
+    (utText ? ' Đã xóa dữ liệu điện nước cũ: ' + utText + '.' : '') + ' schema_version=' + SCHEMA_VERSION);
 }
 
 function clearSysCaches_() {

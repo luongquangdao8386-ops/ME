@@ -1,4 +1,4 @@
-# Hướng dẫn triển khai M&E — bản 1.0.0-d4.47 (cả 4 đợt đang chạy THẬT từ 21/10/2026 · d4.12 nối app Checksheet · d4.13 lịch tháng mới, tab Thuật ngữ nhanh · d4.14–d4.15 thanh nút dưới to hơn, ô Quét QR nổi · d4.16–d4.17 Kế hoạch bảo trì năm · d4.18 kế hoạch cho cả loại máy + chốt/duyệt kế hoạch năm — cần dán Code.gs và `migrateSchema` · d4.19 PDF kế hoạch năm 2 phần + xem việc từng tháng · d4.20 Enter = xác nhận trong hộp thoại PIN · d4.21 in thay biểu mẫu ISO: phiếu BT/SC, lý lịch thiết bị, lịch tháng, nhật ký dịch vụ nhà thầu, mã biểu mẫu trên PDF — cần dán Code.gs, không cần `migrateSchema` · d4.22 báo cáo tháng Điện nước có các ngày, biểu đồ mới, mỗi báo cáo gọn một mặt A4, lịch không còn mục Chỉ số — cần dán Code.gs, không cần `migrateSchema` · d4.23 menu trái trên máy tính có màu nhẹ — chỉ đổi app · d4.24 phối màu "Xanh biển": trang chủ chia 3 khu màu nhẹ — chỉ đổi app · … · d4.35 cửa đọc cho app ISO, mã biểu ISO của checklist, sổ dừng máy có cột Ca và Phản hồi — cần dán Code.gs và `migrateSchema` (Phần AA) · d4.36 Quản trị tự thay ảnh nền màn đăng nhập và trang chủ — cần dán Code.gs, không cần `migrateSchema` (Phần AB) · d4.37 cột còn thiếu để in thay biểu BM-CĐ-02-01 và 06-05 — cần dán Code.gs và `migrateSchema` (Phần AC) · d4.38 rà soát toàn app, sửa vài lỗi nhỏ — chỉ dán Code.gs khi tiện, không `migrateSchema` (Phần AD) · d4.39 Sửa nhiều chỉ số một lượt (dời ngày / hủy) — cần dán Code.gs + Phiên bản mới, không `migrateSchema` (Phần AE) · d4.40 rà soát vòng 2: lưu không đổi gì thì không ghi, vài lỗi nhỏ — dán Code.gs + Phiên bản mới, không `migrateSchema` (Phần AF) · d4.41 rà soát lượt 3: tìm kiếm thấy cả chữ gõ kiểu Unicode tổ hợp — app có tác dụng ngay, Code.gs dán khi tiện (Phần AG) · d4.42 rà soát lượt 4: dữ liệu lớn tải đủ, checklist dài, chữ quá dài, Excel báo cáo > 2 000 dòng — app có tác dụng ngay, nên dán Code.gs (Phần AH) · d4.43 rà soát lượt 5: hai người sửa cùng hồ sơ không còn mắc kẹt — chỉ đổi app (Phần AI) · d4.44 rà soát lượt 6: bảo mật phiên, đồng bộ hiện/ẩn (Phần AJ) · d4.45 tách điện nước Phiên 1: gỡ Điện nước khỏi giao diện app — chỉ đổi app, không dán Code.gs (Phần AK) · d4.46 tách điện nước Phiên 2: gỡ phần điện nước ở máy chủ (báo cáo, cân bằng, Excel, lưu trữ, nguồn ISO) — dán Code.gs + Phiên bản mới, không `migrateSchema` (Phần AL) · d4.47 tách điện nước Phiên 3: gỡ thao tác điện nước, đồng bộ, tem QR đồng hồ, vai trò Đọc điện nước — dán Code.gs + Phiên bản mới, không `migrateSchema` (Phần AM))
+# Hướng dẫn triển khai M&E — bản 1.0.0-d4.48 (cả 4 đợt đang chạy THẬT từ 21/10/2026 · d4.12 nối app Checksheet · d4.13 lịch tháng mới, tab Thuật ngữ nhanh · d4.14–d4.15 thanh nút dưới to hơn, ô Quét QR nổi · d4.16–d4.17 Kế hoạch bảo trì năm · d4.18 kế hoạch cho cả loại máy + chốt/duyệt kế hoạch năm — cần dán Code.gs và `migrateSchema` · d4.19 PDF kế hoạch năm 2 phần + xem việc từng tháng · d4.20 Enter = xác nhận trong hộp thoại PIN · d4.21 in thay biểu mẫu ISO: phiếu BT/SC, lý lịch thiết bị, lịch tháng, nhật ký dịch vụ nhà thầu, mã biểu mẫu trên PDF — cần dán Code.gs, không cần `migrateSchema` · d4.22 báo cáo tháng Điện nước có các ngày, biểu đồ mới, mỗi báo cáo gọn một mặt A4, lịch không còn mục Chỉ số — cần dán Code.gs, không cần `migrateSchema` · d4.23 menu trái trên máy tính có màu nhẹ — chỉ đổi app · d4.24 phối màu "Xanh biển": trang chủ chia 3 khu màu nhẹ — chỉ đổi app · … · d4.35 cửa đọc cho app ISO, mã biểu ISO của checklist, sổ dừng máy có cột Ca và Phản hồi — cần dán Code.gs và `migrateSchema` (Phần AA) · d4.36 Quản trị tự thay ảnh nền màn đăng nhập và trang chủ — cần dán Code.gs, không cần `migrateSchema` (Phần AB) · d4.37 cột còn thiếu để in thay biểu BM-CĐ-02-01 và 06-05 — cần dán Code.gs và `migrateSchema` (Phần AC) · d4.38 rà soát toàn app, sửa vài lỗi nhỏ — chỉ dán Code.gs khi tiện, không `migrateSchema` (Phần AD) · d4.39 Sửa nhiều chỉ số một lượt (dời ngày / hủy) — cần dán Code.gs + Phiên bản mới, không `migrateSchema` (Phần AE) · d4.40 rà soát vòng 2: lưu không đổi gì thì không ghi, vài lỗi nhỏ — dán Code.gs + Phiên bản mới, không `migrateSchema` (Phần AF) · d4.41 rà soát lượt 3: tìm kiếm thấy cả chữ gõ kiểu Unicode tổ hợp — app có tác dụng ngay, Code.gs dán khi tiện (Phần AG) · d4.42 rà soát lượt 4: dữ liệu lớn tải đủ, checklist dài, chữ quá dài, Excel báo cáo > 2 000 dòng — app có tác dụng ngay, nên dán Code.gs (Phần AH) · d4.43 rà soát lượt 5: hai người sửa cùng hồ sơ không còn mắc kẹt — chỉ đổi app (Phần AI) · d4.44 rà soát lượt 6: bảo mật phiên, đồng bộ hiện/ẩn (Phần AJ) · d4.45 tách điện nước Phiên 1: gỡ Điện nước khỏi giao diện app — chỉ đổi app, không dán Code.gs (Phần AK) · d4.46 tách điện nước Phiên 2: gỡ phần điện nước ở máy chủ (báo cáo, cân bằng, Excel, lưu trữ, nguồn ISO) — dán Code.gs + Phiên bản mới, không `migrateSchema` (Phần AL) · d4.47 tách điện nước Phiên 3: gỡ thao tác điện nước, đồng bộ, tem QR đồng hồ, vai trò Đọc điện nước — dán Code.gs + Phiên bản mới, không `migrateSchema` (Phần AM) · d4.48 tách điện nước Phiên 4 (xong): xóa dữ liệu thử điện nước, schema 1.5.8 — dán Code.gs + Phiên bản mới + **`migrateSchema`** (Phần AN))
 
 Làm trên **máy tính**, trong **hồ sơ Chrome của tài khoản Google M&E** (không dùng tài khoản đang chạy app Cơ Điện).
 
@@ -66,6 +66,42 @@ Làm trên **máy tính**, trong **hồ sơ Chrome của tài khoản Google M&E
 
 **Bản d4.18 (kế hoạch cho cả loại máy + chốt/duyệt kế hoạch năm) phải nâng máy chủ:** làm **Phần V** (THỬ) → thử theo **Phần V2** → ưng thì nói **"phát hành THẬT"** → **Phần W** (THẬT). Lần này **có** dán `Code.gs`, cấp quyền nếu Google hỏi, **Phiên bản mới**, và **sau cùng** chạy `migrateSchema` (thêm cột `plan_group_id` vào Kế hoạch bảo trì và sheet `AnnualPlans`, schema **1.5.5**). Trước khi `migrateSchema`, app mới vẫn chạy như d4.17 (chưa có nút "Kế hoạch cho cả loại", chưa có khung chốt/duyệt).
 
+## Phần AN — Bản 1.0.0-d4.48: Tách điện nước – Phiên 4 (phiên cuối) — xóa dữ liệu thử điện nước, schema 1.5.8 (04/12/2026)
+
+Tách điện nước **xong**: điện nước từ nay chỉ ở **app Checksheet**. Bản này xóa hẳn phần dữ liệu thử điện nước còn nằm ở máy chủ M&E. Việc xóa chạy trong hàm **`migrateSchema`** (một lần bấm), gồm:
+- **5 sheet** trong tệp dữ liệu: Meters, MeterSegments, MeterReadings, MeterEvents, UtilityTariffs.
+- **Ảnh chỉ số đồng hồ** trên Drive và tài liệu gắn đồng hồ → vào **Thùng rác** của Drive (Google tự xóa sau 30 ngày; không cần khôi phục).
+- **Báo cáo Điện nước** đã lưu (cả tệp Excel/PDF/bản chụp) và mẫu báo cáo Điện nước; **tem QR đồng hồ**; **lô nhập Excel** đồng hồ/biểu giá (cả tệp đã tải lên).
+- Dòng cấu hình cũ (cửa sổ chốt kỳ, giờ tự sửa chỉ số, ngưỡng thất thoát); dòng nguồn "chỉ số điện nước" trong bảng **Kết nối app ISO**; mã biểu mẫu PDF của báo cáo Điện nước.
+- **Phân quyền** nhóm Điện nước → mọi máy đang mở app tự **tải lại dữ liệu một lần** (bình thường, chờ vài giây).
+- **Vai trò Đọc điện nước:** tài khoản **chỉ** có vai trò này → thành **Tra cứu** (phải đăng nhập lại); tài khoản còn vai trò khác (vd Kỹ thuật viên) → giữ vai trò khác, vẫn cấp Nhân viên.
+- **Xóa sạch** (owner, Dữ liệu hệ thống): nhóm "Điện nước, lộ điện" đổi tên thành **Lộ điện** (tủ, lộ, phụ tải).
+- **Trạng thái hệ thống** thêm dòng **Dữ liệu điện nước cũ còn lại** (OK khi đã xóa xong).
+- App: bỏ các nhãn chữ và kiểu hiển thị điện nước không còn dùng — không màn nào đổi.
+
+**Máy chủ THẬT: dán Code.gs + Phiên bản mới + `migrateSchema`.** Làm trên máy tính, hồ sơ Chrome M&E, ngoài giờ ghi phiếu (mất khoảng 5 phút):
+1. (Khuyên làm, không bắt buộc) App THẬT → **Tài khoản → Quản trị → Sao lưu** → **Sao lưu ngay** → chờ **Đã kiểm chứng**.
+2. Mở <https://script.google.com> → dự án **ME_MayChu_THAT** → tệp **Code.gs** → bấm vào vùng mã → **Ctrl+A** → **Delete**.
+3. Mở tab mới: <https://raw.githubusercontent.com/luongquangdao8386-ops/ME/main/apps-script/Code.gs> → **Ctrl+A** → **Ctrl+C** → quay lại tab Apps Script → **Ctrl+V** → **Lưu** (biểu tượng đĩa) → chờ "Đã lưu".
+4. Chọn hàm **healthCheck** ở ô chọn hàm → **Chạy**. Nhật ký thực thi lúc này **đúng** khi có:
+   - `CẢNH BÁO  schema_version: 1.5.7 (1.5.8)`;
+   - `CẢNH BÁO  retired_utilities: …` kèm các số (vd `sheets 5, documents 12, …`) — chính là phần sắp xóa.
+5. **Triển khai → Quản lý các bản triển khai** → bút chì → **Phiên bản: Phiên bản mới** → mô tả `THẬT d4.48` → **Triển khai**. Link /exec giữ nguyên.
+6. **Sau cùng** chọn hàm **migrateSchema** → **Chạy**. Nhật ký:
+   - `migrateSchema xong. Thêm: không có. Đã xóa dữ liệu điện nước cũ: sheets 5, documents …, schema_version=1.5.8` → xong.
+   - `migrateSchema CHƯA XONG: đang xóa ảnh điện nước cũ, còn N tài liệu…` (nhiều ảnh, mỗi lần chạy tối đa 4 phút) → bấm **Chạy** lại tới khi ra dòng "migrateSchema xong".
+   - Báo lỗi "Đang có đợt Xóa sạch chưa xong" → owner vào app hoàn tất đợt Xóa sạch đó (Tài khoản → Quản trị → Dữ liệu hệ thống) rồi chạy lại.
+7. Chạy lại **healthCheck**: `ĐẠT  schema_version: 1.5.8`, `ĐẠT  retired_utilities: 0`, `ĐẠT  retired_subrole: 0`.
+8. Mở app THẬT trên máy tính → **Ctrl+Shift+R** → **Tài khoản → Thông tin**: App **1.0.0-d4.48**, máy chủ **1.0.0-d4.48**. iPhone: đóng hẳn app rồi mở lại (app tự tải lại dữ liệu một lần).
+9. Thử nhanh:
+   - **Tài khoản → Quản trị → Trạng thái hệ thống**: dòng **Dữ liệu điện nước cũ còn lại** = OK, 0.
+   - **Người dùng và PIN tạm**: ai trước đây chỉ là Đọc điện nước nay là **Tra cứu** — cần thì **Đổi cấp/vai trò** cho họ (vd Nhân viên + Kỹ thuật viên).
+   - **Báo cáo**, **Lộ điện**, **Kết nối app ISO** mở bình thường. Mở tệp Google Sheets dữ liệu của M&E: không còn 5 sheet Meters…UtilityTariffs.
+
+Ghi chú: chưa chạy `migrateSchema` thì app vẫn chạy bình thường như d4.47 (chỉ dòng Trạng thái hệ thống báo dữ liệu cũ còn lại).
+
+---
+
 ## Phần AM — Bản 1.0.0-d4.47: Tách điện nước – Phiên 3 — gỡ thao tác điện nước, đồng bộ, tem QR, vai trò Đọc điện nước (04/12/2026)
 
 Máy chủ bỏ phần lõi của điện nước (điện nước chuyển sang **app Checksheet**; dữ liệu điện nước trong M&E là dữ liệu thử, Phiên 4 mới xóa):
@@ -89,7 +125,7 @@ Máy chủ bỏ phần lõi của điện nước (điện nước chuyển sang
    - **Cảnh báo** kèm danh sách mã nhân viên → **Tài khoản → Quản trị → Người dùng và PIN tạm** → tài khoản có nhãn vàng **Đọc điện nước (không còn dùng)** → **Đổi cấp/vai trò** → chọn vai trò mới → **Lưu** → nhập PIN. Gợi ý: người còn đi kiểm tra/sửa máy → cấp **Nhân viên** + **Kỹ thuật viên**; người chỉ cần xem → cấp **Tra cứu**; không còn dùng M&E → **Khóa**. Lưu xong nhãn vàng mất, dòng Trạng thái về OK.
 9. Thử nhanh: **Tài khoản → Quản trị → Phân quyền** không còn cột ĐN; **Báo cáo**, **Lộ điện** mở bình thường.
 
-Còn lại: **Phiên 4** sao lưu → xóa dữ liệu thử điện nước (5 sheet, tem QR đồng hồ, dòng cấu hình/phân quyền/vai trò cũ) + schema mới (dán Code.gs + `migrateSchema` + hàm xóa).
+Còn lại: **Phiên 4** — đã xong ở d4.48 (Phần AN).
 
 ---
 

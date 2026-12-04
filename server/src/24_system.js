@@ -384,6 +384,12 @@ function healthRows_() {
   // d4.47 (Tách điện nước – Phiên 3): tài khoản còn vai trò Đọc điện nước (đã gỡ) — không còn quyền gì theo vai trò đó, Quản trị chọn vai trò khác
   var retired = retiredSubroleUsers_();
   add('retired_subrole', !retired.length, retired.length, retired.length ? retired.slice(0, 20).join(', ') + ' — Tài khoản → Quản trị → Người dùng và PIN tạm → Đổi cấp/vai trò' : '');
+  // d4.48 (Tách điện nước – Phiên 4): dữ liệu điện nước cũ còn sót (5 sheet, ảnh chỉ số, mẫu/báo cáo, tem QR, cấu hình, quyền) — migrateSchema xóa
+  if (releasedDot_() >= 3) {
+    var utl = null;
+    try { utl = utLeftovers_(); } catch (e) { utl = null; }
+    if (utl) add('retired_utilities', !utl.total, utl.total, utl.total ? utl.text + ' — chạy migrateSchema trong trình soạn Apps Script' : '');
+  }
   var over = permissionMatrix_().filter(function (r) { return r.over_ceiling || r.missing; });
   add('permissions_ceiling', !over.length, over.length, over.map(function (r) { return r.role_level + '|' + r.module; }).join(', '));
   var docBad = 0, checked = 0;

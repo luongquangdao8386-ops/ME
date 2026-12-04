@@ -1,14 +1,14 @@
 // d4.27: lưu trữ theo năm — chuyển nhật ký, thao tác, dòng nhập Excel cũ sang tệp lưu trữ (Backups/LuuTru); sao lưu trước;
 // chạy theo bước; chỉ Quản trị, PIN; chỉ năm đã kết thúc từ 01/02 năm sau.
 // Tách điện nước – Phiên 2 (d4.46): bỏ các bước chỉ số, ảnh chỉ số, sheet Tổng kết/Cân bằng (điện nước chuyển sang app Checksheet);
-// chỉ số còn trong sheet MeterReadings (dữ liệu thử) không bị đụng tới.
+// Phiên 4 (d4.48) bỏ hẳn sheet MeterReadings. Tài liệu (Documents) không bị chuyển.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshServer, ownerClient, userClient, uuid, OWNER_PIN } from '../helpers.mjs';
 
 const ok = (r) => { assert.equal(r.ok, true, JSON.stringify(r)); return r; };
 
-/** Hôm nay 05/02/2027. Dữ liệu cũ chèn thẳng: nhật ký, thao tác, lô nhập 2026; một chỉ số + ảnh chỉ số 2026 (dữ liệu thử điện nước) */
+/** Hôm nay 05/02/2027. Dữ liệu cũ chèn thẳng: nhật ký, thao tác, lô nhập 2026; một ảnh thiết bị 2026 */
 function setup() {
   const env = freshServer({ now: '2027-02-05T22:00:00+07:00' });
   const c = ownerClient(env);
@@ -17,9 +17,7 @@ function setup() {
   const g = env.g;
   g.dbReset_();
   g.withWriteLock_(() => {
-    const rid = uuid();
-    g.insertRows_('MeterReadings', [{ reading_id: rid, meter_id: uuid(), measured_at: '2026-11-10T08:00:00+07:00', cumulative_value: 1000 }]);
-    g.insertRows_('Documents', [{ document_id: uuid(), entity_type: 'METER_READING', entity_id: rid, kind: 'PHOTO_METER', drive_file_id: 'f_x', title_vi: 'Ảnh', active: true, created_at: '2026-11-10T08:00:00+07:00' }]);
+    g.insertRows_('Documents', [{ document_id: uuid(), entity_type: 'EQUIPMENT', entity_id: uuid(), kind: 'PHOTO_EQUIPMENT', drive_file_id: 'f_x', title_vi: 'Ảnh', active: true, created_at: '2026-11-10T08:00:00+07:00' }]);
     g.insertRows_('AuditLogs', [1, 2, 3].map((i) => ({ audit_id: uuid(), occurred_at: `2026-06-0${i}T09:00:00+07:00`, user_id: 'x', action: 'equipment.edit' })));
     g.insertRows_('Operations', [
       { operation_id: uuid(), received_at: '2026-05-01T09:00:00+07:00', state: 'COMMITTED', action: 'equipment.edit' },
@@ -68,7 +66,7 @@ test('xem trước: năm 2026 chọn được từ 01/02/2027, đếm dòng sẽ
   assert.equal(r.errors[0].code, 'ARCHIVE_TOO_EARLY');
 });
 
-test('chạy: sao lưu trước, chép sang tệp lưu trữ từng bảng rồi xóa khỏi bảng chính; không có Tổng kết/Cân bằng; chỉ số không bị đụng; không chạy lại cùng năm', () => {
+test('chạy: sao lưu trước, chép sang tệp lưu trữ từng bảng rồi xóa khỏi bảng chính; không có Tổng kết/Cân bằng; tài liệu không bị đụng; không chạy lại cùng năm', () => {
   const { env, c } = setup();
   ok(c.write('archive.start', { year: 2026 }, { reauth_token: c.reauth() }));
   const run = runAll(c);
@@ -78,8 +76,7 @@ test('chạy: sao lưu trước, chép sang tệp lưu trữ từng bảng rồi
   assert.ok(run.backup_ref, 'đã sao lưu trước');
   assert.equal(env.g.readState_().map.last_backup_status, 'VERIFIED');
   // Bảng chính
-  assert.equal(env.rows('MeterReadings').length, 1, 'chỉ số không bị chuyển');
-  assert.equal(env.rows('Documents').filter((d) => d.entity_type === 'METER_READING').length, 1, 'ảnh chỉ số không bị chuyển');
+  assert.equal(env.rows('Documents').filter((d) => d.entity_type === 'EQUIPMENT').length, 1, 'tài liệu không bị chuyển');
   assert.equal(env.rows('Operations').filter((o) => String(o.received_at) < '2027').length, 1, 'PREPARED giữ lại');
   assert.equal(env.rows('ImportRows').length, 1);
   assert.equal(env.rows('AuditLogs').filter((x) => String(x.occurred_at) < '2027').length, 0);
@@ -116,5 +113,4 @@ test('lượt dở từ bản cũ (≤ d4.45) đang ở bước điện nước 
   const run = runAll(c);
   assert.equal(run.phase, 'DONE', JSON.stringify(run));
   assert.equal(run.moved.ImportRows, 2);
-  assert.equal(env.rows('MeterReadings').length, 1);
 });

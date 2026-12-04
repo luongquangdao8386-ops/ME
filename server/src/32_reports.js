@@ -14,8 +14,8 @@ function rc_(key, type, vi, zh, o) { var c = o || {}; c.key = key; c.type = type
 
 var RPT_BUILTIN_ = [
   ['RPT_EQUIPMENT', 'EQUIPMENT', 'equipment'], ['RPT_MAINTENANCE', 'MAINTENANCE', 'maintenance'], ['RPT_REPAIRS', 'REPAIRS', 'repairs'],
-  // Tách điện nước – Phiên 2 (d4.46): bỏ RPT_UTILITIES (điện nước chuyển sang app Checksheet); dòng mẫu cũ còn trong sheet thì không ai
-  // xem/chạy được (không còn tập dữ liệu UTILITIES), Phiên 4 xóa hẳn
+  // Tách điện nước – Phiên 2 (d4.46): bỏ RPT_UTILITIES (điện nước chuyển sang app Checksheet); dòng mẫu cũ và báo cáo đã lưu của nó
+  // do migrateSchema 1.5.8 xóa hẳn (Phiên 4, d4.48)
   ['RPT_MATERIALS', 'MATERIALS', 'warehouse'], ['RPT_CIRCUITS', 'CIRCUITS', 'circuits'],
   ['RPT_CONTRACTS', 'CONTRACTS', 'contracts'], ['RPT_INSPECTIONS', 'INSPECTIONS', 'inspections'],
   // d4.21: nhật ký dịch vụ nhà thầu (thay sổ BM-CĐ-05-06 phần nhật ký thực hiện); máy chủ cũ nhận mẫu qua migrateSchema hoặc trigger 3 giờ

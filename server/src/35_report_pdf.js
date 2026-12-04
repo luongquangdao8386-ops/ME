@@ -481,7 +481,7 @@ function reportTiles_(data) {
   return (data.summary || []).map(function (s) {
     var label = s.enumKey ? lab_(s.enumKey + '.' + s.enum) + (s.label_vi ? ' — ' + s.label_vi + ' · ' + s.label_zh : '') : s.label_vi + ' · ' + s.label_zh;
     var val = s.money ? fmtMoneySrv_(s.value, s.currency) : (s.value === null ? lab_(s.na_key || 'field.not_set') : fmtNumSrv_(s.value) + (s.unit ? (s.unit === '%' ? '%' : ' ' + s.unit) : ''));
-    return { label: label, value: val, note: s.partial ? lab_('ut.partial') : '', money: !!s.money };
+    return { label: label, value: val, note: '', money: !!s.money };
   });
 }
 

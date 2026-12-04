@@ -1,7 +1,7 @@
 // Đợt 3 trên giao diện: Lộ điện (CI-01..03, WEB-CI-01, B2), Báo cáo (RE-01..03, WEB-RE-01) — 390×844 và 1440×900; báo cáo không logo.
 // Tách điện nước (d4.45): Điện nước gỡ khỏi M&E — trang chủ 8 ô, địa chỉ cũ #/utilities… báo "không còn dùng";
-// d4.47 (Phiên 3): máy chủ gỡ action điện nước — đồng hồ/chỉ số/tem cũ ghi thẳng vào sheet (dữ liệu thử, Phiên 4 mới xóa),
-// tem đồng hồ cũ tra ra "Không tìm thấy hoặc không có quyền xem"
+// d4.47 (Phiên 3): máy chủ gỡ action điện nước; d4.48 (Phiên 4) bỏ 5 sheet điện nước — tem đồng hồ cũ (dòng QrRegistry METER của máy chủ
+// chưa chạy migrateSchema 1.5.8) tra ra "Không tìm thấy hoặc không có quyền xem"
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -32,13 +32,9 @@ async function login(page, code = OWNER_CODE, pin = OWNER_PIN) {
 
 /** Ngày giờ Việt Nam theo đồng hồ thật lùi n ngày: 'YYYY-MM-DD' */
 const dayVN = (n = 0) => new Date(Date.now() + 7 * 3600000 - n * 86400000).toISOString().slice(0, 10);
-const T = (d, hm) => `${d}T${hm}:00+07:00`;
-const shift = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
-/** Đầu kỳ 5 ngày chứa ngày d (1, 6, 11, 16, 21, 26) */
-const p5 = (d) => { const day = Number(d.slice(8, 10)); const s = Math.min(26, Math.floor((day - 1) / 5) * 5 + 1); return d.slice(0, 8) + String(s).padStart(2, '0'); };
 
 /**
- * Máy chủ: khu vực Xưởng A; đồng hồ điện + nước cũ có chỉ số và tem (ghi thẳng vào sheet);
+ * Máy chủ: khu vực Xưởng A; tem đồng hồ nước cũ (ghi thẳng vào QrRegistry);
  * nguồn lưới → MBA → tủ tổng → tủ DB1 (nối thiết bị "Tủ DB1", có phiếu sửa) → lộ máy nén; TK (chỉ xem), KT
  */
 function setup() {
@@ -50,24 +46,10 @@ function setup() {
   ok(c.write('location.edit', { location_id: loc, name_vi: 'Xưởng A', name_zh: 'A车间', type: 'WORKSHOP' }));
   const tk = userClient(env, 'U-TK', 2, '583016', 'THU_KHO');
   const kt = userClient(env, 'U-KT', 2, '583017', 'KY_THUAT');
-  // Kỳ 5 ngày đã đóng gần nhất: đầu kỳ hiện tại lùi 2 kỳ (kỳ trước còn có thể đang trong cửa sổ chốt)
-  const cur = p5(dayVN());
-  const a = p5(shift(cur, -6));
-  const b = p5(shift(a, 6)); // đầu kỳ kế tiếp (kỳ cuối tháng 26–31 dài 6 ngày: +5 vẫn rơi vào chính kỳ đó)
   const elec = uuid(), water = uuid();
   const g = env.g;
   g.dbReset_();
   g.withWriteLock_(() => {
-    g.insertRows_('Meters', [
-      { meter_id: elec, meter_code: 'DH-0001', name_vi: 'Điện xưởng A', utility_type: 'ELECTRICITY', location_id: loc, multiplier: 1, reading_cycle_type: 'DAY_5', status: 'ACTIVE' },
-      { meter_id: water, meter_code: 'DH-0002', name_vi: 'Nước xưởng A', utility_type: 'WATER', location_id: loc, multiplier: 1, reading_cycle_type: 'DAY_5', status: 'ACTIVE' }
-    ]);
-    g.insertRows_('MeterReadings', [
-      { reading_id: uuid(), meter_id: elec, measured_at: T(a, '07:45'), cumulative_value: 12350, status: 'VALID' },
-      { reading_id: uuid(), meter_id: elec, measured_at: T(b, '08:00'), cumulative_value: 12480, status: 'VALID' },
-      { reading_id: uuid(), meter_id: water, measured_at: T(a, '07:50'), cumulative_value: 610, status: 'VALID' },
-      { reading_id: uuid(), meter_id: water, measured_at: T(b, '08:05'), cumulative_value: 625, status: 'VALID' }
-    ]);
     g.insertRows_('QrRegistry', [{ qr_key: g.newQrKey_(), entity_type: 'METER', entity_id: water, code: 'DH-0002', active: true }]);
   });
   g.dbReset_();
@@ -88,7 +70,7 @@ function setup() {
   const c3c = circuit(MSB, 'Lộ MSB → DB1', { voltage: 400, phases: 3, breaker_rating_a: 250, cable_section_mm2: '4x95' }); load(c3c, { downstream_panel_id: DB });
   const c5 = circuit(DB, 'Lộ máy nén khí', { voltage: 380, phases: 3, breaker_model: 'NSX100', breaker_rating_a: 63, cable_type: 'CVV', cable_section_mm2: '4x16', cable_length_m: 35 });
   load(c5, { equipment_id: eqM, rated_load_kw: 37 });
-  return { env, c, loc, elec, water, a, b, eqDb, eqM, DB, MSB, c5, tk, kt };
+  return { env, c, loc, elec, water, eqDb, eqM, DB, MSB, c5, tk, kt };
 }
 
 test('iPhone C4: tách điện nước (d4.45) — trang chủ 8 ô, không còn Điện nước; địa chỉ cũ #/utilities… và mẫu báo cáo Điện nước báo "không còn dùng"; báo cáo Lộ điện không logo, lưu có số BC', async () => {
@@ -117,7 +99,7 @@ test('iPhone C4: tách điện nước (d4.45) — trang chủ 8 ô, không còn
     await page.waitForSelector('.rp-list');
     assert.equal(await page.locator('.view a[href*="RPT_UTILITIES"]').count(), 0, 'không có mẫu Điện nước');
     assert.ok((await page.locator('.view a[href*="RPT_CIRCUITS"]').count()) > 0);
-    await go(page, `#/reports/run/RPT_UTILITIES?period_type=DAY_5&date=${s.a}`);
+    await go(page, `#/reports/run/RPT_UTILITIES?period_type=DAY_5&date=${dayVN(7)}`);
     await page.waitForSelector('.view .ut-retired', { timeout: 15000 });
     assert.equal(await page.locator('#f-meter_id, [data-pt], .paper').count(), 0);
     // Báo cáo Lộ điện: không logo, có số báo cáo khi lưu

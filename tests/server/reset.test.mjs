@@ -135,7 +135,7 @@ test('Xóa sạch trọn đợt (giữ file): bảo trì → sao lưu kiểm ch�
   assert.equal(env.rows('ResetFiles').length, 0);
   assert.ok(st.last_reset_at);
   // Dữ liệu vận hành rỗng; mẫu báo cáo tích hợp nạp lại; giữ tài khoản/quyền/cấu hình/từ điển
-  for (const t of ['Equipment', 'Materials', 'Locations', 'Vendors', 'LookupValues', 'Contracts', 'InspectionRequirements', 'Repairs', 'WorkOrders', 'Meters', 'Panels', 'QrRegistry', 'Documents', 'Alerts', 'NotificationLogs', 'ImportBatches', 'Operations', 'ReportRuns']) {
+  for (const t of ['Equipment', 'Materials', 'Locations', 'Vendors', 'LookupValues', 'Contracts', 'InspectionRequirements', 'Repairs', 'WorkOrders', 'Panels', 'QrRegistry', 'Documents', 'Alerts', 'NotificationLogs', 'ImportBatches', 'Operations', 'ReportRuns']) {
     assert.equal(env.rows(t).length, 0, t);
   }
   assert.equal(env.rows('ReportDefinitions').length, 8);

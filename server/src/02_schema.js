@@ -125,24 +125,10 @@ var SHEETS = {
   OperatingReadings: { book: 'B', dot: 2, key: 'operating_reading_id', c: true,
     cols: 'operating_reading_id equipment_id measured_at cumulative_hours reading_user_id note work_order_id is_reset' },
 
-  // ---- Nghiệp vụ Đợt 3 (10): Điện nước, Lộ điện, Báo cáo (6.1, 6.9.2; 3.12 B1, 3.13 B2) ----
-  // Cột ngoài 1.4 §10.2 + 3.16: vị trí đặt đồng hồ, ghi chú; số thứ tự giai đoạn; lý do sửa/hủy chỉ số, sự kiện sinh ra
-  // dòng chỉ số; trạng thái/duyệt sự kiện, hệ số mới; tên/trạng thái/người gửi của biểu giá; ghi chú tủ/lộ/phụ tải;
-  // mẫu báo cáo tích hợp, nhóm, tên tệp mẫu; tên, số dòng, tệp PDF của báo cáo đã lưu.
-  Meters: { book: 'B', dot: 3, key: 'meter_id', c: true, i18n: true,
-    cols: 'meter_id meter_code name_vi name_zh utility_type location_id parent_meter_id current_segment_id serial unit multiplier ' +
-      'reading_cycle_type reading_cycle_value assigned_user_id active reading_cycle_anchor_date position_vi position_zh note' },
-  MeterSegments: { book: 'B', dot: 3, key: 'segment_id', c: true,
-    cols: 'segment_id meter_id serial start_at end_at opening_value closing_value multiplier event_id status seq_no' },
-  MeterReadings: { book: 'B', dot: 3, key: 'reading_id', c: true, i18n: true,
-    cols: 'reading_id meter_id meter_segment_id measured_at cumulative_value multiplier_at_reading reading_user_id status note_vi note_zh ' +
-      'reading_kind event_id edit_reason void_reason' },
-  MeterEvents: { book: 'B', dot: 3, key: 'event_id', c: true, i18n: true,
-    cols: 'event_id meter_id event_type event_at old_serial new_serial closing_value opening_value old_segment_id new_segment_id ' +
-      'approved_by note status approved_at new_multiplier old_multiplier note_vi note_zh reject_reason' },
-  UtilityTariffs: { book: 'B', dot: 3, key: 'tariff_id', c: true, i18n: true,
-    cols: 'tariff_id utility_type location_id effective_from effective_to pricing_type unit unit_price currency tax_rate detail_json ' +
-      'approved_by status approved_at name_vi name_zh reject_reason' },
+  // ---- Nghiệp vụ Đợt 3 (5): Lộ điện, Báo cáo (6.1, 6.9.2; 3.13 B2) ----
+  // 5 sheet Điện nước (Meters, MeterSegments, MeterReadings, MeterEvents, UtilityTariffs) bỏ ở schema 1.5.8 (Tách điện nước – Phiên 4,
+  // d4.48): điện nước chuyển sang app Checksheet, migrateSchema xóa sheet và dữ liệu thử (44_retire_utilities.js).
+  // Cột ngoài 1.4 §10.2 + 3.16: ghi chú tủ/lộ/phụ tải; mẫu báo cáo tích hợp, nhóm, tên tệp mẫu; tên, số dòng, tệp PDF của báo cáo đã lưu.
   Panels: { book: 'B', dot: 3, key: 'panel_id', c: true, i18n: true,
     cols: 'panel_id panel_code name_vi name_zh location_id supply_voltage rated_current status last_verified_at verified_by ' +
       'panel_type equipment_id note_vi note_zh' },
@@ -215,11 +201,9 @@ var TYPE_OVERRIDES_ = {
   actual_used_qty: 'NUMBER', scrap_qty: 'NUMBER', manual_unit_cost: 'NUMBER', net_issue_qty_snapshot: 'NUMBER',
   inventory_cost_snapshot: 'NUMBER', cumulative_hours: 'NUMBER', is_reset: 'BOOL', needed_at: 'DATE',
   // Đợt 3
-  multiplier: 'NUMBER', reading_cycle_value: 'INT', opening_value: 'NUMBER', closing_value: 'NUMBER', seq_no: 'INT',
-  cumulative_value: 'NUMBER', multiplier_at_reading: 'NUMBER', new_multiplier: 'NUMBER', old_multiplier: 'NUMBER',
-  unit_price: 'NUMBER', tax_rate: 'NUMBER', effective_to: 'DATE', supply_voltage: 'NUMBER', rated_current: 'NUMBER',
+  supply_voltage: 'NUMBER', rated_current: 'NUMBER',
   phases: 'INT', voltage: 'NUMBER', breaker_rating_a: 'NUMBER', cable_length_m: 'NUMBER', rated_load_kw: 'NUMBER',
-  builtin: 'BOOL', source_revision: 'INT', row_count: 'INT', reading_cycle_anchor_date: 'DATE',
+  builtin: 'BOOL', source_revision: 'INT', row_count: 'INT',
   // d4.18
   year: 'INT', planned_count: 'INT'
 };

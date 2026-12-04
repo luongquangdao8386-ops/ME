@@ -26,7 +26,8 @@ var RESET_GROUPS_ = [
   { key: 'catalog', tables: ['EquipmentParts', 'EquipmentSpecs', 'Equipment', 'Materials', 'InspectionTypes', 'Vendors', 'LookupValues', 'Locations'] },
   { key: 'work', tables: ['AnnualPlans', 'WorkOrderResults', 'WorkOrders', 'MaintenancePlans', 'ChecklistTemplates', 'RepairTasks', 'Repairs',
     'MaterialRequestLines', 'MaterialRequests', 'MaterialUsageLines', 'OperatingReadings', 'EquipmentPartEvents'] },
-  { key: 'utilities', tables: ['MeterReadings', 'MeterEvents', 'MeterSegments', 'Meters', 'UtilityTariffs', 'CircuitLoads', 'Circuits', 'Panels'] },
+  // d4.48: nhóm "Điện nước, lộ điện" thành "Lộ điện" (5 bảng điện nước đã bỏ — Tách điện nước – Phiên 4)
+  { key: 'circuits', tables: ['CircuitLoads', 'Circuits', 'Panels'] },
   { key: 'contracts', tables: ['ContractServices', 'ContractEquipment', 'Contracts', 'Inspections', 'InspectionRequirements'] },
   { key: 'reports', tables: ['ReportRuns', 'ReportDefinitions', 'ImportRows', 'ImportBatches', 'Operations', 'AuditLogs'] },
   { key: 'alerts', tables: ['Alerts', 'NotificationLogs'] },

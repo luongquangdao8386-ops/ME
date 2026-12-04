@@ -1,6 +1,6 @@
-// Tách điện nước – Phiên 1 (d4.45): Điện nước gỡ khỏi app M&E (chuyển sang app Checksheet). Sheet giả lập vẫn còn đồng hồ, chỉ số,
-// báo cáo Điện nước đã lưu (dữ liệu thử, Phiên 4 mới xóa; Phiên 2 – d4.46 máy chủ bỏ mẫu Điện nước; Phiên 3 – d4.47 bỏ action điện nước
-// nên ghi thẳng vào sheet) — app không được hiện chúng: không báo thất thoát ở "Chờ bạn xử lý",
+// Tách điện nước – Phiên 1 (d4.45): Điện nước gỡ khỏi app M&E (chuyển sang app Checksheet). Sheet giả lập vẫn còn mẫu và
+// báo cáo Điện nước đã lưu như máy chủ chưa chạy migrateSchema 1.5.8 (Phiên 2 – d4.46 máy chủ bỏ mẫu Điện nước; Phiên 4 – d4.48 bỏ hẳn
+// 5 sheet điện nước, migrateSchema xóa dữ liệu thử) — app không được hiện chúng: không báo thất thoát ở "Chờ bạn xử lý",
 // không mục Ngưỡng thất thoát, không mẫu Excel Đồng hồ/Biểu giá (Lộ điện vẫn còn), không báo cáo Điện nước (mẫu, bản đã lưu, lập mẫu mới);
 // lần đọc đồng hồ còn trong hàng chờ ghi "Không còn dùng".
 import { test } from 'node:test';
@@ -14,26 +14,13 @@ const WEB = { viewport: { width: 1440, height: 900 }, mobile: false };
 const ok = (r) => { assert.equal(r.ok, true, JSON.stringify(r)); return r; };
 const go = (page, h) => page.evaluate((x) => { location.hash = x; }, h);
 const viewText = (page) => page.textContent('.view');
-const dayVN = (n = 0) => new Date(Date.now() + 7 * 3600000 - n * 86400000).toISOString().slice(0, 10);
-const shift = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
-/** Tháng trước: đồng hồ tổng MSB1 (+10 000/ngày) → A (+4 000), B (+3 000), C (+2 600) = thất thoát 4 % > ngưỡng 3 % (trước d4.45 báo ở Chờ bạn xử lý) */
+/** Mẫu + bản lưu báo cáo Điện nước cũ; id: mã đồng hồ cũ (link cũ #/utilities/meters/<id>) */
 function setup() {
   const env = freshServer();
   ownerClient(env);
   userClient(env, 'U-KT', 2, '583016', 'KY_THUAT');
-  const t = dayVN();
-  const month = shift(t.slice(0, 8) + '01', -1).slice(0, 8) + '01';
-  const id = {}, meters = [], reads = [];
-  const ms = [['MSB1', null, 10000], ['A', 'MSB1', 4000], ['B', 'MSB1', 3000], ['C', 'MSB1', 2600]].map(([code, parent, step]) => {
-    id[code] = uuid();
-    meters.push({ meter_id: id[code], meter_code: code, name_vi: code === 'MSB1' ? 'Điện tổng' : 'Xưởng ' + code, utility_type: 'ELECTRICITY', multiplier: 1,
-      reading_cycle_type: 'DAY_1', parent_meter_id: parent ? id[parent] : '', status: 'ACTIVE' });
-    return { code, step, v: 50000 };
-  });
-  for (let d = month; d < t; d = shift(d, 1)) {
-    ms.forEach((m, i) => { reads.push({ reading_id: uuid(), meter_id: id[m.code], measured_at: `${d}T08:0${i}:00+07:00`, cumulative_value: m.v, status: 'VALID' }); m.v += m.step; });
-  }
+  const id = { MSB1: uuid(), A: uuid(), B: uuid(), C: uuid() };
   const c3 = userClient(env, 'U-C3', 3, '694127');
   const runUt = uuid(), runEq = uuid();
   // Từ d4.46 máy chủ không còn mẫu Điện nước: dựng dòng mẫu + bản lưu cũ (như sheet THẬT còn từ bản ≤ d4.45) thẳng vào sheet
@@ -43,8 +30,6 @@ function setup() {
   g.dbReset_();
   const defUt = uuid();
   g.withWriteLock_(() => {
-    g.insertRows_('Meters', meters);
-    g.insertRows_('MeterReadings', reads);
     g.insertRows_('ReportDefinitions', [Object.assign({}, g.readRows_('ReportDefinitions')[0], {
       report_definition_id: defUt, code: 'RPT_UTILITIES', dataset: 'UTILITIES', title_vi: 'Điện nước', title_zh: '水电', group_key: 'utilities'
     })]);

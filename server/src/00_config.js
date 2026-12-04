@@ -5,19 +5,20 @@
  * ===================================================================== */
 
 var APP_ID = 'ME';
-var SERVER_VERSION = '1.0.0-d4.47';
+var SERVER_VERSION = '1.0.0-d4.48';
 var API_CONTRACT_VERSION = '1.0';
-var SCHEMA_VERSION = '1.5.7';  // 1.5.0 = Đợt 1; 1.5.2 = thêm 10 sheet Đợt 2; 1.5.3 = thêm 10 sheet Đợt 3; 1.5.4 = thêm ResetRuns, ResetFiles (Đợt 4);
+var SCHEMA_VERSION = '1.5.8';  // 1.5.0 = Đợt 1; 1.5.2 = thêm 10 sheet Đợt 2; 1.5.3 = thêm 10 sheet Đợt 3; 1.5.4 = thêm ResetRuns, ResetFiles (Đợt 4);
                                // 1.5.5 = kế hoạch năm: MaintenancePlans.plan_group_id + sheet AnnualPlans ("đợt" 5, d4.18);
                                // 1.5.6 = mã biểu ISO của mẫu checklist: ChecklistTemplates.form_code ("đợt" 6, d4.35);
-                               // 1.5.7 = cột biểu ISO 02-01/06-05: Equipment.in_service_year, strict_safety, registration_no ("đợt" 7, d4.37)
+                               // 1.5.7 = cột biểu ISO 02-01/06-05: Equipment.in_service_year, strict_safety, registration_no ("đợt" 7, d4.37);
+                               // 1.5.8 = bỏ 5 sheet điện nước + xóa dữ liệu thử điện nước (Tách điện nước – Phiên 4, d4.48; vẫn "đợt" 7)
 var TZ = 'Asia/Ho_Chi_Minh';
 var TZ_OFFSET_MIN = 7 * 60; // Việt Nam không có giờ mùa hè
 var RELEASED_DOT = 7;       // đợt đang phát hành (5 = kế hoạch bảo trì năm theo nhóm + duyệt, 29/10/2026; 6 = mã biểu ISO của checklist, 11/11/2026;
                             // 7 = năm đưa vào sử dụng / thiết bị nghiêm ngặt / số đăng ký của thiết bị, 14/11/2026)
 
 /** schema_version của dữ liệu → đợt dữ liệu đã có đủ sheet (migrateSchema ghi schema_version) */
-var SCHEMA_DOTS_ = { '1.5.0': 1, '1.5.1': 1, '1.5.2': 2, '1.5.3': 3, '1.5.4': 4, '1.5.5': 5, '1.5.6': 6, '1.5.7': 7 };
+var SCHEMA_DOTS_ = { '1.5.0': 1, '1.5.1': 1, '1.5.2': 2, '1.5.3': 3, '1.5.4': 4, '1.5.5': 5, '1.5.6': 6, '1.5.7': 7, '1.5.8': 7 };
 var NAME_PREFIX = 'ME_';    // tên spreadsheet, thư mục Drive
 
 /** Bản ghi do máy chủ tạo thay mặt hệ thống (dịch nền, trigger). */
@@ -98,8 +99,8 @@ var SETTINGS_DEFAULTS = [
   ['admin_self_approval', 'BOOL', true, true, 1, 'Quản trị được tự duyệt việc của mình', '管理员可审批本人事项'],
   // Đợt 2: phiếu bảo trì theo lịch được tạo trước hạn N ngày (đề xuất mặc định, phiên Đợt 2)
   ['wo_generate_days_ahead', 'INT', 7, true, 2, 'Tạo phiếu bảo trì trước hạn (ngày)', '提前生成保养工单（天）'],
-  // d4.47 (Tách điện nước – Phiên 3): bỏ meter_boundary_window_hours, reading_self_edit_hours, meter_loss_tolerance — dòng cũ còn trong sheet
-  // Settings không ai đọc (không gửi app, không hiện ở Trạng thái hệ thống), Phiên 4 xóa
+  // d4.47 (Tách điện nước – Phiên 3): bỏ meter_boundary_window_hours, reading_self_edit_hours, meter_loss_tolerance; dòng cũ trong sheet
+  // Settings do migrateSchema 1.5.8 xóa (44_retire_utilities.js)
   // d4.11: logo công ty trên báo cáo/PDF/Excel (tệp riêng tư trong thư mục dữ liệu; sửa bằng report.logo.set, không sửa ở đây)
   ['report_logo_file_id', 'STRING', '', false, 3, 'Tệp logo trên báo cáo (Drive)', '报表标志文件（云端硬盘）'],
   ['report_logo_rev', 'STRING', '', true, 3, 'Phiên bản logo trên báo cáo', '报表标志版本'],
@@ -152,8 +153,7 @@ var CODE_PATTERNS = {
   WORK_ORDER: { prefix: 'BT', digits: 3, yymm: true, manual: false },
   REPAIR: { prefix: 'SC', digits: 3, yymm: true, manual: false },
   MATERIAL_REQUEST: { prefix: 'DN', digits: 3, yymm: true, manual: false },
-  // Đợt 3 (3.3): đồng hồ, tủ, lộ nhập tay được; báo cáo đã lưu theo tháng tạo
-  METER: { prefix: 'DH', digits: 4, yymm: false, manual: true },
+  // Đợt 3 (3.3): tủ, lộ nhập tay được; báo cáo đã lưu theo tháng tạo (mã đồng hồ DH- bỏ cùng điện nước, d4.48)
   PANEL: { prefix: 'TU', digits: 4, yymm: false, manual: true },
   CIRCUIT: { prefix: 'LO', digits: 4, yymm: false, manual: true },
   REPORT_RUN: { prefix: 'BC', digits: 3, yymm: true, manual: false }
@@ -170,10 +170,12 @@ var SUBROLES = {
 /**
  * Vai trò cấp 2 đã gỡ (d4.47 — Tách điện nước – Phiên 3: Đọc điện nước chuyển sang app Checksheet). Dòng UserScopes còn vai trò này
  * không cho quyền gì (userScopes_ bỏ qua); Người dùng và Trạng thái hệ thống báo để Quản trị chọn vai trò khác (Đổi cấp/vai trò ngừng dòng cũ).
+ * migrateSchema 1.5.8 (d4.48) ngừng các dòng này, tài khoản không còn vai trò nào thành cấp 1 Tra cứu; giữ khai báo để nhận ra dòng cũ
+ * (vd khôi phục thủ công từ bản sao lưu cũ).
  */
 var RETIRED_SUBROLES_ = { DOC_DIEN_NUOC: 1 };
 
-/** 14 module của RolePermissions (4.8; d4.47 bỏ utilities — dòng cũ trong sheet không còn đọc). */
+/** 14 module của RolePermissions (4.8; d4.47 bỏ utilities, dòng cũ trong sheet do migrateSchema 1.5.8 xóa). */
 var PERM_MODULES = ['equipment', 'maintenance', 'repairs', 'warehouse', 'reports', 'circuits',
   'contracts', 'inspections', 'catalog', 'users', 'notifications', 'audit', 'backup', 'system'];
 
@@ -193,12 +195,7 @@ var ENTITY_TYPES = {
   WORK_ORDER: { module: 'maintenance', sheet: 'WorkOrders', key: 'work_order_id', code: 'work_order_code', qr: true },
   REPAIR: { module: 'repairs', sheet: 'Repairs', key: 'repair_id', code: 'repair_code', qr: true },
   MATERIAL_REQUEST: { module: 'maintenance', sheet: 'MaterialRequests', key: 'request_id', code: 'request_code', qr: false, byWork: true },
-  // Đợt 3: Lộ điện, Báo cáo. Đồng hồ, chỉ số, sự kiện, biểu giá (module utilities): đã gỡ ở d4.47, không ai có quyền module này;
-  // giữ 4 dòng tới Phiên 4 (xóa dữ liệu thử, bỏ 5 sheet) cho Xóa sạch, sao lưu, nhật ký cũ
-  METER: { module: 'utilities', sheet: 'Meters', key: 'meter_id', code: 'meter_code', qr: true },
-  METER_READING: { module: 'utilities', sheet: 'MeterReadings', key: 'reading_id', code: null, qr: false },
-  METER_EVENT: { module: 'utilities', sheet: 'MeterEvents', key: 'event_id', code: null, qr: false },
-  TARIFF: { module: 'utilities', sheet: 'UtilityTariffs', key: 'tariff_id', code: null, qr: false },
+  // Đợt 3: Lộ điện, Báo cáo (đồng hồ, chỉ số, sự kiện, biểu giá điện nước đã gỡ — Tách điện nước, d4.45–d4.48)
   PANEL: { module: 'circuits', sheet: 'Panels', key: 'panel_id', code: 'panel_code', qr: true },
   CIRCUIT: { module: 'circuits', sheet: 'Circuits', key: 'circuit_id', code: 'circuit_code', qr: true },
   CIRCUIT_LOAD: { module: 'circuits', sheet: 'CircuitLoads', key: 'load_link_id', code: null, qr: false },
@@ -216,7 +213,7 @@ var WORK_TYPES = {
 
 /** Loại tài liệu → phạm vi truy cập (3.10). */
 var DOC_KIND_SCOPE = {
-  PHOTO_EQUIPMENT: 'LINK_VIEW', PHOTO_MATERIAL: 'LINK_VIEW', PHOTO_SITE: 'LINK_VIEW', PHOTO_METER: 'LINK_VIEW',
+  PHOTO_EQUIPMENT: 'LINK_VIEW', PHOTO_MATERIAL: 'LINK_VIEW', PHOTO_SITE: 'LINK_VIEW',
   CERTIFICATE: 'MODULE_VIEW', DRAWING: 'MODULE_VIEW', MANUAL: 'MODULE_VIEW', IMPORT_FILE: 'MODULE_VIEW', OTHER: 'MODULE_VIEW',
   CONTRACT: 'COST_VIEW', INVOICE: 'COST_VIEW'
   // REPORT_FILE (Đợt 3): theo ReportRuns.access_scope — chỉ máy chủ tạo khi lưu báo cáo, không tải lên từ app

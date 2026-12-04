@@ -3,7 +3,7 @@
 var VIEW_ACTION_BY_MODULE_ = {
   equipment: 'equipment.view', warehouse: 'material.view', contracts: 'contract.view', inspections: 'inspection.view',
   maintenance: 'maintenance.view', repairs: 'repair.view',
-  // d4.47 (Tách điện nước – Phiên 3): bỏ utilities — tem đồng hồ cũ (QrRegistry METER, còn tới Phiên 4) tra ra "không có hoặc không có quyền"
+  // d4.47 (Tách điện nước – Phiên 3): bỏ utilities — tem đồng hồ cũ (QrRegistry METER) tra ra "không có hoặc không có quyền"; migrateSchema 1.5.8 (d4.48) xóa hẳn
   circuits: 'circuit.view', reports: 'report.view'
 };
 

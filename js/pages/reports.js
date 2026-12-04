@@ -181,7 +181,7 @@ async function excelFile(d, code, fileName, logoRev) {
     const curs = [...new Set(d.rows.map((r) => r[c.cur]).filter(Boolean))];
     const i = keys.indexOf(c.key);
     if (curs.length === 1) labels[i] = [`${c.label_vi} (${curs[0]})`, `${c.label_zh} (${curs[0]})`];
-    else if (curs.length > 1 && !keys.includes(c.cur)) { keys.splice(i + 1, 0, c.cur); labels.splice(i + 1, 0, [biText('tariff.currency').split(' · ')[0], biText('tariff.currency').split(' · ')[1] || '']); types.splice(i + 1, 0, 'code'); }
+    else if (curs.length > 1 && !keys.includes(c.cur)) { keys.splice(i + 1, 0, c.cur); labels.splice(i + 1, 0, [biText('rpt.currency').split(' · ')[0], biText('rpt.currency').split(' · ')[1] || '']); types.splice(i + 1, 0, 'code'); }
   });
   const rows = d.rows.map((r) => keys.map((k) => { const c = cols.find((x) => x.key === k); return c ? cellText(c, r) : (r[k] || ''); }));
   X.utils.book_append_sheet(wb, buildSheet(X, keys, labels, types, rows), biText('rpt.detail').slice(0, 31));

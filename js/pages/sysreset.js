@@ -8,7 +8,10 @@ import { busy, evBtn } from '../form.js';
 import { navigate } from '../router.js';
 import { app } from '../app.js';
 
-const GROUPS = ['catalog', 'work', 'utilities', 'contracts', 'reports', 'alerts', 'qr', 'documents'];
+// d4.48: nhóm "Điện nước, lộ điện" (utilities) thành "Lộ điện" (circuits) — điện nước chuyển sang app Checksheet. Biên nhận của đợt xóa
+// sạch cũ còn khóa utilities: đọc thay cho circuits
+const GROUPS = ['catalog', 'work', 'circuits', 'contracts', 'reports', 'alerts', 'qr', 'documents'];
+const grp = (o, g) => (o || {})[g] !== undefined || g !== 'circuits' ? (o || {})[g] : (o || {}).utilities;
 const MODES = ['KEEP', 'TRASH', 'DELETE'];
 const STEPS = ['PREPARE', 'BACKUP', 'DELETE', 'VERIFY', 'DONE'];
 const CONFIRM = 'XÓA TOÀN BỘ';
@@ -24,7 +27,7 @@ const need = (view) => {
 // Chữ xác nhận: nhận cả kiểu bỏ dấu cũ "XOÁ" (bàn phím iPhone hay gõ ra) và chữ thường; máy chủ luôn nhận đúng một dạng CONFIRM
 const confirmNorm = (s) => String(s || '').normalize('NFC').trim().replace(/\s+/g, ' ').toLocaleUpperCase('vi').replace(/OÁ/g, 'ÓA');
 const confirmOk = (s) => confirmNorm(s) === CONFIRM.normalize('NFC');
-const groupRows = (counts) => `<ul class="list rs-groups">${GROUPS.map((g) => `<li class="kv"><span>${bi('reset.group.' + g)}</span><strong>${bi('reset.records', { N: fmtNumber(Number(counts[g] || 0)) })}</strong></li>`).join('')}</ul>`;
+const groupRows = (counts) => `<ul class="list rs-groups">${GROUPS.map((g) => `<li class="kv"><span>${bi('reset.group.' + g)}</span><strong>${bi('reset.records', { N: fmtNumber(Number(grp(counts, g) || 0)) })}</strong></li>`).join('')}</ul>`;
 const filesLine = (f) => `<p class="muted small">${bi('reset.files_line', { N: fmtNumber(Number(f.app || 0)), S: fmtNumber(Number(f.shared || 0)), E: fmtNumber(Number(f.external || 0)) })}</p>`;
 const guideLink = () => `<p class="muted small">${bi('reset.restore_note')} · <a href="${GUIDE_URL}" target="_blank" rel="noopener noreferrer">${bi('reset.restore_link')}</a></p>`;
 
@@ -156,7 +159,7 @@ export function renderResetProgress(root, { runId, onRelogin, onImport, onRecove
     if (!root.isConnected) return;
     if (!run) { body.innerHTML = `<section class="card"><p>${bi('reset.no_run')}</p><button type="button" class="btn primary" id="rs-relogin">${bi('btn.relogin')}</button></section>`; $('#rs-relogin', body).addEventListener('click', () => onRelogin()); return; }
     const pr = run.progress;
-    const groups = pr ? `<ul class="list rs-groups">${GROUPS.map((g) => { const x = pr.groups[g] || { total: 0, done: 0 }; return `<li class="kv"><span>${bi('reset.group.' + g)}</span><strong>${fmtNumber(x.done)}/${fmtNumber(x.total)}</strong></li>`; }).join('')}</ul>
+    const groups = pr ? `<ul class="list rs-groups">${GROUPS.map((g) => { const x = grp(pr.groups, g) || { total: 0, done: 0 }; return `<li class="kv"><span>${bi('reset.group.' + g)}</span><strong>${fmtNumber(x.done)}/${fmtNumber(x.total)}</strong></li>`; }).join('')}</ul>
       <p class="muted small">${bi('reset.files_progress', { A: fmtNumber(pr.files.done || 0), B: fmtNumber(pr.files.total || 0), C: fmtNumber(pr.files.failed || 0) })}</p>` : '';
     let tail = '';
     if (run.status === 'FAILED_NEEDS_RECOVERY') {
@@ -172,7 +175,7 @@ export function renderResetProgress(root, { runId, onRelogin, onImport, onRecove
     } else if (run.status === 'COMPLETED') {
       const f = (run.receipt && run.receipt.files) || {};
       tail = `<section class="card rs-done"><p class="banner ok">${bi('reset.done_at', { T: esc(fmtDateTime(run.completed_at)) })}</p>
-        <ul class="list rs-groups">${GROUPS.map((g) => `<li class="kv"><span>${bi('reset.group.' + g)}</span><strong>${bi('reset.records', { N: fmtNumber(Number((run.receipt.groups || {})[g] || 0)) })}</strong></li>`).join('')}</ul>
+        <ul class="list rs-groups">${GROUPS.map((g) => `<li class="kv"><span>${bi('reset.group.' + g)}</span><strong>${bi('reset.records', { N: fmtNumber(Number(grp(run.receipt.groups, g) || 0)) })}</strong></li>`).join('')}</ul>
         <p class="muted small">${bi('reset.files_receipt', { K: f.kept || 0, T: f.trashed || 0, D: f.deleted || 0, M: f.missing || 0, F: f.failed || 0 })}</p>
         <p>${bi('reset.backup_ref', { R: esc(run.backup_ref) })}</p>
         <p class="banner warn">${ICON.qr}<span>${bi('reset.print_new_qr')}</span></p>

@@ -3,15 +3,16 @@ import assert from 'node:assert/strict';
 import { loadServer } from '../gas-mock.mjs';
 import { freshServer, makeClient, OWNER_CODE, OWNER_TEMP_PIN, OWNER_PIN } from '../helpers.mjs';
 
-test('setup tạo 54 sheet Đợt 1–5, Settings, SystemState, 56 dòng RolePermissions, 8 mẫu báo cáo tích hợp (d4.21 thêm nhật ký dịch vụ nhà thầu; d4.46 bỏ mẫu Điện nước; d4.47 bỏ khóa và module điện nước)', () => {
+test('setup tạo 49 sheet Đợt 1–5, Settings, SystemState, 56 dòng RolePermissions, 8 mẫu báo cáo tích hợp (d4.21 thêm nhật ký dịch vụ nhà thầu; d4.46 bỏ mẫu Điện nước; d4.47 bỏ khóa và module điện nước; d4.48 bỏ 5 sheet điện nước)', () => {
   const env = freshServer();
   const g = env.g;
   const biz = env.ssApp.openById(env.props.getProperty('BUSINESS_SPREADSHEET_ID'));
   const sec = env.ssApp.openById(env.props.getProperty('SECURITY_SPREADSHEET_ID'));
-  assert.equal(biz.getSheets().length, 49);
+  assert.equal(biz.getSheets().length, 44);
   for (const n of ['ResetRuns', 'ResetFiles', 'AnnualPlans']) assert.ok(biz.getSheetByName(n), n);
   assert.equal(sec.getSheets().length, 5);
-  for (const n of ['Meters', 'MeterSegments', 'MeterReadings', 'MeterEvents', 'UtilityTariffs', 'Panels', 'Circuits', 'CircuitLoads', 'ReportDefinitions', 'ReportRuns']) assert.ok(biz.getSheetByName(n), n);
+  for (const n of ['Panels', 'Circuits', 'CircuitLoads', 'ReportDefinitions', 'ReportRuns']) assert.ok(biz.getSheetByName(n), n);
+  for (const n of ['Meters', 'MeterSegments', 'MeterReadings', 'MeterEvents', 'UtilityTariffs']) assert.equal(biz.getSheetByName(n), null, n + ' đã bỏ (d4.48)');
   const defs = env.rows('ReportDefinitions');
   assert.deepEqual(defs.map((d) => d.code).sort(), ['RPT_CIRCUITS', 'RPT_CONTRACTS', 'RPT_CONTRACT_SERVICES', 'RPT_EQUIPMENT', 'RPT_INSPECTIONS', 'RPT_MAINTENANCE', 'RPT_MATERIALS', 'RPT_REPAIRS']);
   assert.ok(defs.every((d) => d.builtin === true && d.active === true && d.title_vi && d.title_zh));
@@ -26,7 +27,7 @@ test('setup tạo 54 sheet Đợt 1–5, Settings, SystemState, 56 dòng RolePer
   assert.ok(settings.every((s) => s.description_vi && s.description_zh));
   assert.equal(env.rows('RolePermissions').length, 56);
   const st = g.readState_().map;
-  assert.equal(st.schema_version, '1.5.7');
+  assert.equal(st.schema_version, '1.5.8');
   assert.equal(st.perm_version, 1);
   assert.equal(st.dataset_epoch, env.props.getProperty('DATASET_EPOCH'));
   assert.match(env.props.getProperty('DATASET_EPOCH'), /^[0-9a-f-]{36}$/);
@@ -193,7 +194,7 @@ test('dán Code.gs Đợt 2 mà chưa chạy migrateSchema: app vẫn chạy Đ�
   assert.equal(c.call('maintenance.view', {}).code, 'OK');
 });
 
-test('nâng THẬT từ Đợt 2 lên Đợt 3: migrateSchema thêm 10 sheet, cột duyệt bản vẽ ở Documents, 8 mẫu báo cáo; giữ dữ liệu cũ (6.9.2)', () => {
+test('nâng THẬT từ Đợt 2 lên Đợt 3: migrateSchema thêm 5 sheet (d4.48 bỏ 5 sheet điện nước), cột duyệt bản vẽ ở Documents, 8 mẫu báo cáo; giữ dữ liệu cũ (6.9.2)', () => {
   const env = loadServer();
   const g = env.g;
   g.RELEASED_DOT = 2;
@@ -214,8 +215,9 @@ test('nâng THẬT từ Đợt 2 lên Đợt 3: migrateSchema thêm 10 sheet, c�
   g.SCHEMA_VERSION = '1.5.3';
   g.migrateSchema();
   g.migrateSchema();
-  assert.equal(biz.getSheets().length, 46);
-  for (const n of ['Meters', 'MeterSegments', 'MeterReadings', 'MeterEvents', 'UtilityTariffs', 'Panels', 'Circuits', 'CircuitLoads', 'ReportDefinitions', 'ReportRuns']) assert.ok(biz.getSheetByName(n), n);
+  assert.equal(biz.getSheets().length, 41);
+  for (const n of ['Panels', 'Circuits', 'CircuitLoads', 'ReportDefinitions', 'ReportRuns']) assert.ok(biz.getSheetByName(n), n);
+  assert.equal(biz.getSheetByName('Meters'), null);
   const docs = biz.getSheetByName('Documents');
   const hdr = docs.getRange(1, 1, 1, docs.getLastColumn()).getValues()[0];
   for (const c of ['approval_status', 'approved_by', 'approved_at']) assert.ok(hdr.includes(c), c);
@@ -228,7 +230,7 @@ test('nâng THẬT từ Đợt 2 lên Đợt 3: migrateSchema thêm 10 sheet, c�
   assert.equal(g.readState_().map.schema_version, '1.5.3');
 });
 
-test('nâng THẬT thẳng từ Đợt 1 lên Đợt 3 (chưa phát hành Đợt 2): một lần migrateSchema thêm đủ 20 sheet, cột, khóa Settings, mẫu báo cáo', () => {
+test('nâng THẬT thẳng từ Đợt 1 lên Đợt 3 (chưa phát hành Đợt 2): một lần migrateSchema thêm đủ 15 sheet, cột, khóa Settings, mẫu báo cáo', () => {
   const env = loadServer();
   const g = env.g;
   g.RELEASED_DOT = 1;
@@ -243,8 +245,8 @@ test('nâng THẬT thẳng từ Đợt 1 lên Đợt 3 (chưa phát hành Đợt
   g.RELEASED_DOT = 3;
   g.SCHEMA_VERSION = '1.5.3';
   g.migrateSchema();
-  assert.equal(biz.getSheets().length, 46);
-  for (const n of ['MaintenancePlans', 'WorkOrders', 'Repairs', 'OperatingReadings', 'Meters', 'MeterReadings', 'Panels', 'Circuits', 'ReportDefinitions', 'ReportRuns']) assert.ok(biz.getSheetByName(n), n);
+  assert.equal(biz.getSheets().length, 41);
+  for (const n of ['MaintenancePlans', 'WorkOrders', 'Repairs', 'OperatingReadings', 'Panels', 'Circuits', 'ReportDefinitions', 'ReportRuns']) assert.ok(biz.getSheetByName(n), n);
   const keys = env.rows('Settings').map((x) => x.setting_key);
   for (const k of ['wo_generate_days_ahead', 'report_logo_rev']) assert.ok(keys.includes(k), k);
   assert.equal(env.rows('ReportDefinitions').length, 8);

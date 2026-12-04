@@ -1,33 +1,26 @@
 // d4.27: Tài khoản → Quản trị → Lưu trữ theo năm: xem số dòng sẽ chuyển, bấm Lưu trữ năm 2026 (PIN), tiến độ tới khi xong,
-// danh sách Đã lưu trữ có link tệp; iPhone không tràn ngang. d4.46 (Tách điện nước – Phiên 2): chỉ còn nhật ký, thao tác, dòng nhập Excel;
-// chỉ số đồng hồ (dữ liệu thử) không bị đụng tới.
+// danh sách Đã lưu trữ có link tệp; iPhone không tràn ngang. d4.46 (Tách điện nước – Phiên 2): chỉ còn nhật ký, thao tác, dòng nhập Excel
+// (sheet chỉ số đồng hồ bỏ hẳn ở d4.48).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp } from './harness.mjs';
 import { freshServer, ownerClient, OWNER_CODE, OWNER_PIN, uuid } from '../helpers.mjs';
 
 const ok = (r) => { assert.equal(r.ok, true, JSON.stringify(r)); return r; };
-const shift = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 function setup() {
   const env = freshServer({ now: '2027-02-05T22:00:00+07:00' });
   ownerClient(env);
-  const m = uuid();
-  // Chỉ số đồng hồ cũ còn trong sheet (d4.47 đã gỡ action điện nước → ghi thẳng vào sheet)
-  const reads = [];
-  let v = 1000;
-  for (let d = '2026-12-20'; d <= '2027-01-05'; d = shift(d, 1)) { reads.push({ reading_id: uuid(), meter_id: m, measured_at: `${d}T08:00:00+07:00`, cumulative_value: v, status: 'VALID' }); v += 100; }
   // Lô nhập Excel đã xong năm 2026: 30 dòng
   const g = env.g;
   g.dbReset_();
   const b = uuid();
   g.withWriteLock_(() => {
-    g.insertRows_('MeterReadings', reads);
     g.insertRows_('ImportBatches', [{ import_batch_id: b, module: 'equipment', imported_at: '2026-04-01T09:00:00+07:00', status: 'COMMITTED' }]);
     g.insertRows_('ImportRows', Array.from({ length: 30 }, (_, i) => ({ import_row_id: uuid(), import_batch_id: b, row_number: i + 2 })));
   });
   g.dbReset_();
-  return { env, reads: env.rows('MeterReadings').length };
+  return { env };
 }
 
 async function login(page) {
@@ -38,7 +31,7 @@ async function login(page) {
 }
 
 test('web: Lưu trữ năm 2026 — xem số dòng, bấm lưu trữ (PIN), tiến độ tới khi xong, có link tệp lưu trữ', async () => {
-  const { env, reads } = setup();
+  const { env } = setup();
   const app = await openApp({ env, viewport: { width: 1440, height: 900 }, mobile: false });
   const { page } = app;
   try {
@@ -63,7 +56,6 @@ test('web: Lưu trữ năm 2026 — xem số dòng, bấm lưu trữ (PIN), ti�
     assert.equal(await page.locator('[data-arc-year]').count(), 0, 'không còn năm để lưu trữ');
     assert.ok((await page.textContent('.view')).includes('Năm 2027 lưu trữ được từ 01/02/2028'), 'năm sau lưu trữ được từ 01/02/2028');
     assert.equal(env.rows('ImportRows').length, 0);
-    assert.equal(env.rows('MeterReadings').length, reads, 'chỉ số không bị chuyển');
     assert.deepEqual(app.consoleErrors, []);
   } finally { await app.close(); }
 });
