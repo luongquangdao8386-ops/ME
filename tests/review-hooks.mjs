@@ -7,8 +7,7 @@
 //  ME_MUT_LONG=<số ký tự>     (tùy chọn, cùng ME_MUT) chỉ thử một giá trị: chuỗi dài đúng số ký tự đó (vd 60000 > giới hạn 50 000 ký tự/ô Sheets)
 //  ME_SYNC_PARITY=<tệp.jsonl> (rà soát lượt 6) mỗi phiên (token) là một "máy": lần đầu tải bootstrap, sau mỗi request ghi áp sync.changes như app
 //                             (perm_version / server_version / released_dot đổi → tải lại), rồi so với một lần bootstrap mới của cùng phiên.
-//                             Lệch = bản ghi hiện/ẩn sai trên máy (thiếu TOMBSTONE, thiếu UPSERT, dữ liệu cũ). METER_READING cũ hơn cửa sổ
-//                             đồng bộ ghi riêng (kind "old_reading") — máy chủ không gửi TOMBSTONE khi chỉ số ra khỏi 45 ngày.
+//                             Lệch = bản ghi hiện/ẩn sai trên máy (thiếu TOMBSTONE, thiếu UPSERT, dữ liệu cũ).
 // Cách chạy: tools/review/README.md
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -153,15 +152,8 @@ export function reviewHooks(env, st) {
     prune(dev);
     return null;
   };
-  // như js/sync.js pruneOldReadings: bỏ chỉ số cũ hơn 46 ngày trừ lần đọc hợp lệ mới nhất mỗi đồng hồ
-  const prune = (dev) => {
-    const m = dev.recs.METER_READING;
-    if (!m) return;
-    const d = new Date(g.todayVN_() + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 46);
-    const cut = d.toISOString().slice(0, 10), latest = new Map();
-    for (const r of m.values()) { if (r.archived_at || r.status !== 'VALID') continue; const b = latest.get(r.meter_id); if (!b || String(r.measured_at) > String(b.measured_at)) latest.set(r.meter_id, r); }
-    for (const [id, r] of [...m]) if (String(r.measured_at) < cut && latest.get(r.meter_id) !== r) m.delete(id);
-  };
+  // như js/sync.js dropRetiredTypes (d4.47): loại hồ sơ điện nước đã gỡ không giữ trên máy
+  const prune = (dev) => { for (const t of ['METER', 'METER_SEGMENT', 'METER_READING', 'METER_EVENT', 'TARIFF']) delete dev.recs[t]; };
   const parity = (where) => {
     for (const [token, dev] of [...devices]) {
       const e = pull(dev);
@@ -171,11 +163,10 @@ export function reviewHooks(env, st) {
       fs.appendFileSync(PAR + '.n', '1');
       const types = new Set([...Object.keys(dev.recs), ...Object.keys(fresh.recs)]);
       const out = [];
-      const win = g.isoVN_(new Date(st.clockNow() - 45 * 86400000));
       for (const t of types) {
         const a = dev.recs[t] || new Map(), b = fresh.recs[t] || new Map();
         for (const [id, x] of a) {
-          if (!b.has(id)) out.push({ kind: t === 'METER_READING' && String(x.measured_at) < win ? 'old_reading' : 'extra', t, id });
+          if (!b.has(id)) out.push({ kind: 'extra', t, id });
           else if (JSON.stringify(x) !== JSON.stringify(b.get(id))) {
             const y = b.get(id);
             out.push({ kind: 'stale', t, id, cols: Object.keys(y).filter((k) => JSON.stringify(x[k]) !== JSON.stringify(y[k])).join(',') });
@@ -184,8 +175,7 @@ export function reviewHooks(env, st) {
         for (const id of b.keys()) if (!a.has(id)) out.push({ kind: 'missing', t, id });
       }
       if (out.length) {
-        const real = out.filter((o) => o.kind !== 'old_reading');
-        fs.appendFileSync(PAR, JSON.stringify({ file, where, user: dev.user, n: out.length, real: real.length, sample: (real.length ? real : out).slice(0, 4) }) + '\n');
+        fs.appendFileSync(PAR, JSON.stringify({ file, where, user: dev.user, n: out.length, real: out.length, sample: out.slice(0, 4) }) + '\n');
         // sửa máy theo bản mới để lỗi sau không lặp lại lỗi cũ
         dev.recs = fresh.recs; dev.cursor = fresh.cursor; dev.boot = fresh.boot;
       }

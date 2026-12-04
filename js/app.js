@@ -20,13 +20,14 @@ export const app = {
 };
 
 /** Đường dẫn hồ sơ theo loại (QR, liên kết trong app) */
+const ENTITY_PATHS = {
+  EQUIPMENT: '/equipment/', MATERIAL: '/materials/', INSPECTION_REQUIREMENT: '/inspections/', INSPECTION: '/inspections/record/',
+  CONTRACT: '/contracts/', MAINTENANCE_PLAN: '/maintenance/plans/', WORK_ORDER: '/maintenance/wo/', REPAIR: '/repairs/',
+  // Đợt 3: tủ, lộ điện, báo cáo đã lưu (đồng hồ điện nước đã gỡ khỏi M&E ở d4.47 — máy chủ trả tem cũ là UNAVAILABLE)
+  PANEL: '/circuits/p/', CIRCUIT: '/circuits/c/', REPORT_RUN: '/reports/saved/'
+};
 export function entityPath(type, id) {
-  return {
-    EQUIPMENT: '/equipment/', MATERIAL: '/materials/', INSPECTION_REQUIREMENT: '/inspections/', INSPECTION: '/inspections/record/',
-    CONTRACT: '/contracts/', MAINTENANCE_PLAN: '/maintenance/plans/', WORK_ORDER: '/maintenance/wo/', REPAIR: '/repairs/',
-    // Đợt 3: tủ, lộ điện, báo cáo đã lưu (đồng hồ điện nước đã gỡ khỏi M&E — tem cũ báo "không còn dùng", xem openResolved)
-    PANEL: '/circuits/p/', CIRCUIT: '/circuits/c/', REPORT_RUN: '/reports/saved/'
-  }[type] + encodeURIComponent(id);
+  return ENTITY_PATHS[type] + encodeURIComponent(id);
 }
 
 let lastWide = null;
@@ -178,17 +179,9 @@ export function scanAndOpen() {
   });
 }
 
-/** Tem đồng hồ điện nước cũ (Tách điện nước, d4.45): điện nước không còn trong M&E */
-async function meterRetired() {
-  await dialog({
-    title: bi('nav.scan'),
-    body: `<p>${bi('ut_retired.qr')}</p><p class="muted small">${bi('ut_retired.hint')}</p>`,
-    actions: [{ label: bi('btn.close'), kind: 'primary', value: true }]
-  });
-}
-
 export async function openResolved(r) {
-  if (r.entity_type === 'METER') { await meterRetired(); return; }
+  // Loại hồ sơ app không có màn (vd tem đồng hồ điện nước từ máy chủ cũ, trước d4.47) → báo như tem không xem được
+  if (r.entity_type && !ENTITY_PATHS[r.entity_type]) r = { qr_state: 'UNAVAILABLE' };
   if (r.qr_state === 'OK' && r.entity_type && r.entity_id) { navigate(entityPath(r.entity_type, r.entity_id)); return; }
   if (r.qr_state === 'UNAVAILABLE' && r.offline) { toast(bi('sync.need_network'), 'err'); return; }
   const key = r.qr_state === 'INACTIVE' && r.entity_type ? null : qrStateText(r.qr_state);
@@ -296,7 +289,7 @@ function registerRoutes() {
   for (const m of MODULES) if (m.dot > 3) route(m.path, lazy('./pages/misc.js', 'renderComingSoon'), { nav: m.key });
   route('/r/:key', async (view, ctx) => {
     const r = await resolveScan({ kind: 'qr', key: ctx.params.key });
-    if (r.qr_state === 'OK' && r.entity_type !== 'METER') { navigate(entityPath(r.entity_type, r.entity_id), { replace: true }); return; }
+    if (r.qr_state === 'OK' && ENTITY_PATHS[r.entity_type]) { navigate(entityPath(r.entity_type, r.entity_id), { replace: true }); return; }
     navigate('/', { replace: true });
     await openResolved(r);
   }, { nav: '' });

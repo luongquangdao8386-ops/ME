@@ -8,10 +8,11 @@ import { callWithPin } from './account.js';
 import { handleWriteError } from './equipment.js';
 import { rememberReportLogo } from '../report-logo.js';
 
-const SUBROLES = ['KY_THUAT', 'DOC_DIEN_NUOC', 'HD_KD', 'THU_KHO', 'BAO_SU_CO'];
-const MODULES = ['equipment', 'maintenance', 'repairs', 'warehouse', 'utilities', 'reports', 'circuits', 'contracts', 'inspections', 'catalog', 'users', 'notifications', 'audit', 'backup', 'system'];
+// d4.47 (Tách điện nước – Phiên 3): bỏ vai trò Đọc điện nước và module Điện nước (điện nước chuyển sang app Checksheet)
+const SUBROLES = ['KY_THUAT', 'HD_KD', 'THU_KHO', 'BAO_SU_CO'];
+const MODULES = ['equipment', 'maintenance', 'repairs', 'warehouse', 'reports', 'circuits', 'contracts', 'inspections', 'catalog', 'users', 'notifications', 'audit', 'backup', 'system'];
 const FLAGS = ['V', 'C', 'E', 'A', 'I', 'X', '$', 'R'];
-const SUBROLE_MODULES = { KY_THUAT: ['equipment', 'warehouse', 'maintenance', 'repairs', 'circuits'], DOC_DIEN_NUOC: ['utilities'], HD_KD: ['contracts', 'inspections'], THU_KHO: ['warehouse'], BAO_SU_CO: ['repairs'] };
+const SUBROLE_MODULES = { KY_THUAT: ['equipment', 'warehouse', 'maintenance', 'repairs', 'circuits'], HD_KD: ['contracts', 'inspections'], THU_KHO: ['warehouse'], BAO_SU_CO: ['repairs'] };
 
 const moduleLabel = (m) => bi((['catalog', 'users', 'notifications', 'audit', 'backup', 'system'].includes(m) ? 'perm_module.' : 'module.') + m);
 const errBox = (r) => `<div class="card">${esc(resMsg(r))}</div>`;
@@ -50,7 +51,10 @@ function userStatus(u) {
   return parts.join(' ');
 }
 const levelText = (u) => bi('level.' + u.role_level) + (u.is_system_owner ? ` <span class="badge t-navy">${bi('level.owner')}</span>` : '');
-const subText = (u) => (u.subroles || []).map((s) => bi('subrole.' + s)).join(', ');
+/** Vai trò cấp 2 + vai trò đã gỡ còn trên tài khoản (máy chủ ≥ d4.47 gửi retired_subroles) */
+const subText = (u) => [(u.subroles || []).map((s) => bi('subrole.' + s)).join(', '),
+  ...(u.retired_subroles || []).map((s) => `<span class="badge t-amber sub-retired">${bi('subrole_retired.' + s)}</span>`)].filter(Boolean).join(' ');
+const hasRetired = (u) => !!(u.retired_subroles && u.retired_subroles.length);
 
 /** PIN tạm: hiện một lần (3.6) */
 async function showTempPin(code, pin, expires) {
@@ -123,6 +127,7 @@ async function setRoleDialog(u) {
     ${textInput('display_name', 'account.display_name', u.display_name, { required: true, maxlength: 80 })}
     ${textInput('email', 'adm.user.email', u.email || '', { maxlength: 120, inputmode: 'email' })}
     ${roleFields(u)}
+    ${hasRetired(u) ? `<p class="banner warn small" id="role-retired">${bi('adm.user.retired_note')}</p>` : ''}
     <p class="muted small">${bi('adm.user.role_note')}</p>
     <p class="form-err err"></p>
     <div class="modal-actions"><button type="button" class="btn" data-x="cancel">${bi('btn.cancel')}</button><button type="button" class="btn primary" data-x="save">${bi('btn.save')}</button></div></div></div>`);
@@ -191,7 +196,7 @@ export async function renderUsers(view, { shell }) {
       <tbody>${items.map((u) => `<tr><td class="code">${esc(u.employee_code)}</td><td>${esc(u.display_name)}${u.email ? `<div class="muted small">${esc(u.email)}</div>` : ''}</td><td>${levelText(u)}</td><td>${subText(u)}</td><td>${userStatus(u)}</td>
         ${c4 ? `<td>${esc(fmtDateTime(u.last_login_at) || '—')}</td><td>${u.active_sessions || 0}</td>` : ''}<td>${actions(u)}</td></tr>`).join('')}</tbody></table></div>`
     : `<div class="cards">${items.map((u) => `<div class="card rec-card"><div class="rec-top"><span class="code">${esc(u.employee_code)}</span><span>${levelText(u)}</span></div>
-        <div class="rec-name">${esc(u.display_name)}</div>${u.subroles.length ? `<div class="muted small">${subText(u)}</div>` : ''}
+        <div class="rec-name">${esc(u.display_name)}</div>${u.subroles.length || hasRetired(u) ? `<div class="muted small">${subText(u)}</div>` : ''}
         <div class="rec-badges">${userStatus(u)}</div>
         ${c4 ? `<div class="muted small">${bi('adm.user.last_login')}: ${esc(fmtDateTime(u.last_login_at) || '—')} · ${bi('adm.user.sessions')}: ${u.active_sessions || 0}</div>` : ''}
         <div class="rec-actions">${actions(u)}</div></div>`).join('')}</div>`;

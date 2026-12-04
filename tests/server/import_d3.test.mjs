@@ -22,18 +22,17 @@ function setup() {
   c.reauth = () => c.call('auth.reauth', { pin: OWNER_PIN }).data.reauth_token;
   const c3 = userClient(env, 'U-C3', 3, '694127');
   c3.reauth = () => c3.call('auth.reauth', { pin: '694127' }).data.reauth_token;
-  const dn = userClient(env, 'U-DN', 2, '583016', 'DOC_DIEN_NUOC');
   const kt = userClient(env, 'U-KT', 2, '583017', 'KY_THUAT');
   const uid = (code) => env.rows('Users').find((u) => u.employee_code === code).user_id;
-  return { env, c, c3, dn, kt, uid };
+  return { env, c, c3, kt, uid };
 }
 const ok3 = (r) => { assert.equal(r.ok, true, JSON.stringify(r)); return r; };
 const commit = (cl, batch) => cl.call('import.commit', { import_batch_id: batch }, { operation_id: uuid(), reauth_token: cl.reauth ? cl.reauth() : undefined });
 
 test('mẫu đồng hồ + chỉ số (meters) và biểu giá (utility_tariffs) không còn: tải mẫu, xuất, nhập đều báo sai mẫu', () => {
-  const { c, c3, dn } = setup();
+  const { c, c3 } = setup();
   for (const k of ['meters', 'utility_tariffs']) {
-    for (const cl of [c, c3, dn]) {
+    for (const cl of [c, c3]) {
       const t = cl.call('import.template', { template_key: k });
       assert.equal(t.ok, false, k);
       assert.notEqual(t.code, 'INTERNAL_ERROR', JSON.stringify(t));

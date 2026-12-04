@@ -132,7 +132,7 @@ test('quyền: cấp 1 xem được, không tạo được; KT không tạo thi�
   assert.equal(c2.call('equipment.view').ok, true);
 });
 
-test('ma trận quyền: 60 dòng, trần kẹp ô vượt trần, can_reset_system chỉ ở (4, system)', () => {
+test('ma trận quyền: 56 dòng (14 module × 4 cấp, d4.47 bỏ Điện nước), trần kẹp ô vượt trần, can_reset_system chỉ ở (4, system)', () => {
   const env = freshServer();
   const g = env.g;
   const rows = env.rows('RolePermissions');
@@ -147,11 +147,14 @@ test('ma trận quyền: 60 dòng, trần kẹp ô vượt trần, can_reset_sys
   assert.equal(g.hasFlag_(2, 'equipment', 'A'), false);
   assert.equal(g.hasFlag_(3, 'equipment', 'A'), true);
   assert.equal(g.hasFlag_(1, 'users', 'V'), false);
+  // Dòng RolePermissions module utilities còn trong sheet THẬT (tạo trước d4.47): không cho quyền gì nữa
+  assert.equal(g.hasFlag_(3, 'utilities', 'V'), false);
+  assert.equal(g.hasFlag_(4, 'utilities', 'V'), false);
   // registry: mọi mã có module, đợt hợp lệ
   const reg = g.ACTION_REGISTRY;
   assert.ok(Object.keys(reg).length > 150);
   for (const code of Object.keys(reg)) {
-    assert.equal(reg[code].cells.length, 8, code);
+    assert.equal(reg[code].cells.length, 7, code + ': ô C1 KT HĐ TK BS C3 C4 (d4.47 bỏ cột Đọc điện nước)');
     assert.ok(['cache', 'net', 'offline', 'pin', 'public', 'session', 'internal'].includes(reg[code].net), code);
   }
   assert.deepEqual([...reg['alert.view'].flags], ['V']);
@@ -173,7 +176,11 @@ test('sync.bootstrap: user, settings phía client, permissions, records; sync.ch
   assert.ok(b.data.settings.session_days === 30 && b.data.settings.offline_pbkdf2_iterations === 200000);
   assert.equal(b.data.settings.email_hour, undefined, 'khóa Client=Không không gửi xuống');
   assert.ok(b.data.permissions.actions.includes('equipment.create'));
-  assert.ok(b.data.permissions.actions.includes('utility.view'), 'Đợt 3 đã bật');
+  assert.ok(b.data.permissions.actions.includes('circuit.view'), 'Đợt 3 đã bật');
+  assert.ok(!b.data.permissions.actions.some((x) => /^(utility|reading|meter|tariff)\./.test(x)), 'điện nước đã gỡ (d4.47)');
+  assert.ok(!b.data.permissions.cost_modules.includes('utilities'));
+  for (const t of ['METER', 'METER_SEGMENT', 'METER_READING', 'METER_EVENT', 'TARIFF']) assert.equal(b.data.records[t], undefined, t + ' không còn đồng bộ');
+  for (const k of ['meter_boundary_window_hours', 'reading_self_edit_hours', 'meter_loss_tolerance']) assert.equal(b.data.settings[k], undefined, k);
   assert.ok(b.data.permissions.actions.includes('system.reset.preview'), 'Đợt 4: owner thấy Xóa sạch');
   assert.ok(!b.data.permissions.actions.includes('system.restore.preview'), 'khôi phục trong app hoãn');
   assert.ok(b.data.permissions.actions.includes('maintenance.view'));

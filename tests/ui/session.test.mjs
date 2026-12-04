@@ -72,7 +72,7 @@ test('máy dùng chung: đổi người khi tải dữ liệu lỗi không để
   } finally { await app2.close(); }
 });
 
-test('cấu hình mới xuống máy đang mở; chỉ số cũ hơn 45 ngày được dọn trừ lần đọc hợp lệ mới nhất', async () => {
+test('cấu hình mới xuống máy đang mở; bản ghi điện nước cũ trên máy được xóa khi lấy thay đổi (d4.47)', async () => {
   const env = freshServer();
   ownerClient(env);
   const app = await openApp({ env, viewport: { width: 1440, height: 900 }, mobile: false });
@@ -86,17 +86,14 @@ test('cấu hình mới xuống máy đang mở; chỉ số cũ hơn 45 ngày đ
     assert.equal(await cur(), false, 'đồng bộ xong nhận cấu hình mới');
     const boot = await idb(page, 'get', 'me_data', 'meta', 'bootstrap');
     assert.equal(boot.settings.admin_self_approval, false, 'lưu cho lần mở sau');
-    // Dọn chỉ số: hôm nay 2026-12-02 → bỏ số trước 2026-10-17 (46 ngày), giữ lần đọc VALID mới nhất mỗi đồng hồ
-    const R = (id, m, at, status = 'VALID') => ({ reading_id: id, meter_id: m, measured_at: at + 'T08:00:00+07:00', status });
-    await idb(page, 'put', 'me_data', 'records', 'METER_READING', [
-      R('a1', 'A', '2026-08-01'), R('a2', 'A', '2026-09-01'), R('a3', 'A', '2026-11-30'),
-      R('b1', 'B', '2026-07-01'), R('b2', 'B', '2026-08-01'), R('b3', 'B', '2026-09-01', 'VOID'),
-      R('c1', 'C', '2026-10-17'), R('c0', 'C', '2026-10-16')
-    ]);
-    const n = await page.evaluate(async () => (await import(new URL('js/sync.js', location.href).href)).pruneOldReadings('2026-12-02'));
-    const left = ((await idb(page, 'get', 'me_data', 'records', 'METER_READING')) || []).map((r) => r.reading_id).sort();
-    assert.deepEqual(left, ['a3', 'b2', 'c1'], 'A: số gần đây; B: lần hợp lệ mới nhất (bỏ số Hủy); C: số trong 46 ngày');
-    assert.equal(n, 5);
+    // Máy đã tải từ bản cũ còn đồng hồ/chỉ số/biểu giá: lần lấy thay đổi sau xóa hẳn các loại đó, không đụng loại khác
+    for (const t of ['METER', 'METER_READING', 'TARIFF']) await idb(page, 'put', 'me_data', 'records', t, [{ x: 1 }]);
+    const eq = ((await idb(page, 'get', 'me_data', 'records', 'EQUIPMENT')) || []).length;
+    assert.equal(await syncNow(page), true);
+    for (const t of ['METER', 'METER_READING', 'TARIFF']) assert.equal(await idb(page, 'get', 'me_data', 'records', t), undefined, t);
+    assert.equal(((await idb(page, 'get', 'me_data', 'records', 'EQUIPMENT')) || []).length, eq);
+    const n = await page.evaluate(async () => (await import(new URL('js/sync.js', location.href).href)).dropRetiredTypes());
+    assert.equal(n, 0, 'không còn gì để xóa');
     assert.deepEqual(app.consoleErrors, []);
   } finally { await app.close(); }
 });

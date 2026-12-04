@@ -6,7 +6,6 @@ import { freshServer, ownerClient, userClient, uuid, OWNER_PIN } from '../../tes
 const ok = (r) => { if (!r.ok) throw new Error(JSON.stringify(r).slice(0, 400)); return r; };
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const row = (sheet, n, values) => ({ sheet, row_number: n, values });
-const T = (d, hm = '08:00') => `${d}T${hm}:00+07:00`;
 const nfd = (s) => s.normalize('NFD');
 
 /** Dữ liệu khó cho mọi mẫu Excel (dùng chung với excel-ui.mjs) */
@@ -14,7 +13,6 @@ export function seedExcel() {
   const env = freshServer({ now: '2026-11-26T12:00:00+07:00' });
   const c = ownerClient(env);
   c.reauth = () => c.call('auth.reauth', { pin: OWNER_PIN }).data.reauth_token;
-  const dn = userClient(env, 'U-DN', 2, '583016', 'DOC_DIEN_NUOC');
   const kt = userClient(env, 'U-KT', 2, '583017', 'KY_THUAT');
   const ktId = env.rows('Users').find((u) => u.employee_code === 'U-KT').user_id;
   // Danh mục
@@ -50,12 +48,6 @@ export function seedExcel() {
     items: [{ label_vi: 'Kiểm tra dầu', result_type: 'PASS_FAIL' }, { label_vi: 'Áp suất', result_type: 'NUMBER', unit: 'bar', min_value: 6.5, max_value: 8 }] }));
   ok(c.write('maintenance.plan.edit', { plan_id: uuid(), equipment_id: eq, title_vi: 'BD tháng', interval_type: 'MONTH', interval_value: 1, anchor_date: '2024-02-29', checklist_template_id: tpl, assignee_user_id: ktId, estimated_minutes: 90 }));
   ok(c.write('maintenance.plan.edit', { plan_id: uuid(), equipment_id: eq2, title_vi: 'Theo giờ chạy', interval_type: 'OPERATING_HOURS', interval_value: 500, operating_hours_target: 1500, assignee_user_id: ktId }));
-  // Điện nước
-  const m1 = uuid(), m2 = uuid();
-  ok(c.write('meter.edit', { meter_id: m1, meter_code: 'DH-0001', name_vi: 'Điện tổng', utility_type: 'ELECTRICITY', location_id: loc, multiplier: 40, reading_cycle_type: 'DAY_1', serial: '00987' }));
-  ok(c.write('meter.edit', { meter_id: m2, name_vi: 'Điện nhánh', utility_type: 'ELECTRICITY', location_id: loc2, multiplier: 1, reading_cycle_type: 'MONTH', parent_meter_id: m1 }));
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: m1, measured_at: T('2026-11-20'), cumulative_value: 12345.678 }));
-  ok(c.write('tariff.edit', { tariff_id: uuid(), utility_type: 'ELECTRICITY', effective_from: '2026-01-01', unit_price: 1987.5, tax_rate: 8, name_vi: 'Giá điện 2026' }));
   // Lộ điện
   const P = uuid(), Q = uuid(), C1 = uuid();
   ok(c.write('circuit.edit', { entity: 'PANEL', panel_id: P, panel_code: 'TU-0001', name_vi: 'Tủ tổng MSB', panel_type: 'MAIN_SWITCHBOARD', location_id: loc, supply_voltage: 400 }));

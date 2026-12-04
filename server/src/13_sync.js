@@ -29,13 +29,8 @@ var SYNC_ENTITIES_ = [
   { type: 'MATERIAL_REQUEST', sheet: 'MaterialRequests', action: null, module: '*work', dot: 2 },
   { type: 'MATERIAL_REQUEST_LINE', sheet: 'MaterialRequestLines', action: null, module: '*work', dot: 2 },
   { type: 'MATERIAL_USAGE', sheet: 'MaterialUsageLines', action: null, module: '*work', dot: 2 },
-  // Đợt 3. Chỉ số: chỉ gửi 45 ngày gần nhất + lần hợp lệ mới nhất của mỗi đồng hồ (form ghi chỉ số ngoại tuyến cần số trước);
-  // tổng hợp kỳ, báo cáo tính ở máy chủ. Biểu giá chỉ người có quyền giá (tariff.view).
-  { type: 'METER', sheet: 'Meters', action: 'utility.view', module: 'utilities', qr: true, dot: 3 },
-  { type: 'METER_SEGMENT', sheet: 'MeterSegments', action: 'utility.view', module: 'utilities', dot: 3 },
-  { type: 'METER_READING', sheet: 'MeterReadings', action: 'utility.view', module: 'utilities', dot: 3, recentDays: 45 },
-  { type: 'METER_EVENT', sheet: 'MeterEvents', action: 'utility.view', module: 'utilities', dot: 3 },
-  { type: 'TARIFF', sheet: 'UtilityTariffs', action: 'tariff.view', module: 'utilities', dot: 3 },
+  // Đợt 3: Lộ điện, Báo cáo. Đồng hồ, giai đoạn, chỉ số, sự kiện, biểu giá đã gỡ ở d4.47 (Tách điện nước – Phiên 3): máy chủ không gửi
+  // nữa, app tự xóa bản ghi cũ trên máy (js/sync.js RETIRED_TYPES)
   { type: 'PANEL', sheet: 'Panels', action: 'circuit.view', module: 'circuits', qr: true, dot: 3 },
   { type: 'CIRCUIT', sheet: 'Circuits', action: 'circuit.view', module: 'circuits', qr: true, dot: 3 },
   { type: 'CIRCUIT_LOAD', sheet: 'CircuitLoads', action: 'circuit.view', module: 'circuits', dot: 3 },
@@ -44,19 +39,6 @@ var SYNC_ENTITIES_ = [
   // d4.18: kế hoạch năm (trạng thái, người lập/duyệt); bản chụp lịch tải riêng bằng annual_plan.view
   { type: 'ANNUAL_PLAN', sheet: 'AnnualPlans', action: 'maintenance.view', module: 'maintenance', dot: 5 }
 ];
-
-/** Lần đọc hợp lệ mới nhất của mỗi đồng hồ (reading_id) — giữ trên máy kể cả khi cũ hơn cửa sổ đồng bộ */
-function latestReadingIds_(rows) {
-  var best = {};
-  (rows || readRows_('MeterReadings')).forEach(function (r) {
-    if (r.archived_at || r.status !== 'VALID') return;
-    var b = best[r.meter_id];
-    if (!b || String(r.measured_at) > String(b.measured_at)) best[r.meter_id] = r;
-  });
-  var out = {};
-  Object.keys(best).forEach(function (k) { out[best[k].reading_id] = true; });
-  return out;
-}
 
 /** Action xem theo module của phiếu (WORK_ORDER → maintenance.view, REPAIR → repair.view) */
 var WORK_VIEW_ACTION_ = { maintenance: 'maintenance.view', repairs: 'repair.view' };
@@ -89,13 +71,6 @@ function syncProject_(ctx, ent, row, qm, costCache) {
     if (!(('alert:' + am) in costCache)) costCache['alert:' + am] = can_(ctx, 'alert.view', { module: am });
     if (!costCache['alert:' + am]) return null;
     return projectRow_(ctx, row, ent.sheet);
-  }
-  if (ent.recentDays) {
-    if (!('__recentFrom' in costCache)) costCache.__recentFrom = isoVN_(new Date(now_().getTime() - ent.recentDays * 86400000));
-    if (String(row.measured_at) < costCache.__recentFrom) {
-      if (!costCache.__latestReadings) costCache.__latestReadings = latestReadingIds_(costCache.__readingRows);
-      if (!costCache.__latestReadings[row.reading_id]) return null;
-    }
   }
   if (ent.type === 'REPORT_RUN' && !reportRunVisible_(ctx, row, costCache)) return null;
   if (ent.type === 'REPORT_DEFINITION' && !reportDefVisible_(ctx, row)) return null;
@@ -139,7 +114,6 @@ function syncBootstrap_(ctx) {
     // Hết giờ trước khi đọc bảng kế tiếp: trang sau đọc tiếp từ bảng này
     if (count && Date.now() - t0 > budget) { next = ei + ':0'; break; }
     var rows = tc.rows(ent.sheet);
-    if (ent.recentDays) costCache.__readingRows = rows;
     var key = sheetSchema_(ent.sheet).key;
     if (off && anchor && !(rows[off] && rows[off][key] === anchor)) {
       off = 0;
@@ -200,7 +174,6 @@ function syncChanges_(ctx) {
     if (ent.qr && !qm) { qm = {}; tc.rows('QrRegistry').forEach(function (q) { qm[q.entity_id] = q.qr_key; }); }
     var key = sheetSchema_(ent.sheet).key;
     var rows = tc.rows(ent.sheet);
-    if (ent.recentDays) costCache.__readingRows = rows;
     rows.forEach(function (r) {
       if (!(Number(r.sync_revision || 0) > cursor)) return;
       var o = r.archived_at ? null : syncProject_(ctx, ent, r, qm || {}, costCache);

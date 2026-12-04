@@ -60,8 +60,8 @@ test('máy chủ: mọi khóa nhãn lab_(…)/LABELS[…] viết cố định v�
   }
   const g = loadServer().g;
   const enums = {
-    utility_type: g.UTILITY_TYPES_, period: g.PERIOD_TYPES_, panel_type: g.PANEL_TYPES_, circuit_status: g.CIRCUIT_STATUS_, supply_role: g.SUPPLY_ROLES_,
-    utility_status: ['OK', 'MISSING_READING', 'BASELINE', 'NEEDS_REVIEW', 'OPEN_PERIOD', 'NO_READING'], missing_side: ['OPENING', 'CLOSING', 'BOTH'],
+    // Điện nước (utility_type, period, utility_status, missing_side) gỡ ở d4.47 — nhãn dọn ở Phiên 4
+    panel_type: g.PANEL_TYPES_, circuit_status: g.CIRCUIT_STATUS_, supply_role: g.SUPPLY_ROLES_,
     trace_status: ['OK', 'ROOT_NOT_SOURCE', 'CYCLE_DETECTED', 'DEPTH_LIMIT'], chart_type: g.REPORT_CHART_TYPES_,
     drawing_status: ['DRAFT', 'APPROVED', 'SUPERSEDED', 'REJECTED']
   };

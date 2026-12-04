@@ -4,14 +4,13 @@ import { openApp } from '../../tests/ui/harness.mjs';
 import { freshServer, ownerClient, uuid, OWNER_CODE, OWNER_PIN } from '../../tests/helpers.mjs';
 const env = freshServer();
 const c = ownerClient(env);
-const eq = uuid(), mat = uuid(), co = uuid(), meter = uuid(), panel = uuid();
+const eq = uuid(), mat = uuid(), co = uuid(), panel = uuid();
 c.write('equipment.create', { equipment_id: eq, name_vi: 'Máy nén', manufacture_year: 2019 });
 c.write('material.create', { material_id: mat, name_vi: 'Lọc', base_unit: 'cái' });
 c.write('contract.create', { contract_id: co, title_vi: 'HĐ', start_date: '2026-01-01', end_date: '2027-01-01' });
-c.write('meter.edit', { meter_id: meter, name_vi: 'Điện', utility_type: 'ELECTRICITY', multiplier: 1, reading_cycle_type: 'DAY_1' });
 c.write('circuit.edit', { entity: 'PANEL', panel_id: panel, name_vi: 'Tủ', panel_type: 'MAIN_SWITCHBOARD' });
 const forms = [[`/equipment/${eq}/edit`, 'Equipment', 'equipment_id', eq], [`/materials/${mat}/edit`, 'Materials', 'material_id', mat], [`/contracts/${co}/edit`, 'Contracts', 'contract_id', co],
-  [`/utilities/meters/${meter}/edit`, 'Meters', 'meter_id', meter], [`/circuits/p/${panel}/edit`, 'Panels', 'panel_id', panel]];
+  [`/circuits/p/${panel}/edit`, 'Panels', 'panel_id', panel]];
 for (const dev of [{ viewport: { width: 390, height: 844 }, mobile: true }, { viewport: { width: 1440, height: 900 }, mobile: false }]) {
   const app = await openApp({ env, ...dev });
   const { page } = app;

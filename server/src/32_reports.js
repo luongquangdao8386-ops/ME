@@ -37,6 +37,12 @@ function rptEq_(L, id) { var e = L.eqs[id]; return e ? e.equipment_code : ''; }
 function rptEqName_(L, id) { var e = L.eqs[id]; return e ? rptName_(e) : ''; }
 function rptLoc_(L, id) { var l = L.locs[id]; return l ? l.location_code + ' · ' + rptName_(l) : ''; }
 function rptUser_(L, id) { var u = L.users[id]; return u ? u.display_name : ''; }
+/** Chuỗi khu vực từ khu vực của hồ sơ lên các khu vực cha (chuyển từ 30_utilities.js khi gỡ điện nước, d4.47) */
+function locationChain_(locs, id) {
+  var out = [], seen = {};
+  while (id && locs[id] && !seen[id]) { out.push(id); seen[id] = true; id = locs[id].parent_location_id; }
+  return out;
+}
 /** Hồ sơ thuộc khu vực lọc (gồm khu vực con) */
 function rptInLoc_(L, locId, filterLoc) { return !filterLoc || locationChain_(L.locs, locId).indexOf(filterLoc) >= 0; }
 function rptInRange_(d, f) { var s = String(d || '').slice(0, 10); return (!f.from || s >= f.from) && (!f.to || s <= f.to); }

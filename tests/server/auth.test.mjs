@@ -24,7 +24,8 @@ test('body không phải JSON → VALIDATION_ERROR; action lạ → FORBIDDEN; k
   assert.equal(env.post('not json').code, 'VALIDATION_ERROR');
   const c = ownerClient(env);
   assert.equal(c.call('nope.action').code, 'FORBIDDEN');
-  assert.equal(c.call('utility.view').code, 'OK', 'Đợt 3 đã bật');
+  assert.equal(c.call('circuit.view').code, 'OK', 'Đợt 3 đã bật');
+  for (const a of ['utility.view', 'reading.create', 'reading.bulk', 'meter.edit', 'tariff.view']) assert.equal(c.call(a).code, 'FORBIDDEN', a + ': điện nước đã gỡ (d4.47)');
   assert.equal(c.call('maintenance.view').code, 'OK', 'Đợt 2 đã bật');
   assert.equal(c.call('inspection.schedule').code, 'FEATURE_NOT_ENABLED');
   assert.equal(c.call('system.restore.preview').code, 'FEATURE_NOT_ENABLED', 'khôi phục trong app vẫn hoãn');

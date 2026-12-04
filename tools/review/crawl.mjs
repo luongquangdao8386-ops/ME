@@ -21,27 +21,13 @@ export function seed() {
   env.g.pocSeedSampleData();
   env.g.dbReset_();
   const loc = env.rows('Locations')[0].location_id;
-  const dn = userClient(env, 'U-DN', 2, '583016', 'DOC_DIEN_NUOC');
+  userClient(env, 'U-TK', 2, '583016', 'THU_KHO');
   const kt = userClient(env, 'U-KT', 2, '583017', 'KY_THUAT');
   const c3 = userClient(env, 'U-C3', 3, '694127');
   c3.reauth = () => c3.call('auth.reauth', { pin: '694127' }).data.reauth_token;
   userClient(env, 'U-C1', 1, '583019');
   userClient(env, 'U-HD', 2, '583020', 'HD_KD');
   const ktId = env.rows('Users').find((u) => u.employee_code === 'U-KT').user_id;
-  // Điện nước
-  const elec = uuid(), water = uuid(), sub = uuid();
-  ok(c.write('meter.edit', { meter_id: elec, name_vi: 'Điện tổng', utility_type: 'ELECTRICITY', location_id: loc, multiplier: 1, reading_cycle_type: 'DAY_1' }));
-  ok(c.write('meter.edit', { meter_id: sub, name_vi: 'Điện nhánh xưởng', utility_type: 'ELECTRICITY', location_id: loc, multiplier: 1, reading_cycle_type: 'DAY_1', parent_meter_id: elec }));
-  ok(c.write('meter.edit', { meter_id: water, name_vi: 'Nước tổng', utility_type: 'WATER', location_id: loc, multiplier: 1, reading_cycle_type: 'MONTH' }));
-  for (let i = 12; i >= 1; i--) {
-    ok(dn.write('reading.create', { reading_id: uuid(), meter_id: elec, measured_at: T(dayVN(i), '07:30'), cumulative_value: 10000 + (12 - i) * 100 }));
-    ok(dn.write('reading.create', { reading_id: uuid(), meter_id: sub, measured_at: T(dayVN(i), '07:40'), cumulative_value: 5000 + (12 - i) * 90 }));
-  }
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: water, measured_at: T(dayVN(20), '08:00'), cumulative_value: 600 }));
-  const tf = uuid();
-  ok(c3.write('tariff.edit', { tariff_id: tf, utility_type: 'ELECTRICITY', effective_from: '2026-01-01', unit_price: 2000, tax_rate: 8, name_vi: 'Giá điện 2026' }));
-  ok(c.write('tariff.approve', { tariff_id: tf, decision: 'APPROVE' }, { expected_version: env.rows('UtilityTariffs')[0].record_version, reauth_token: c.reauth() }));
-  ok(c.write('meter.event.create', { event_id: uuid(), meter_id: water, event_type: 'REPLACE', event_at: T(dayVN(3), '09:00'), closing_value: 640, opening_value: 0, note_vi: 'Thay đồng hồ' }));
   // Lộ điện
   const eqs = env.rows('Equipment');
   const eqDb = uuid(), eqM = uuid();
@@ -93,7 +79,7 @@ export function seed() {
   const ids = {
     equipment: eqM, material: mat && mat.material_id, inspection: (env.rows('InspectionRequirements')[0] || {}).requirement_id,
     record: (env.rows('Inspections')[0] || {}).inspection_id, contract: (env.rows('Contracts')[0] || {}).contract_id,
-    plan, wo: wo.work_order_id, checklist: tpl, repair: rp, meter: elec, panel: DB, circuit: c5, tariff: tf,
+    plan, wo: wo.work_order_id, checklist: tpl, repair: rp, panel: DB, circuit: c5,
     reportRun: rrId,
     reportDef: (env.rows('ReportDefinitions')[0] || {}).report_definition_id, qrKey: (env.rows('QrRegistry').find((q) => q.entity_id === eqM) || {}).qr_key
   };
@@ -104,8 +90,8 @@ export function routes(ids) {
   return ['/', '/work', '/maintenance', '/maintenance?tab=plans', '/maintenance?tab=cal', '/maintenance?tab=year', '/maintenance/plans/new', '/maintenance/plans/group',
     `/maintenance/plans/${ids.plan}`, `/maintenance/plans/${ids.plan}/edit`, '/maintenance/checklists', '/maintenance/checklists/new', `/maintenance/checklists/${ids.checklist}`,
     '/maintenance/wo/new', `/maintenance/wo/${ids.wo}`, '/repairs', '/repairs/new', `/repairs/${ids.repair}`, `/repairs/${ids.repair}/edit`,
-    '/utilities', '/utilities/meters', '/utilities/meters/new', `/utilities/meters/${ids.meter}`, `/utilities/meters/${ids.meter}/edit`, `/utilities/meters/${ids.meter}/event`,
-    `/utilities/read/${ids.meter}`, '/utilities/tariffs', '/utilities/loss', '/utilities/tariffs/new', `/utilities/tariffs/${ids.tariff}`,
+    // Điện nước đã gỡ (d4.45–d4.47): địa chỉ cũ chỉ báo "không còn dùng"
+    '/utilities', '/utilities/meters', '/utilities/tariffs',
     '/circuits', '/circuits/trace', '/circuits/p/new', `/circuits/p/${ids.panel}`, `/circuits/p/${ids.panel}/edit`, '/circuits/c/new', `/circuits/c/${ids.circuit}`, `/circuits/c/${ids.circuit}/edit`,
     '/reports', '/reports/run/RPT_EQUIPMENT', '/reports/run/RPT_REPAIRS', '/reports/run/RPT_MAINTENANCE', '/reports/run/RPT_INSPECTIONS', '/reports/run/RPT_CONTRACTS',
     '/reports/run/RPT_MATERIALS', '/reports/run/RPT_CIRCUITS', '/reports/run/RPT_CONTRACT_SERVICES', `/reports/saved/${ids.reportRun}`, '/reports/templates', `/reports/templates/${ids.reportDef}`,
@@ -182,7 +168,7 @@ if (MAIN) {
   const orig = env.post.bind(env);
   env.post = (req) => { const r = orig(req); if (r && (r.code === 'INTERNAL_ERROR' || r.code === 'SYSTEM_NOT_READY')) internal.push({ action: req.action, msg: r.message || r.message_vi, data: JSON.stringify(r).slice(0, 300) }); return r; };
   console.log('ids', JSON.stringify(ids));
-  const who = (process.env.WHO || `${OWNER_CODE}:${OWNER_PIN},U-C3:694127,U-KT:583017,U-DN:583016,U-C1:583019,U-HD:583020`).split(',');
+  const who = (process.env.WHO || `${OWNER_CODE}:${OWNER_PIN},U-C3:694127,U-KT:583017,U-TK:583016,U-C1:583019,U-HD:583020`).split(',');
   for (const w of who) {
     const [code, pin] = w.split(':');
     for (const d of (process.env.DEV || 'iphone,web').split(',')) {

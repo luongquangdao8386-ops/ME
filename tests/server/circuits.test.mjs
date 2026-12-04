@@ -10,8 +10,8 @@ function setup() {
   const c3 = userClient(env, 'U-C3', 3, '694127');
   c3.reauth = () => c3.call('auth.reauth', { pin: '694127' }).data.reauth_token;
   const kt = userClient(env, 'U-KT', 2, '583016', 'KY_THUAT');
-  const dn = userClient(env, 'U-DN', 2, '583017', 'DOC_DIEN_NUOC');
-  return { env, c, c3, kt, dn };
+  const tk = userClient(env, 'U-TK', 2, '583017', 'THU_KHO'); // chỉ xem lộ điện (d4.47: trước là Đọc điện nước)
+  return { env, c, c3, kt, tk };
 }
 
 function eq(c, name, extra = {}) {
@@ -197,7 +197,7 @@ test('xác minh (PIN, không phải người sửa cuối): C3 sửa → owner x
 });
 
 test('bản vẽ: KT tải lên (chờ duyệt, phiên bản 1, 2…); chỉ người tải và người duyệt thấy bản nháp; duyệt bản mới thay bản cũ; từ chối cần lý do; doc.upload DRAWING vào tủ bị chặn', () => {
-  const { env, c, c3, kt, dn } = setup();
+  const { env, c, c3, kt, tk } = setup();
   const p = ok(panel(c, { name_vi: 'Tủ tổng', panel_type: 'MAIN_SWITCHBOARD' }));
   const up = (cl, title) => {
     const id = uuid();
@@ -206,7 +206,7 @@ test('bản vẽ: KT tải lên (chờ duyệt, phiên bản 1, 2…); chỉ ng�
     return id;
   };
   assert.equal(c.write('doc.upload', { document_id: uuid(), entity_type: 'PANEL', entity_id: p, kind: 'DRAWING', mime_type: 'application/pdf', content_b64: fakePdfB64(), title_vi: 'x' }).errors[0].field, 'kind');
-  assert.equal(dn.write('circuit.drawing.upload', { document_id: uuid(), entity_type: 'PANEL', entity_id: p, mime_type: 'application/pdf', content_b64: fakePdfB64(), title_vi: 'x' }).code, 'FORBIDDEN');
+  assert.equal(tk.write('circuit.drawing.upload', { document_id: uuid(), entity_type: 'PANEL', entity_id: p, mime_type: 'application/pdf', content_b64: fakePdfB64(), title_vi: 'x' }).code, 'FORBIDDEN');
   const d1 = up(kt, 'Sơ đồ một sợi');
   const row = (id) => env.rows('Documents').find((d) => d.document_id === id);
   assert.equal(row(d1).approval_status, 'DRAFT');
@@ -214,14 +214,14 @@ test('bản vẽ: KT tải lên (chờ duyệt, phiên bản 1, 2…); chỉ ng�
   const seen = (cl) => cl.call('doc.view', { entity_type: 'PANEL', entity_id: p }).data.items.map((d) => d.document_id);
   assert.deepEqual(seen(kt), [d1]);
   assert.deepEqual(seen(c3), [d1]);
-  assert.deepEqual(seen(dn), [], 'bản nháp chưa duyệt không hiện cho người chỉ xem');
+  assert.deepEqual(seen(tk), [], 'bản nháp chưa duyệt không hiện cho người chỉ xem');
   // Người tải lên không tự duyệt
   assert.equal(kt.write('circuit.drawing.approve', { document_id: d1, decision: 'APPROVE' }, { expected_version: row(d1).record_version }).code, 'FORBIDDEN');
   assert.equal(c3.write('circuit.drawing.approve', { document_id: d1, decision: 'REJECT' }, { expected_version: row(d1).record_version, reauth_token: c3.reauth() }).errors[0].field, 'reason');
   const a1 = c3.write('circuit.drawing.approve', { document_id: d1, decision: 'APPROVE' }, { expected_version: row(d1).record_version, reauth_token: c3.reauth() });
   assert.equal(a1.ok, true, JSON.stringify(a1));
   assert.equal(row(d1).approval_status, 'APPROVED');
-  assert.deepEqual(seen(dn), [d1]);
+  assert.deepEqual(seen(tk), [d1]);
   const d2 = up(kt, 'Sơ đồ một sợi (sửa)');
   assert.equal(row(d2).file_version, 2);
   assert.equal(c3.write('circuit.drawing.approve', { document_id: d2, decision: 'APPROVE' }, { expected_version: row(d2).record_version, reauth_token: c3.reauth() }).ok, true);
@@ -231,9 +231,9 @@ test('bản vẽ: KT tải lên (chờ duyệt, phiên bản 1, 2…); chỉ ng�
   const rj = c3.write('circuit.drawing.approve', { document_id: d3, decision: 'REJECT', reason: 'Sai tủ' }, { expected_version: row(d3).record_version, reauth_token: c3.reauth() });
   assert.equal(rj.ok, true);
   assert.equal(row(d3).approval_status, 'REJECTED');
-  assert.ok(!seen(dn).includes(d3));
+  assert.ok(!seen(tk).includes(d3));
   // Đồng bộ: ĐN không nhận bản nháp/bị từ chối
-  const b = dn.call('sync.bootstrap', {});
+  const b = tk.call('sync.bootstrap', {});
   const docs = (b.data.records.DOCUMENT || []).map((d) => d.document_id);
   assert.ok(docs.includes(d2) && !docs.includes(d3));
 });

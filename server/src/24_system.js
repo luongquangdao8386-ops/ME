@@ -116,7 +116,7 @@ function auditAuth_(ctx) {
 /* ---------------- Cấu hình ---------------- */
 
 /** Khóa không sửa trong app: mốc A7 cố định, kho làm sau, khóa của đợt sau */
-var SETTINGS_READONLY_ = { email_stages: 1, overdue_repeat_days: 1, lead_days: 1, warehouse_connected: 1, report_logo_file_id: 1, report_logo_rev: 1, meter_loss_tolerance: 1,
+var SETTINGS_READONLY_ = { email_stages: 1, overdue_repeat_days: 1, lead_days: 1, warehouse_connected: 1, report_logo_file_id: 1, report_logo_rev: 1,
   bg_login_file_id: 1, bg_login_rev: 1, bg_home_file_id: 1, bg_home_rev: 1 };
 var SETTINGS_BOUNDS_ = {
   session_days: [1, 90], session_warn_days: [0, 30], change_pin_session_minutes: [5, 60], reauth_window_minutes: [1, 30], temp_pin_hours: [1, 168],
@@ -126,8 +126,7 @@ var SETTINGS_BOUNDS_ = {
   offline_probe_seconds: [3, 30], mt_chunk_chars: [200, 5000], mt_max_fields_per_request: [1, 100], mt_sync_budget_seconds: [1, 20], mt_daily_budget: [0, 100000],
   email_hour: [0, 23], email_max_attempts: [1, 10], client_timeout_seconds: [10, 60], client_long_timeout_seconds: [20, 300], list_page_size: [10, 200],
   sync_page_size: [100, 2000], doc_max_bytes: [1048576, 52428800], doc_mobile_upload_max_bytes: [1048576, 52428800], offline_files_max_mb: [10, 2000],
-  photo_max_edge_px: [640, 4096], photo_jpeg_quality: [0.5, 0.95], photo_thumb_edge_px: [120, 1024], backup_hour: [0, 23], backup_keep_count: [2, 52],
-  meter_boundary_window_hours: [1, 24], reading_self_edit_hours: [1, 168]
+  photo_max_edge_px: [640, 4096], photo_jpeg_quality: [0.5, 0.95], photo_thumb_edge_px: [120, 1024], backup_hour: [0, 23], backup_keep_count: [2, 52]
 };
 var SETTINGS_ENUMS_ = {
   backup_weekday: ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'],
@@ -382,6 +381,9 @@ function healthRows_() {
   // Tệp ảnh trên Drive bị xóa tay → app tự về ảnh mặc định; dòng này báo để Quản trị chọn lại
   var bgL = bgHealthText_('LOGIN'), bgH = bgHealthText_('HOME'), bgLost = /mất/.test(bgL + bgH);
   add('bg', !bgLost, 'Đăng nhập: ' + bgL + ' · Trang chủ: ' + bgH, bgLost ? 'Chọn lại ảnh ở Tài khoản → Quản trị → Ảnh nền đăng nhập, trang chủ' : '');
+  // d4.47 (Tách điện nước – Phiên 3): tài khoản còn vai trò Đọc điện nước (đã gỡ) — không còn quyền gì theo vai trò đó, Quản trị chọn vai trò khác
+  var retired = retiredSubroleUsers_();
+  add('retired_subrole', !retired.length, retired.length, retired.length ? retired.slice(0, 20).join(', ') + ' — Tài khoản → Quản trị → Người dùng và PIN tạm → Đổi cấp/vai trò' : '');
   var over = permissionMatrix_().filter(function (r) { return r.over_ceiling || r.missing; });
   add('permissions_ceiling', !over.length, over.length, over.map(function (r) { return r.role_level + '|' + r.module; }).join(', '));
   var docBad = 0, checked = 0;

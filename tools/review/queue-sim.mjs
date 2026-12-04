@@ -10,12 +10,9 @@ const env = freshServer();
 const c = ownerClient(env);
 const kt = userClient(env, 'U-KT', 2, '583017', 'KY_THUAT');
 userClient(env, 'U-KT2', 2, '583018', 'KY_THUAT');
-const dn = userClient(env, 'U-DN', 2, '583016', 'DOC_DIEN_NUOC');
-const eq = uuid(), m = uuid();
+const eq = uuid();
 c.write('equipment.create', { equipment_id: eq, name_vi: 'Bơm nước 01' });
-c.write('meter.edit', { meter_id: m, name_vi: 'Điện xưởng', utility_type: 'ELECTRICITY', multiplier: 1, reading_cycle_type: 'DAY_1' });
 const T = (min) => env.g.isoVN_(new env.clock.Date(env.clock.Date.now() - min * 60000));
-dn.write('reading.create', { reading_id: uuid(), meter_id: m, measured_at: T(60 * 24 * 3), cumulative_value: 1000 });
 void kt;
 let fault = null; // (req) => 'EXEC_THEN_AS_GET' | null
 const app = await openApp({ env, viewport: { width: 390, height: 844 }, mobile: true, fault: (req, n) => (fault ? fault(req, n) : null) });
@@ -48,7 +45,7 @@ const q = (op, a = {}) => page.evaluate(async ([op, a]) => {
       const rec = (await sync.getRecords('REPAIR')).find((r) => r.repair_id === a.id) || {};
       return !!(await sync.enqueue('repair.editReport', { repair_id: a.id, symptom_vi: a.sym }, { entity_type: 'REPAIR', entity_id: a.id, expected_version: Number(rec.record_version || 0), chain: true, merge: (x, y) => ({ ...x, ...y }) }));
     }
-    // KT không ghi chỉ số điện nước (chỉ ĐN): dùng Ghi giờ chạy (cũng offline được, như maintenance.js)
+    // Chỉ số = Ghi giờ chạy (điện nước đã gỡ khỏi M&E ở d4.47) (cũng offline được, như maintenance.js)
     case 'reading': return !!(await sync.enqueue('maintenance.hours.record', { operating_reading_id: a.id, equipment_id: a.eq, cumulative_hours: a.v, measured_at: a.at, note: '', is_reset: false }, { entity_type: 'OPERATING_READING', entity_id: a.id, expected_version: 0, parent_id: '', chain: false }));
     case 'sync': { const r = await appm.syncNow({ quiet: true }); return { ok: r.ok, code: r.code || null }; }
     case 'drop': { for (const o of await sync.queueItems()) if (o.state === a.state) await sync.deleteQueued(o.operation_id); return true; }

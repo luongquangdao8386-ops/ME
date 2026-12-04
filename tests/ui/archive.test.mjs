@@ -4,24 +4,25 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp } from './harness.mjs';
-import { freshServer, ownerClient, userClient, OWNER_CODE, OWNER_PIN, uuid } from '../helpers.mjs';
+import { freshServer, ownerClient, OWNER_CODE, OWNER_PIN, uuid } from '../helpers.mjs';
 
 const ok = (r) => { assert.equal(r.ok, true, JSON.stringify(r)); return r; };
 const shift = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 function setup() {
   const env = freshServer({ now: '2027-02-05T22:00:00+07:00' });
-  const c = ownerClient(env);
-  const dn = userClient(env, 'U-DN', 2, '583016', 'DOC_DIEN_NUOC');
+  ownerClient(env);
   const m = uuid();
-  ok(c.write('meter.edit', { meter_id: m, meter_code: 'MSB1', name_vi: 'Điện tổng', utility_type: 'ELECTRICITY', multiplier: 1, reading_cycle_type: 'DAY_1' }));
+  // Chỉ số đồng hồ cũ còn trong sheet (d4.47 đã gỡ action điện nước → ghi thẳng vào sheet)
+  const reads = [];
   let v = 1000;
-  for (let d = '2026-12-20'; d <= '2027-01-05'; d = shift(d, 1)) { ok(dn.write('reading.create', { reading_id: uuid(), meter_id: m, measured_at: `${d}T08:00:00+07:00`, cumulative_value: v })); v += 100; }
+  for (let d = '2026-12-20'; d <= '2027-01-05'; d = shift(d, 1)) { reads.push({ reading_id: uuid(), meter_id: m, measured_at: `${d}T08:00:00+07:00`, cumulative_value: v, status: 'VALID' }); v += 100; }
   // Lô nhập Excel đã xong năm 2026: 30 dòng
   const g = env.g;
   g.dbReset_();
   const b = uuid();
   g.withWriteLock_(() => {
+    g.insertRows_('MeterReadings', reads);
     g.insertRows_('ImportBatches', [{ import_batch_id: b, module: 'equipment', imported_at: '2026-04-01T09:00:00+07:00', status: 'COMMITTED' }]);
     g.insertRows_('ImportRows', Array.from({ length: 30 }, (_, i) => ({ import_row_id: uuid(), import_batch_id: b, row_number: i + 2 })));
   });

@@ -136,10 +136,10 @@ test('feed.isoEvidence: ngày có hồ sơ theo bảng ánh xạ mặc định �
   }
   // Vật tư
   ok(c.write('material.create', { material_id: uuid(), name_vi: 'Mỡ bôi trơn', base_unit: 'kg' }));
-  // Chỉ số điện nước (dữ liệu thử còn trong sheet): không còn là hồ sơ ISO từ d4.46 — điện nước chuyển sang app Checksheet
-  const m = uuid();
-  ok(c.write('meter.edit', { meter_id: m, name_vi: 'Điện xưởng A', utility_type: 'ELECTRICITY', multiplier: 1, reading_cycle_type: 'DAY_5', opening_value: 100, opening_at: T('2026-10-01T07:00') }));
-  ok(c.write('reading.create', { reading_id: uuid(), meter_id: m, measured_at: T('2026-10-06T07:30'), cumulative_value: 250 }));
+  // Chỉ số điện nước (dữ liệu thử còn trong sheet tới Phiên 4; action đã gỡ ở d4.47 nên ghi thẳng bảng): không còn là hồ sơ ISO từ d4.46
+  env.g.dbReset_();
+  env.g.withWriteLock_(() => env.g.insertRows_('MeterReadings', [{ reading_id: uuid(), meter_id: uuid(), meter_segment_id: uuid(), measured_at: T('2026-10-06T07:30'),
+    cumulative_value: 250, status: 'VALID', reading_kind: 'REGULAR', dataset_epoch: env.props.getProperty('DATASET_EPOCH'), record_version: 1, created_at: T('2026-10-06T07:30') }]));
   // Báo cáo đã lưu: sự cố (14-01 tính), thiết bị (không tính)
   ok(c3.write('report.save', { report_run_id: uuid(), code: 'RPT_REPAIRS', filters: {} }));
   ok(c3.write('report.save', { report_run_id: uuid(), code: 'RPT_EQUIPMENT', filters: {} }));

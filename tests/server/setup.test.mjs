@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { loadServer } from '../gas-mock.mjs';
 import { freshServer, makeClient, OWNER_CODE, OWNER_TEMP_PIN, OWNER_PIN } from '../helpers.mjs';
 
-test('setup tạo 54 sheet Đợt 1–5, Settings, SystemState, 60 dòng RolePermissions, 8 mẫu báo cáo tích hợp (d4.21 thêm nhật ký dịch vụ nhà thầu; d4.46 bỏ mẫu Điện nước)', () => {
+test('setup tạo 54 sheet Đợt 1–5, Settings, SystemState, 56 dòng RolePermissions, 8 mẫu báo cáo tích hợp (d4.21 thêm nhật ký dịch vụ nhà thầu; d4.46 bỏ mẫu Điện nước; d4.47 bỏ khóa và module điện nước)', () => {
   const env = freshServer();
   const g = env.g;
   const biz = env.ssApp.openById(env.props.getProperty('BUSINESS_SPREADSHEET_ID'));
@@ -19,11 +19,12 @@ test('setup tạo 54 sheet Đợt 1–5, Settings, SystemState, 60 dòng RolePer
   assert.deepEqual(sec.getSheets().map((s) => s.getName()).sort(), ['AuthAttempts', 'RolePermissions', 'Sessions', 'UserScopes', 'Users']);
   assert.ok(biz.getSheetByName('Glossary'));
   assert.equal(biz.getSheetByName('Sheet1'), null);
-  assert.equal(g.SETTINGS_DEFAULTS.length, 63, '51 + 2 khóa logo báo cáo (d4.11) + mã biểu mẫu kế hoạch năm (d4.18) + mã biểu mẫu theo loại PDF (d4.21) + ngưỡng thất thoát (d4.26) + Quản trị tự duyệt (d4.34) + bảng mã biểu ISO, giờ bắt đầu ca (d4.35) + 4 khóa ảnh nền (d4.36)');
+  assert.equal(g.SETTINGS_DEFAULTS.length, 60, '51 + 2 khóa logo báo cáo (d4.11) + mã biểu mẫu kế hoạch năm (d4.18) + mã biểu mẫu theo loại PDF (d4.21) + Quản trị tự duyệt (d4.34) + bảng mã biểu ISO, giờ bắt đầu ca (d4.35) + 4 khóa ảnh nền (d4.36) − 2 khóa điện nước Đợt 3 (d4.47)');
+  for (const k of ['meter_boundary_window_hours', 'reading_self_edit_hours', 'meter_loss_tolerance']) assert.ok(!g.SETTINGS_DEFAULTS.some((d) => d[0] === k), k + ' đã gỡ');
   const settings = env.rows('Settings');
-  assert.equal(settings.length, 63, 'khóa của Đợt 1–3 + logo báo cáo + mã biểu mẫu kế hoạch năm + mã biểu mẫu theo loại PDF + ISO, ca + ảnh nền');
+  assert.equal(settings.length, 60, 'khóa của Đợt 1–3 + logo báo cáo + mã biểu mẫu kế hoạch năm + mã biểu mẫu theo loại PDF + ISO, ca + ảnh nền');
   assert.ok(settings.every((s) => s.description_vi && s.description_zh));
-  assert.equal(env.rows('RolePermissions').length, 60);
+  assert.equal(env.rows('RolePermissions').length, 56);
   const st = g.readState_().map;
   assert.equal(st.schema_version, '1.5.7');
   assert.equal(st.perm_version, 1);
@@ -49,8 +50,8 @@ test('setup chạy lại không làm gì; migrateSchema chạy nhiều lần v�
   assert.equal(env.props.getProperty('BUSINESS_SPREADSHEET_ID'), biz);
   env.g.migrateSchema();
   env.g.migrateSchema();
-  assert.equal(env.rows('RolePermissions').length, 60);
-  assert.equal(env.rows('Settings').length, 63);
+  assert.equal(env.rows('RolePermissions').length, 56);
+  assert.equal(env.rows('Settings').length, 60);
   assert.equal(env.rows('ReportDefinitions').length, 8, 'mẫu tích hợp không nạp trùng (7 + nhật ký dịch vụ nhà thầu d4.21; d4.46 bỏ Điện nước)');
   const keys = env.rows('SystemState').map((r) => r.state_key);
   assert.equal(new Set(keys).size, keys.length, 'không trùng khóa SystemState');
@@ -192,7 +193,7 @@ test('dán Code.gs Đợt 2 mà chưa chạy migrateSchema: app vẫn chạy Đ�
   assert.equal(c.call('maintenance.view', {}).code, 'OK');
 });
 
-test('nâng THẬT từ Đợt 2 lên Đợt 3: migrateSchema thêm 10 sheet, cột duyệt bản vẽ ở Documents, 2 khóa Settings, 8 mẫu báo cáo; giữ dữ liệu cũ (6.9.2)', () => {
+test('nâng THẬT từ Đợt 2 lên Đợt 3: migrateSchema thêm 10 sheet, cột duyệt bản vẽ ở Documents, 8 mẫu báo cáo; giữ dữ liệu cũ (6.9.2)', () => {
   const env = loadServer();
   const g = env.g;
   g.RELEASED_DOT = 2;
@@ -221,7 +222,8 @@ test('nâng THẬT từ Đợt 2 lên Đợt 3: migrateSchema thêm 10 sheet, c�
   assert.equal(env.rows('Locations').length, 1);
   assert.equal(env.props.getProperty('DATASET_EPOCH'), epoch, 'nâng đợt không đổi epoch (nháp, tem giữ nguyên)');
   const keys = env.rows('Settings').map((x) => x.setting_key);
-  assert.ok(keys.includes('meter_boundary_window_hours') && keys.includes('reading_self_edit_hours'));
+  assert.ok(!keys.includes('meter_boundary_window_hours') && !keys.includes('reading_self_edit_hours'), 'khóa điện nước đã gỡ (d4.47) không nạp nữa');
+  assert.ok(keys.includes('report_logo_rev'));
   assert.equal(env.rows('ReportDefinitions').length, 8);
   assert.equal(g.readState_().map.schema_version, '1.5.3');
 });
@@ -244,7 +246,7 @@ test('nâng THẬT thẳng từ Đợt 1 lên Đợt 3 (chưa phát hành Đợt
   assert.equal(biz.getSheets().length, 46);
   for (const n of ['MaintenancePlans', 'WorkOrders', 'Repairs', 'OperatingReadings', 'Meters', 'MeterReadings', 'Panels', 'Circuits', 'ReportDefinitions', 'ReportRuns']) assert.ok(biz.getSheetByName(n), n);
   const keys = env.rows('Settings').map((x) => x.setting_key);
-  for (const k of ['wo_generate_days_ahead', 'meter_boundary_window_hours', 'reading_self_edit_hours']) assert.ok(keys.includes(k), k);
+  for (const k of ['wo_generate_days_ahead', 'report_logo_rev']) assert.ok(keys.includes(k), k);
   assert.equal(env.rows('ReportDefinitions').length, 8);
   assert.equal(env.rows('Locations').length, 1);
   assert.equal(env.props.getProperty('DATASET_EPOCH'), epoch);
@@ -252,7 +254,7 @@ test('nâng THẬT thẳng từ Đợt 1 lên Đợt 3 (chưa phát hành Đợt
   assert.equal(g.releasedDot_(), 3);
 });
 
-test('dán Code.gs Đợt 3 mà chưa chạy migrateSchema: app chạy như Đợt 2 (bảo trì được, điện nước FEATURE_NOT_ENABLED); chạy xong thì bật Đợt 3', () => {
+test('dán Code.gs Đợt 3 mà chưa chạy migrateSchema: app chạy như Đợt 2 (bảo trì được, lộ điện FEATURE_NOT_ENABLED); chạy xong thì bật Đợt 3', () => {
   const env = loadServer();
   const g = env.g;
   g.RELEASED_DOT = 2;
@@ -274,16 +276,17 @@ test('dán Code.gs Đợt 3 mà chưa chạy migrateSchema: app chạy như Đ�
   assert.equal(b.data.released_dot, 2);
   assert.equal(b.data.records.METER, undefined);
   assert.ok(b.data.permissions.actions.includes('maintenance.view'));
-  assert.ok(!b.data.permissions.actions.includes('utility.view'));
+  assert.ok(!b.data.permissions.actions.includes('circuit.view'));
   assert.equal(c.call('maintenance.view', {}).code, 'OK');
-  assert.equal(c.call('utility.view', {}).code, 'FEATURE_NOT_ENABLED');
+  assert.equal(c.call('circuit.view', {}).code, 'FEATURE_NOT_ENABLED');
   assert.equal(c.call('report.run', { code: 'RPT_EQUIPMENT' }).code, 'FEATURE_NOT_ENABLED');
   g.migrateSchema();
   assert.equal(c.call('sync.changes', { cursor: 0 }).data.released_dot, 3);
   const b2 = c.call('sync.bootstrap', {});
-  assert.ok(b2.data.permissions.actions.includes('utility.view'));
+  assert.ok(b2.data.permissions.actions.includes('circuit.view'));
+  assert.ok(!b2.data.permissions.actions.includes('utility.view'), 'điện nước đã gỡ (d4.47)');
   assert.equal(b2.data.records.REPORT_DEFINITION.length, 8);
-  assert.equal(c.call('utility.view', {}).code, 'OK');
+  assert.equal(c.call('circuit.view', {}).code, 'OK');
 });
 
 test('dán Code.gs Đợt 4 mà chưa chạy migrateSchema: app chạy như Đợt 3 (Xóa sạch FEATURE_NOT_ENABLED, không lộ sheet chưa có); chạy xong thì owner thấy Xóa sạch', () => {
@@ -309,7 +312,7 @@ test('dán Code.gs Đợt 4 mà chưa chạy migrateSchema: app chạy như Đ�
   assert.equal(b.data.released_dot, 3);
   assert.ok(!b.data.permissions.actions.includes('system.reset.preview'));
   assert.equal(c.call('system.reset.status', {}).code, 'FEATURE_NOT_ENABLED');
-  assert.equal(c.call('utility.view', {}).code, 'OK', 'Đợt 3 vẫn chạy');
+  assert.equal(c.call('circuit.view', {}).code, 'OK', 'Đợt 3 vẫn chạy');
   const health = g.healthCheck();
   assert.ok(health, 'healthCheck chạy được khi chưa có ResetRuns');
   g.migrateSchema();

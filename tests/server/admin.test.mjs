@@ -250,7 +250,7 @@ test('permission.view/edit: C4 + PIN + lý do; trần chặn; ô khóa chặn; s
   const { env, c } = setup();
   const pv = c.call('permission.view', {}, { reauth_token: c.reauth() });
   assert.equal(pv.ok, true, JSON.stringify(pv));
-  assert.equal(pv.data.rows.length, 60);
+  assert.equal(pv.data.rows.length, 56); // 14 module × 4 cấp (d4.47 bỏ Điện nước)
   const edit = (changes, reason = 'Cho thủ kho sửa danh mục vật tư') => c.call('permission.edit', { changes, reason }, { operation_id: uuid(), reauth_token: c.reauth() });
   assert.equal(edit([{ role_level: 2, module: 'warehouse', flags: 'VIA' }]).errors[0].code, 'PERM_CEILING', 'cấp 2 không bao giờ có A');
   assert.equal(edit([{ role_level: 4, module: 'users', flags: 'V' }]).errors[0].code, 'PERM_LOCKED');

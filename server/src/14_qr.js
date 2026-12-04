@@ -3,8 +3,16 @@
 var VIEW_ACTION_BY_MODULE_ = {
   equipment: 'equipment.view', warehouse: 'material.view', contracts: 'contract.view', inspections: 'inspection.view',
   maintenance: 'maintenance.view', repairs: 'repair.view',
-  utilities: 'utility.view', circuits: 'circuit.view', reports: 'report.view'
+  // d4.47 (Tách điện nước – Phiên 3): bỏ utilities — tem đồng hồ cũ (QrRegistry METER, còn tới Phiên 4) tra ra "không có hoặc không có quyền"
+  circuits: 'circuit.view', reports: 'report.view'
 };
+
+/** Người dùng xem được hồ sơ của dòng QrRegistry (loại hồ sơ còn dùng, có quyền xem module) */
+function qrRowVisible_(ctx, r) {
+  var et = ENTITY_TYPES[r.entity_type];
+  var va = et ? VIEW_ACTION_BY_MODULE_[et.module] : null;
+  return !!va && can_(ctx, va, { module: et.module });
+}
 
 /**
  * qr.resolve {qr_key} hoặc {code}. Client đã lọc chuỗi lạ (qr.foreign).
@@ -19,7 +27,7 @@ function qrResolve_(ctx) {
   } else if (p.code) {
     var code = trimStr_(p.code).toUpperCase();
     var cands = findAll_('QrRegistry', 'code', code);
-    row = cands.filter(function (r) { return can_(ctx, VIEW_ACTION_BY_MODULE_[ENTITY_TYPES[r.entity_type].module], { module: ENTITY_TYPES[r.entity_type].module }); })[0] || null;
+    row = cands.filter(function (r) { return qrRowVisible_(ctx, r); })[0] || null;
   } else {
     throw validationError_([fieldError_('qr_key', 'REQUIRED')]);
   }
@@ -50,7 +58,7 @@ function qrResolve_(ctx) {
  * qr.print {entity_type, ids}: dữ liệu tem (mã, tên, khu vực, qr_key) cho hồ sơ người in được xem; ghi AuditLogs số tem.
  * Tem không có logo, không giá, không PIN/token (6.5.2). Cần mạng (4.4.11).
  */
-var PRINTABLE_ = { EQUIPMENT: 1, MATERIAL: 1, INSPECTION_REQUIREMENT: 1, CONTRACT: 1, MAINTENANCE_PLAN: 1, WORK_ORDER: 1, REPAIR: 1, METER: 1, PANEL: 1, CIRCUIT: 1 };
+var PRINTABLE_ = { EQUIPMENT: 1, MATERIAL: 1, INSPECTION_REQUIREMENT: 1, CONTRACT: 1, MAINTENANCE_PLAN: 1, WORK_ORDER: 1, REPAIR: 1, PANEL: 1, CIRCUIT: 1 };
 function qrPrint_(ctx) {
   var p = ctx.req.payload || {};
   var et = ENTITY_TYPES[p.entity_type];
@@ -77,8 +85,8 @@ function qrPrint_(ctx) {
       it.equipment_code = e.equipment_code || '';
     });
   }
-  // Đồng hồ, tủ, lộ: dòng dưới tem là mã khu vực (lộ: mã tủ)
-  if ((p.entity_type === 'METER' || p.entity_type === 'PANEL' || p.entity_type === 'CIRCUIT') && items.length) {
+  // Tủ, lộ: dòng dưới tem là mã khu vực (lộ: mã tủ)
+  if ((p.entity_type === 'PANEL' || p.entity_type === 'CIRCUIT') && items.length) {
     var locs2 = {};
     readRows_('Locations').forEach(function (l) { locs2[l.location_id] = l.location_code; });
     var pans = {};

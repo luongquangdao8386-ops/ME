@@ -82,7 +82,7 @@ async function run(who, pin, device) {
   return clicks;
 }
 
-const who = (process.env.WHO || `${OWNER_CODE}:${OWNER_PIN},U-C3:694127,U-KT:583017,U-DN:583016,U-C1:583019,U-HD:583020`).split(',');
+const who = (process.env.WHO || `${OWNER_CODE}:${OWNER_PIN},U-C3:694127,U-KT:583017,U-TK:583016,U-C1:583019,U-HD:583020`).split(',');
 for (const w of who) {
   const [code, pin] = w.split(':');
   for (const d of (process.env.DEV || 'web').split(',')) {

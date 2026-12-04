@@ -56,7 +56,6 @@ function docUploadCondOk_(ctx, auth, module, kind, entity, entityType) {
       return (module === 'equipment' || module === 'circuits') &&
         ['PHOTO_EQUIPMENT', 'PHOTO_SITE', 'MANUAL', 'DRAWING', 'OTHER'].indexOf(kind) >= 0;
     }
-    if (c === 'SPEC:DOC_DIEN_NUOC') return module === 'utilities' && kind === 'PHOTO_METER';
     // "của mình" = phiếu mình báo, còn ở trạng thái cho sửa (Mới báo) — 4.3
     if (c === 'OWN:BAO_SU_CO') return module === 'repairs' && !!entity && entity.reported_by === ctx.user.user_id && entity.status === 'REPORTED';
     return false;

@@ -17,15 +17,11 @@ function seed() {
   env.g.pocSeedSampleData();
   env.g.dbReset_();
   const loc = env.rows('Locations')[0].location_id;
-  const dn = userClient(env, 'U-DN', 2, '583016', 'DOC_DIEN_NUOC');
   const kt = userClient(env, 'U-KT', 2, '583017', 'KY_THUAT');
   const c3 = userClient(env, 'U-C3', 3, '694127');
   c3.reauth = () => c3.call('auth.reauth', { pin: '694127' }).data.reauth_token;
   const c1 = userClient(env, 'U-C1', 1, '583019');
   const ktId = env.rows('Users').find((u) => u.employee_code === 'U-KT').user_id;
-  const elec = uuid();
-  ok(c.write('meter.edit', { meter_id: elec, name_vi: 'Điện tổng', utility_type: 'ELECTRICITY', location_id: loc, multiplier: 1, reading_cycle_type: 'DAY_1' }));
-  for (let i = 6; i >= 1; i--) ok(dn.write('reading.create', { reading_id: uuid(), meter_id: elec, measured_at: T(dayVN(i), '07:30'), cumulative_value: 10000 + (6 - i) * 100 }));
   const eqM = uuid();
   ok(c.write('equipment.create', { equipment_id: eqM, name_vi: 'Máy nén', location_id: loc }));
   const panel = uuid();
@@ -44,8 +40,8 @@ function seed() {
   const ids = {};
   const pick = (sheet, key) => { const r = env.rows(sheet)[0]; return r ? r[key] : uuid(); };
   Object.assign(ids, {
-    equipment_id: eqM, meter_id: elec, panel_id: panel, template_id: tpl, plan_id: plan, repair_id: rp, material_id: mat, contract_id: co,
-    location_id: loc, user_id: ktId, work_order_id: pick('WorkOrders', 'work_order_id'), reading_id: pick('MeterReadings', 'reading_id'),
+    equipment_id: eqM, panel_id: panel, template_id: tpl, plan_id: plan, repair_id: rp, material_id: mat, contract_id: co,
+    location_id: loc, user_id: ktId, work_order_id: pick('WorkOrders', 'work_order_id'),
     requirement_id: pick('InspectionRequirements', 'requirement_id'), inspection_type_id: pick('InspectionTypes', 'inspection_type_id'),
     vendor_id: pick('Vendors', 'vendor_id'), lookup_id: pick('LookupValues', 'lookup_id'), document_id: uuid(), circuit_id: uuid()
   });

@@ -13,6 +13,8 @@ function projectUser_(ctx, u, scopesByUser, sessionsByUser) {
   var o = {
     user_id: u.user_id, employee_code: u.employee_code, display_name: u.display_name, role_level: Number(u.role_level),
     subroles: (scopesByUser[u.user_id] || []).slice(), active: !!u.active, is_system_owner: !!u.is_system_owner,
+    // d4.47: vai trò cấp 2 đã gỡ (Đọc điện nước) còn trên tài khoản — app báo để Quản trị chọn vai trò khác
+    retired_subroles: Number(u.role_level) === 2 && scopesByUser.__retired ? (scopesByUser.__retired[u.user_id] || []).slice() : [],
     pin_locked: !!(lu && lu.getTime() > t), locked_until: lu && lu.getTime() > t ? u.locked_until : '',
     must_change_pin: !!u.must_change_pin, temp_pin_expires_at: u.must_change_pin ? u.temp_pin_expires_at : '',
     record_version: u.record_version || 1, created_at: u.created_at, updated_at: u.updated_at
@@ -27,13 +29,24 @@ function projectUser_(ctx, u, scopesByUser, sessionsByUser) {
 }
 
 function activeSubroles_() {
-  var m = {};
+  var m = {}, old = {};
   readRows_('UserScopes').forEach(function (s) {
-    if (!s.active || !SUBROLES[s.subrole] || s.location_id || s.module) return;
-    (m[s.user_id] = m[s.user_id] || []);
-    if (m[s.user_id].indexOf(s.subrole) < 0) m[s.user_id].push(s.subrole);
+    if (!s.active || s.location_id || s.module) return;
+    var t = SUBROLES[s.subrole] ? m : RETIRED_SUBROLES_[s.subrole] ? old : null;
+    if (!t) return;
+    (t[s.user_id] = t[s.user_id] || []);
+    if (t[s.user_id].indexOf(s.subrole) < 0) t[s.user_id].push(s.subrole);
   });
+  // Không đếm là một người dùng (khóa bắt đầu bằng __)
+  Object.defineProperty(m, '__retired', { value: old, enumerable: false });
   return m;
+}
+
+/** Mã nhân viên (đang hoạt động, cấp 2) còn vai trò đã gỡ — healthCheck (d4.47) */
+function retiredSubroleUsers_() {
+  var old = activeSubroles_().__retired || {};
+  return readRows_('Users').filter(function (u) { return u.active && Number(u.role_level) === 2 && old[u.user_id]; })
+    .map(function (u) { return u.employee_code; }).sort();
 }
 
 function userView_(ctx) {

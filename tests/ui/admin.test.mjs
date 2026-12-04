@@ -266,3 +266,40 @@ test('web C4: Sao lưu ngay → QUEUED, màn tự hỏi lại tới khi có bả
     assert.deepEqual(app.consoleErrors, []);
   } finally { await app.close(); }
 });
+
+test('web + iPhone C4 (d4.47): tài khoản còn vai trò Đọc điện nước (đã gỡ) → nhãn "không còn dùng" ở danh sách; Đổi cấp/vai trò có lời nhắc, lưu Thủ kho thì hết nhãn', async () => {
+  const env = freshServer();
+  ownerClient(env);
+  userClient(env, 'U-DN', 2, '583016', 'DOC_DIEN_NUOC');
+  const app = await openApp({ env, ...WEB });
+  try {
+    const { page } = app;
+    await login(page);
+    await go(page, '#/admin/users');
+    await page.waitForSelector('.sub-retired', { timeout: 15000 });
+    assert.ok((await page.textContent('.sub-retired')).includes('Đọc điện nước (không còn dùng)'));
+    const uid = env.rows('Users').find((u) => u.employee_code === 'U-DN').user_id;
+    await page.click(`[data-act="role"][data-id="${uid}"]`);
+    await page.waitForSelector('.modal #role-retired');
+    assert.equal(await page.locator('.modal [data-sub="DOC_DIEN_NUOC"]').count(), 0, 'không còn ô chọn Đọc điện nước');
+    await page.check('.modal [data-sub="THU_KHO"]');
+    await page.click('.modal [data-x="save"]');
+    await pin(page);
+    await page.waitForFunction(() => !document.querySelector('.modal') && !document.querySelector('.sub-retired'), null, { timeout: 15000 });
+    assert.deepEqual(env.rows('UserScopes').filter((s) => s.user_id === uid && s.active).map((s) => s.subrole), ['THU_KHO']);
+    assert.deepEqual(app.consoleErrors, []);
+  } finally { await app.close(); }
+  // iPhone: thẻ người dùng cũng hiện nhãn
+  const env2 = freshServer();
+  ownerClient(env2);
+  userClient(env2, 'U-DN', 2, '583016', 'DOC_DIEN_NUOC');
+  const app2 = await openApp({ env: env2, viewport: { width: 390, height: 844 }, mobile: true });
+  try {
+    await login(app2.page);
+    await go(app2.page, '#/admin/users');
+    await app2.page.waitForSelector('.sub-retired', { timeout: 15000 });
+    assert.ok(await app2.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    await app2.page.screenshot({ path: path.join(SHOTS, 'admin-retired-subrole-iphone.png'), fullPage: true });
+    assert.deepEqual(app2.consoleErrors, []);
+  } finally { await app2.close(); }
+});

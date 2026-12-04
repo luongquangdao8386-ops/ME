@@ -1,6 +1,7 @@
 // Đợt 3 trên giao diện: Lộ điện (CI-01..03, WEB-CI-01, B2), Báo cáo (RE-01..03, WEB-RE-01) — 390×844 và 1440×900; báo cáo không logo.
-// Tách điện nước (d4.45): Điện nước gỡ khỏi M&E — trang chủ 8 ô, địa chỉ cũ #/utilities… và tem đồng hồ cũ báo "không còn dùng";
-// máy chủ giả lập vẫn có đồng hồ/chỉ số (dữ liệu thử, Phiên 3 mới xóa) để thử app không hiện chúng
+// Tách điện nước (d4.45): Điện nước gỡ khỏi M&E — trang chủ 8 ô, địa chỉ cũ #/utilities… báo "không còn dùng";
+// d4.47 (Phiên 3): máy chủ gỡ action điện nước — đồng hồ/chỉ số/tem cũ ghi thẳng vào sheet (dữ liệu thử, Phiên 4 mới xóa),
+// tem đồng hồ cũ tra ra "Không tìm thấy hoặc không có quyền xem"
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
@@ -37,8 +38,8 @@ const shift = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate
 const p5 = (d) => { const day = Number(d.slice(8, 10)); const s = Math.min(26, Math.floor((day - 1) / 5) * 5 + 1); return d.slice(0, 8) + String(s).padStart(2, '0'); };
 
 /**
- * Máy chủ: khu vực Xưởng A; đồng hồ điện (2 kỳ 5 ngày trước: 12 350 → 12 480 = 130 kWh) và nước (610 → 625); biểu giá điện đã duyệt;
- * nguồn lưới → MBA → tủ tổng → tủ DB1 (nối thiết bị "Tủ DB1", có phiếu sửa) → lộ máy nén; ĐN, KT
+ * Máy chủ: khu vực Xưởng A; đồng hồ điện + nước cũ có chỉ số và tem (ghi thẳng vào sheet);
+ * nguồn lưới → MBA → tủ tổng → tủ DB1 (nối thiết bị "Tủ DB1", có phiếu sửa) → lộ máy nén; TK (chỉ xem), KT
  */
 function setup() {
   const env = freshServer();
@@ -47,23 +48,29 @@ function setup() {
   const ok = (r) => { assert.equal(r.ok, true, JSON.stringify(r)); return r; };
   const loc = uuid();
   ok(c.write('location.edit', { location_id: loc, name_vi: 'Xưởng A', name_zh: 'A车间', type: 'WORKSHOP' }));
-  const dn = userClient(env, 'U-DN', 2, '583016', 'DOC_DIEN_NUOC');
+  const tk = userClient(env, 'U-TK', 2, '583016', 'THU_KHO');
   const kt = userClient(env, 'U-KT', 2, '583017', 'KY_THUAT');
   // Kỳ 5 ngày đã đóng gần nhất: đầu kỳ hiện tại lùi 2 kỳ (kỳ trước còn có thể đang trong cửa sổ chốt)
   const cur = p5(dayVN());
   const a = p5(shift(cur, -6));
   const b = p5(shift(a, 6)); // đầu kỳ kế tiếp (kỳ cuối tháng 26–31 dài 6 ngày: +5 vẫn rơi vào chính kỳ đó)
   const elec = uuid(), water = uuid();
-  ok(c.write('meter.edit', { meter_id: elec, name_vi: 'Điện xưởng A', name_zh: 'A厂房电表', utility_type: 'ELECTRICITY', location_id: loc, multiplier: 1, reading_cycle_type: 'DAY_5' }));
-  ok(c.write('meter.edit', { meter_id: water, name_vi: 'Nước xưởng A', name_zh: 'A厂房水表', utility_type: 'WATER', location_id: loc, multiplier: 1, reading_cycle_type: 'DAY_5' }));
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: elec, measured_at: T(a, '07:45'), cumulative_value: 12350 }));
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: elec, measured_at: T(b, '08:00'), cumulative_value: 12480 }));
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: water, measured_at: T(a, '07:50'), cumulative_value: 610 }));
-  ok(dn.write('reading.create', { reading_id: uuid(), meter_id: water, measured_at: T(b, '08:05'), cumulative_value: 625 }));
-  const c3 = userClient(env, 'U-C3', 3, '694127');
-  const tf = uuid();
-  ok(c3.write('tariff.edit', { tariff_id: tf, utility_type: 'ELECTRICITY', effective_from: '2026-01-01', unit_price: 2000, tax_rate: 8, name_vi: 'Giá điện 2026' }));
-  ok(c.write('tariff.approve', { tariff_id: tf, decision: 'APPROVE' }, { expected_version: env.rows('UtilityTariffs')[0].record_version, reauth_token: c.reauth() }));
+  const g = env.g;
+  g.dbReset_();
+  g.withWriteLock_(() => {
+    g.insertRows_('Meters', [
+      { meter_id: elec, meter_code: 'DH-0001', name_vi: 'Điện xưởng A', utility_type: 'ELECTRICITY', location_id: loc, multiplier: 1, reading_cycle_type: 'DAY_5', status: 'ACTIVE' },
+      { meter_id: water, meter_code: 'DH-0002', name_vi: 'Nước xưởng A', utility_type: 'WATER', location_id: loc, multiplier: 1, reading_cycle_type: 'DAY_5', status: 'ACTIVE' }
+    ]);
+    g.insertRows_('MeterReadings', [
+      { reading_id: uuid(), meter_id: elec, measured_at: T(a, '07:45'), cumulative_value: 12350, status: 'VALID' },
+      { reading_id: uuid(), meter_id: elec, measured_at: T(b, '08:00'), cumulative_value: 12480, status: 'VALID' },
+      { reading_id: uuid(), meter_id: water, measured_at: T(a, '07:50'), cumulative_value: 610, status: 'VALID' },
+      { reading_id: uuid(), meter_id: water, measured_at: T(b, '08:05'), cumulative_value: 625, status: 'VALID' }
+    ]);
+    g.insertRows_('QrRegistry', [{ qr_key: g.newQrKey_(), entity_type: 'METER', entity_id: water, code: 'DH-0002', active: true }]);
+  });
+  g.dbReset_();
   // Lộ điện
   const eqDb = uuid(), eqM = uuid();
   ok(c.write('equipment.create', { equipment_id: eqDb, name_vi: 'Tủ DB1', location_id: loc }));
@@ -81,7 +88,7 @@ function setup() {
   const c3c = circuit(MSB, 'Lộ MSB → DB1', { voltage: 400, phases: 3, breaker_rating_a: 250, cable_section_mm2: '4x95' }); load(c3c, { downstream_panel_id: DB });
   const c5 = circuit(DB, 'Lộ máy nén khí', { voltage: 380, phases: 3, breaker_model: 'NSX100', breaker_rating_a: 63, cable_type: 'CVV', cable_section_mm2: '4x16', cable_length_m: 35 });
   load(c5, { equipment_id: eqM, rated_load_kw: 37 });
-  return { env, c, loc, elec, water, a, b, eqDb, eqM, DB, MSB, c5, dn, kt };
+  return { env, c, loc, elec, water, a, b, eqDb, eqM, DB, MSB, c5, tk, kt };
 }
 
 test('iPhone C4: tách điện nước (d4.45) — trang chủ 8 ô, không còn Điện nước; địa chỉ cũ #/utilities… và mẫu báo cáo Điện nước báo "không còn dùng"; báo cáo Lộ điện không logo, lưu có số BC', async () => {
@@ -274,16 +281,16 @@ test('web C4: bản vẽ KT tải lên hiện ở "Chờ bạn xử lý" (Công 
   } finally { await app2.close(); }
 });
 
-test('iPhone ĐN, KT: quét tem đồng hồ cũ → báo "Tem đồng hồ này không còn dùng trong M&E" (không mở màn nhập chỉ số, không hồ sơ đồng hồ)', async () => {
+test('iPhone TK, KT: quét tem đồng hồ cũ → "Không tìm thấy hoặc không có quyền xem" (d4.47; không mở màn nhập chỉ số, không hồ sơ đồng hồ)', async () => {
   const s = setup();
   const qr = s.env.rows('QrRegistry').find((q) => q.entity_id === s.water).qr_key;
-  for (const [code, pin] of [['U-DN', '583016'], ['U-KT', '583017']]) {
+  for (const [code, pin] of [['U-TK', '583016'], ['U-KT', '583017']]) {
     const app = await openApp({ env: s.env, ...IPHONE });
     try {
       await login(app.page, code, pin);
       await go(app.page, `#/r/${qr}`);
       await app.page.waitForSelector('.modal', { timeout: 15000 });
-      assert.ok((await app.page.textContent('.modal')).includes('Tem đồng hồ này không còn dùng trong M&E'));
+      assert.ok((await app.page.textContent('.modal')).includes('Không tìm thấy hoặc không có quyền xem'));
       assert.equal(await app.page.locator('#f-val, .ut-head').count(), 0);
       await app.page.click('.modal .btn.primary');
       await app.page.waitForSelector('.grid9');

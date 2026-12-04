@@ -8,14 +8,9 @@ import { seed } from './crawl.mjs';
 const { env, ids } = seed();
 const c = makeClient(env);
 c.login(OWNER_CODE, OWNER_PIN);
-const tf2 = uuid();
-const tr = c.write('tariff.edit', { tariff_id: tf2, utility_type: 'WATER', effective_from: '2027-01-01', unit_price: 15000, tax_rate: 5, name_vi: 'Giá nước 2027' });
-if (!tr.ok) console.log('tariff seed', tr.code, JSON.stringify(tr.errors || []));
 const CASES = [
   ['Thiết bị', `/equipment/${ids.equipment}/edit`, 'equipment.edit', 'Equipment', 'equipment_id', ids.equipment, 'name'],
   ['Vật tư', `/materials/${ids.material}/edit`, 'material.edit', 'Materials', 'material_id', ids.material, 'name'],
-  ['Đồng hồ', `/utilities/meters/${ids.meter}/edit`, 'meter.edit', 'Meters', 'meter_id', ids.meter, 'name'],
-  ['Biểu giá (nháp)', `/utilities/tariffs/${tf2}`, 'tariff.edit', 'UtilityTariffs', 'tariff_id', tf2, 'name'],
   ['Tủ điện', `/circuits/p/${ids.panel}/edit`, 'circuit.edit', 'Panels', 'panel_id', ids.panel, 'name', { entity: 'PANEL' }],
   ['Lộ điện', `/circuits/c/${ids.circuit}/edit`, 'circuit.edit', 'Circuits', 'circuit_id', ids.circuit, 'name', { entity: 'CIRCUIT' }],
   ['Hợp đồng', `/contracts/${ids.contract}/edit`, 'contract.edit', 'Contracts', 'contract_id', ids.contract, 'title'],
@@ -90,17 +85,17 @@ try {
   }
   // Dùng bản máy chủ: bỏ phần tôi sửa, biểu mẫu mở lại theo bản mới
   {
-    await go(`#/utilities/meters/${ids.meter}/edit`);
+    await go(`#/equipment/${ids.equipment}/edit`);
     await page.waitForSelector('.view-page:last-child form [name="name_vi"]');
-    const b = row('Meters', 'meter_id', ids.meter);
-    c.write('meter.edit', { meter_id: ids.meter, name_vi: 'Bản người khác' }, { expected_version: b.record_version });
+    const b = row('Equipment', 'equipment_id', ids.equipment);
+    c.write('equipment.edit', { equipment_id: ids.equipment, name_vi: 'Bản người khác' }, { expected_version: b.record_version });
     await page.fill('.view-page:last-child form [name="name_vi"]', 'Bản của tôi');
     await page.click('.view-page:last-child #fm-save');
     await page.waitForSelector('.modal .tbl.conflict', { timeout: 8000 });
     await page.locator('.modal .btn', { hasText: 'Dùng bản máy chủ' }).click();
     await page.waitForTimeout(1200);
     const v = await page.inputValue('.view-page:last-child form [name="name_vi"]').catch(() => '(không có ô)');
-    const ok = v === 'Bản người khác' && row('Meters', 'meter_id', ids.meter).name_vi === 'Bản người khác';
+    const ok = v === 'Bản người khác' && row('Equipment', 'equipment_id', ids.equipment).name_vi === 'Bản người khác';
     if (!ok) bad++;
     console.log((ok ? 'ĐẠT ' : 'LỖI ') + 'Dùng bản máy chủ'.padEnd(20), 'ô =', v);
   }

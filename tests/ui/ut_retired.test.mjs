@@ -1,5 +1,6 @@
-// Tách điện nước – Phiên 1 (d4.45): Điện nước gỡ khỏi app M&E (chuyển sang app Checksheet). Máy chủ giả lập vẫn còn đồng hồ, chỉ số,
-// biểu giá, báo cáo Điện nước đã lưu (dữ liệu thử, Phiên 3 mới xóa; Phiên 2 – d4.46 máy chủ đã bỏ mẫu Điện nước) — app không được hiện chúng: không báo thất thoát ở "Chờ bạn xử lý",
+// Tách điện nước – Phiên 1 (d4.45): Điện nước gỡ khỏi app M&E (chuyển sang app Checksheet). Sheet giả lập vẫn còn đồng hồ, chỉ số,
+// báo cáo Điện nước đã lưu (dữ liệu thử, Phiên 4 mới xóa; Phiên 2 – d4.46 máy chủ bỏ mẫu Điện nước; Phiên 3 – d4.47 bỏ action điện nước
+// nên ghi thẳng vào sheet) — app không được hiện chúng: không báo thất thoát ở "Chờ bạn xử lý",
 // không mục Ngưỡng thất thoát, không mẫu Excel Đồng hồ/Biểu giá (Lộ điện vẫn còn), không báo cáo Điện nước (mẫu, bản đã lưu, lập mẫu mới);
 // lần đọc đồng hồ còn trong hàng chờ ghi "Không còn dùng".
 import { test } from 'node:test';
@@ -19,19 +20,19 @@ const shift = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate
 /** Tháng trước: đồng hồ tổng MSB1 (+10 000/ngày) → A (+4 000), B (+3 000), C (+2 600) = thất thoát 4 % > ngưỡng 3 % (trước d4.45 báo ở Chờ bạn xử lý) */
 function setup() {
   const env = freshServer();
-  const c = ownerClient(env);
-  const dn = userClient(env, 'U-DN', 2, '583016', 'DOC_DIEN_NUOC');
+  ownerClient(env);
+  userClient(env, 'U-KT', 2, '583016', 'KY_THUAT');
   const t = dayVN();
   const month = shift(t.slice(0, 8) + '01', -1).slice(0, 8) + '01';
-  const id = {};
+  const id = {}, meters = [], reads = [];
   const ms = [['MSB1', null, 10000], ['A', 'MSB1', 4000], ['B', 'MSB1', 3000], ['C', 'MSB1', 2600]].map(([code, parent, step]) => {
     id[code] = uuid();
-    ok(c.write('meter.edit', { meter_id: id[code], meter_code: code, name_vi: code === 'MSB1' ? 'Điện tổng' : 'Xưởng ' + code, utility_type: 'ELECTRICITY', multiplier: 1,
-      reading_cycle_type: 'DAY_1', parent_meter_id: parent ? id[parent] : undefined }));
+    meters.push({ meter_id: id[code], meter_code: code, name_vi: code === 'MSB1' ? 'Điện tổng' : 'Xưởng ' + code, utility_type: 'ELECTRICITY', multiplier: 1,
+      reading_cycle_type: 'DAY_1', parent_meter_id: parent ? id[parent] : '', status: 'ACTIVE' });
     return { code, step, v: 50000 };
   });
   for (let d = month; d < t; d = shift(d, 1)) {
-    ms.forEach((m, i) => { ok(dn.write('reading.create', { reading_id: uuid(), meter_id: id[m.code], measured_at: `${d}T08:0${i}:00+07:00`, cumulative_value: m.v })); m.v += m.step; });
+    ms.forEach((m, i) => { reads.push({ reading_id: uuid(), meter_id: id[m.code], measured_at: `${d}T08:0${i}:00+07:00`, cumulative_value: m.v, status: 'VALID' }); m.v += m.step; });
   }
   const c3 = userClient(env, 'U-C3', 3, '694127');
   const runUt = uuid(), runEq = uuid();
@@ -42,6 +43,8 @@ function setup() {
   g.dbReset_();
   const defUt = uuid();
   g.withWriteLock_(() => {
+    g.insertRows_('Meters', meters);
+    g.insertRows_('MeterReadings', reads);
     g.insertRows_('ReportDefinitions', [Object.assign({}, g.readRows_('ReportDefinitions')[0], {
       report_definition_id: defUt, code: 'RPT_UTILITIES', dataset: 'UTILITIES', title_vi: 'Điện nước', title_zh: '水电', group_key: 'utilities'
     })]);
@@ -106,12 +109,12 @@ test('web C4: không báo thất thoát ở Chờ bạn xử lý, không Ngưỡ
   } finally { await app.close(); }
 });
 
-test('iPhone ĐN: lần đọc đồng hồ còn trong hàng chờ (bản cũ) → Nháp ghi "Không còn dùng"; trang chủ 8 ô không tràn ngang', async () => {
+test('iPhone KT: lần đọc đồng hồ còn trong hàng chờ (bản cũ) → Nháp ghi "Không còn dùng"; trang chủ 8 ô không tràn ngang', async () => {
   const s = setup();
   const app = await openApp({ env: s.env, ...IPHONE });
   const { page, context } = app;
   try {
-    await login(page, 'U-DN', '583016');
+    await login(page, 'U-KT', '583016');
     assert.equal(await page.locator('.grid9 > .tile').count(), 8);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
     await context.setOffline(true);

@@ -5,7 +5,7 @@
  * ===================================================================== */
 
 var APP_ID = 'ME';
-var SERVER_VERSION = '1.0.0-d4.46';
+var SERVER_VERSION = '1.0.0-d4.47';
 var API_CONTRACT_VERSION = '1.0';
 var SCHEMA_VERSION = '1.5.7';  // 1.5.0 = Đợt 1; 1.5.2 = thêm 10 sheet Đợt 2; 1.5.3 = thêm 10 sheet Đợt 3; 1.5.4 = thêm ResetRuns, ResetFiles (Đợt 4);
                                // 1.5.5 = kế hoạch năm: MaintenancePlans.plan_group_id + sheet AnnualPlans ("đợt" 5, d4.18);
@@ -98,8 +98,8 @@ var SETTINGS_DEFAULTS = [
   ['admin_self_approval', 'BOOL', true, true, 1, 'Quản trị được tự duyệt việc của mình', '管理员可审批本人事项'],
   // Đợt 2: phiếu bảo trì theo lịch được tạo trước hạn N ngày (đề xuất mặc định, phiên Đợt 2)
   ['wo_generate_days_ahead', 'INT', 7, true, 2, 'Tạo phiếu bảo trì trước hạn (ngày)', '提前生成保养工单（天）'],
-  ['meter_boundary_window_hours', 'INT', 24, true, 3, 'Cửa sổ chốt chỉ số theo kỳ (giờ)', '抄表周期结算时间窗（小时）'],
-  ['reading_self_edit_hours', 'INT', 24, true, 3, 'Thời gian tự sửa chỉ số của mình (giờ)', '本人修改读数时限（小时）'],
+  // d4.47 (Tách điện nước – Phiên 3): bỏ meter_boundary_window_hours, reading_self_edit_hours, meter_loss_tolerance — dòng cũ còn trong sheet
+  // Settings không ai đọc (không gửi app, không hiện ở Trạng thái hệ thống), Phiên 4 xóa
   // d4.11: logo công ty trên báo cáo/PDF/Excel (tệp riêng tư trong thư mục dữ liệu; sửa bằng report.logo.set, không sửa ở đây)
   ['report_logo_file_id', 'STRING', '', false, 3, 'Tệp logo trên báo cáo (Drive)', '报表标志文件（云端硬盘）'],
   ['report_logo_rev', 'STRING', '', true, 3, 'Phiên bản logo trên báo cáo', '报表标志版本'],
@@ -108,9 +108,6 @@ var SETTINGS_DEFAULTS = [
   // d4.21: mã biểu mẫu ISO in trên từng loại PDF ({loại PDF: mã}; loại = WORK_ORDER, REPAIR, EQUIPMENT, ANNUAL_MONTH hoặc mã mẫu báo cáo).
   // Sửa ở Tài khoản → Quản trị → Mã biểu mẫu trên PDF; trống thì không in
   ['pdf_form_codes', 'JSON', {}, true, 5, 'Mã biểu mẫu in trên PDF (theo loại PDF)', 'PDF表单编号（按PDF类型）'],
-  // d4.26: ngưỡng thất thoát đồng hồ tổng – nhánh (%). d4.46 (Tách điện nước – Phiên 2): cân bằng và meter.tolerance.set đã bỏ, khóa chỉ còn
-  // giữ chỗ (không ai đọc/sửa) tới Phiên 3 gỡ cùng các khóa điện nước khác
-  ['meter_loss_tolerance', 'JSON', { ELECTRICITY: 3, WATER: 5, meters: {} }, true, 3, 'Ngưỡng thất thoát đồng hồ tổng – nhánh (%)', '总表与分表损耗允许范围（%）'],
   // d4.35: mã biểu ISO → nguồn ngày có hồ sơ cho app ISO (feed.isoEvidence); sửa ở Tài khoản → Quản trị → Kết nối app ISO
   ['iso_form_map', 'JSON', ISO_FORM_MAP_DEFAULT_, false, 1, 'Mã biểu ISO → nguồn ngày có hồ sơ (app ISO)', 'ISO表单编号 → 记录日期来源（ISO应用）'],
   // d4.35: giờ bắt đầu các ca (sổ dừng máy BM-CĐ-04-03 cột Ca); ca kéo dài tới giờ bắt đầu ca sau, ca cuối qua nửa đêm
@@ -165,14 +162,19 @@ var CODE_PATTERNS = {
 /** Vai trò cấp 2 và module chính (4.1). */
 var SUBROLES = {
   KY_THUAT: ['equipment', 'warehouse', 'maintenance', 'repairs', 'circuits'],
-  DOC_DIEN_NUOC: ['utilities'],
   HD_KD: ['contracts', 'inspections'],
   THU_KHO: ['warehouse'],
   BAO_SU_CO: ['repairs']
 };
 
-/** 15 module của RolePermissions (4.8). */
-var PERM_MODULES = ['equipment', 'maintenance', 'repairs', 'warehouse', 'utilities', 'reports', 'circuits',
+/**
+ * Vai trò cấp 2 đã gỡ (d4.47 — Tách điện nước – Phiên 3: Đọc điện nước chuyển sang app Checksheet). Dòng UserScopes còn vai trò này
+ * không cho quyền gì (userScopes_ bỏ qua); Người dùng và Trạng thái hệ thống báo để Quản trị chọn vai trò khác (Đổi cấp/vai trò ngừng dòng cũ).
+ */
+var RETIRED_SUBROLES_ = { DOC_DIEN_NUOC: 1 };
+
+/** 14 module của RolePermissions (4.8; d4.47 bỏ utilities — dòng cũ trong sheet không còn đọc). */
+var PERM_MODULES = ['equipment', 'maintenance', 'repairs', 'warehouse', 'reports', 'circuits',
   'contracts', 'inspections', 'catalog', 'users', 'notifications', 'audit', 'backup', 'system'];
 
 /** Loại hồ sơ → module quyền và sheet. qr: có cấp qr_key. */
@@ -191,7 +193,8 @@ var ENTITY_TYPES = {
   WORK_ORDER: { module: 'maintenance', sheet: 'WorkOrders', key: 'work_order_id', code: 'work_order_code', qr: true },
   REPAIR: { module: 'repairs', sheet: 'Repairs', key: 'repair_id', code: 'repair_code', qr: true },
   MATERIAL_REQUEST: { module: 'maintenance', sheet: 'MaterialRequests', key: 'request_id', code: 'request_code', qr: false, byWork: true },
-  // Đợt 3: Điện nước, Lộ điện, Báo cáo
+  // Đợt 3: Lộ điện, Báo cáo. Đồng hồ, chỉ số, sự kiện, biểu giá (module utilities): đã gỡ ở d4.47, không ai có quyền module này;
+  // giữ 4 dòng tới Phiên 4 (xóa dữ liệu thử, bỏ 5 sheet) cho Xóa sạch, sao lưu, nhật ký cũ
   METER: { module: 'utilities', sheet: 'Meters', key: 'meter_id', code: 'meter_code', qr: true },
   METER_READING: { module: 'utilities', sheet: 'MeterReadings', key: 'reading_id', code: null, qr: false },
   METER_EVENT: { module: 'utilities', sheet: 'MeterEvents', key: 'event_id', code: null, qr: false },
@@ -227,9 +230,7 @@ var COST_FIELDS = {
   Inspections: ['cost', 'currency'],
   WorkOrders: ['labor_cost', 'other_cost', 'cost_currency'],
   Repairs: ['labor_cost', 'outside_cost', 'cost_currency'],
-  MaterialUsageLines: ['manual_unit_cost', 'currency', 'inventory_cost_snapshot'],
-  // Đợt 3: biểu giá điện nước (4.5)
-  UtilityTariffs: ['unit_price', 'currency', 'tax_rate', 'detail_json']
+  MaterialUsageLines: ['manual_unit_cost', 'currency', 'inventory_cost_snapshot']
 };
 
 /** Trường không dịch tự động (2.3). Tên trường gốc (không hậu tố _vi/_zh). */

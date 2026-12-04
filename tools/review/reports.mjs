@@ -66,7 +66,7 @@ function runAll(label, env, c, g, { expectEmpty = false, emptyLoc = null } = {})
   const { env, c, g } = server();
   runAll('Máy chủ trống (0 dòng)', env, c, g, { expectEmpty: true });
 }
-// 2. Mỗi mẫu có dữ liệu thật (seedExcel + sửa chữa, chỉ số, dịch vụ nhà thầu, vật tư dùng) + khu vực trống + mẫu ẩn cột
+// 2. Mỗi mẫu có dữ liệu thật (seedExcel + sửa chữa, dịch vụ nhà thầu, vật tư dùng) + khu vực trống + mẫu ẩn cột
 const T = (d, hm = '08:00') => d + 'T' + hm + ':00+07:00';
 function rich() {
   const { env, c } = seedExcel();
@@ -76,9 +76,6 @@ function rich() {
   const eq = g.readRows_('Equipment')[0].equipment_id;
   const must = (r, w) => { if (!r.ok) fail('seed', w, r.code, JSON.stringify(r.errors || []).slice(0, 300)); return r; };
   must(c.write('repair.report', { repair_id: uuid(), equipment_id: eq, symptom_vi: 'Rò rỉ dầu', severity: 'HIGH', reported_at: T('2026-11-10') }), 'repair');
-  const m1 = g.readRows_('Meters')[0].meter_id;
-  must(c.write('reading.create', { reading_id: uuid(), meter_id: m1, measured_at: T('2026-11-24'), cumulative_value: 12400 }), 'rd1');
-  must(c.write('reading.create', { reading_id: uuid(), meter_id: m1, measured_at: T('2026-11-25'), cumulative_value: 12800 }), 'rd2');
   const ce = g.readRows_('ContractEquipment')[0];
   if (ce) must(c.write('contract.service.record', { service_id: uuid(), contract_id: ce.contract_id, contract_equipment_id: ce.contract_equipment_id, performed_at: T('2026-11-12'), result_vi: 'Đã bảo dưỡng' }), 'service');
   const wo = g.readRows_('WorkOrders')[0];
@@ -125,16 +122,6 @@ function rich() {
     ContractServices: clone('ContractServices', 600, (r) => r),
     InspectionRequirements: clone('InspectionRequirements', 600, (r, i) => ({ ...r, requirement_code: 'KD-' + pad(i + 100) }))
   };
-  // Đồng hồ: 600 đồng hồ, mỗi cái một giai đoạn + 2 chỉ số trong tháng 11
-  const m0 = strip(g.readRows_('Meters')[0]), s0 = strip(g.readRows_('MeterSegments').find((x) => x.meter_id === m0.meter_id)), r0 = strip(g.readRows_('MeterReadings').find((x) => x.meter_id === m0.meter_id));
-  add.Meters = []; add.MeterSegments = []; add.MeterReadings = [];
-  for (let i = 0; i < 600; i++) {
-    const mid = uuid(), sid = uuid();
-    add.Meters.push({ ...m0, meter_id: mid, meter_code: 'DH-' + pad(i + 100), current_segment_id: sid, parent_meter_id: '' });
-    add.MeterSegments.push({ ...s0, segment_id: sid, meter_id: mid });
-    add.MeterReadings.push({ ...r0, reading_id: uuid(), meter_id: mid, meter_segment_id: sid, measured_at: T('2026-11-01'), cumulative_value: 100, reading_kind: 'NORMAL', event_id: '' });
-    add.MeterReadings.push({ ...r0, reading_id: uuid(), meter_id: mid, meter_segment_id: sid, measured_at: T('2026-11-25'), cumulative_value: 100 + i, reading_kind: 'NORMAL', event_id: '' });
-  }
   g.withWriteLock_(() => { Object.entries(add).forEach(([s, l]) => { if (l.length) { g.insertRows_(s, l); g.resetBumpTable_(s); } }); });
   g.dbReset_();
   const t0 = Date.now();

@@ -61,8 +61,7 @@ export const KEY = {
   MAINTENANCE_PLAN: 'plan_id', CHECKLIST_ITEM: 'template_item_id', WORK_ORDER: 'work_order_id', WO_RESULT: 'result_id',
   OPERATING_READING: 'operating_reading_id', REPAIR: 'repair_id', REPAIR_TASK: 'repair_task_id', MATERIAL_REQUEST: 'request_id',
   MATERIAL_REQUEST_LINE: 'request_line_id', MATERIAL_USAGE: 'usage_line_id',
-  // Đợt 3
-  METER: 'meter_id', METER_SEGMENT: 'segment_id', METER_READING: 'reading_id', METER_EVENT: 'event_id', TARIFF: 'tariff_id',
+  // Đợt 3 (đồng hồ, giai đoạn, chỉ số, sự kiện, biểu giá điện nước đã gỡ ở d4.47 — xem RETIRED_TYPES)
   PANEL: 'panel_id', CIRCUIT: 'circuit_id', CIRCUIT_LOAD: 'load_link_id', REPORT_DEFINITION: 'report_definition_id', REPORT_RUN: 'report_run_id',
   // d4.18
   ANNUAL_PLAN: 'annual_plan_id'
@@ -81,27 +80,18 @@ function todayOffset(serverToday) {
 }
 
 /**
- * Rà soát lượt 6 (d4.44): máy chủ chỉ gửi chỉ số 45 ngày gần nhất + lần đọc hợp lệ mới nhất của mỗi đồng hồ (SYNC_ENTITIES_ recentDays),
- * nhưng không gửi TOMBSTONE khi một chỉ số cũ dần ra khỏi 45 ngày (hay bị Lưu trữ theo năm chuyển đi) → trên máy chỉ số cứ tích lại theo năm.
- * Sau mỗi lần lấy thay đổi, bỏ trên máy đúng theo quy tắc đó (cửa sổ 46 ngày cho chắc chỉ bỏ số máy chủ cũng không gửi) — giống một lần tải mới.
+ * Loại hồ sơ máy chủ không gửi nữa (Tách điện nước – Phiên 3, d4.47: điện nước chuyển sang app Checksheet).
+ * Tải lại toàn bộ đã xóa sạch bản ghi trên máy; còn lần lấy thay đổi thì xóa ở đây, để máy đã tải từ bản cũ không giữ mãi.
  */
-export const READING_DAYS = 45;
-export async function pruneOldReadings(today = todayVN()) {
-  const list = await getRecords('METER_READING');
-  if (!list.length) return 0;
-  const d = new Date(today + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() - (READING_DAYS + 1));
-  const cut = d.toISOString().slice(0, 10);
-  const latest = new Map();
-  for (const r of list) {
-    if (r.archived_at || r.status !== 'VALID') continue;
-    const b = latest.get(r.meter_id);
-    if (!b || String(r.measured_at) > String(b.measured_at)) latest.set(r.meter_id, r);
+export const RETIRED_TYPES = ['METER', 'METER_SEGMENT', 'METER_READING', 'METER_EVENT', 'TARIFF'];
+export async function dropRetiredTypes() {
+  let n = 0;
+  for (const t of RETIRED_TYPES) {
+    if ((await idb.get('me_data', 'records', t).catch(() => null)) === undefined) continue;
+    await idb.del('me_data', 'records', t);
+    n++;
   }
-  const keep = list.filter((r) => String(r.measured_at) >= cut || latest.get(r.meter_id) === r);
-  if (keep.length === list.length) return 0;
-  await idb.put('me_data', 'records', 'METER_READING', keep);
-  return list.length - keep.length;
+  return n;
 }
 
 /** Áp một bản ghi máy chủ trả về (sau COMMITTED) vào cache cục bộ */
@@ -202,7 +192,7 @@ export async function pullChanges({ first = null, onPage } = {}) {
   }
   await setMeta('last_sync', isoNowVN());
   if (docsChanged) await pruneOfflineFiles(await getRecords('DOCUMENT')).catch(() => {});
-  await pruneOldReadings().catch(() => {});
+  await dropRetiredTypes().catch(() => {});
   return { ok: true, applied };
 }
 

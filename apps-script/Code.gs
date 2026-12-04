@@ -1,5 +1,5 @@
 /**
- * M&E · 机电管理 — Code.gs 1.0.0-d4.46
+ * M&E · 机电管理 — Code.gs 1.0.0-d4.47
  * TỆP TẠO TỰ ĐỘNG từ server/src/*.js bằng "npm run build". Không sửa tay.
  * Dán toàn bộ nội dung vào tệp Code.gs của dự án Apps Script M&E.
  * Không chứa ID, khóa bí mật hay dữ liệu: các giá trị đó nằm trong Thuộc tính tập lệnh.
@@ -13,7 +13,7 @@
  * ===================================================================== */
 
 var APP_ID = 'ME';
-var SERVER_VERSION = '1.0.0-d4.46';
+var SERVER_VERSION = '1.0.0-d4.47';
 var API_CONTRACT_VERSION = '1.0';
 var SCHEMA_VERSION = '1.5.7';  // 1.5.0 = Đợt 1; 1.5.2 = thêm 10 sheet Đợt 2; 1.5.3 = thêm 10 sheet Đợt 3; 1.5.4 = thêm ResetRuns, ResetFiles (Đợt 4);
                                // 1.5.5 = kế hoạch năm: MaintenancePlans.plan_group_id + sheet AnnualPlans ("đợt" 5, d4.18);
@@ -106,8 +106,8 @@ var SETTINGS_DEFAULTS = [
   ['admin_self_approval', 'BOOL', true, true, 1, 'Quản trị được tự duyệt việc của mình', '管理员可审批本人事项'],
   // Đợt 2: phiếu bảo trì theo lịch được tạo trước hạn N ngày (đề xuất mặc định, phiên Đợt 2)
   ['wo_generate_days_ahead', 'INT', 7, true, 2, 'Tạo phiếu bảo trì trước hạn (ngày)', '提前生成保养工单（天）'],
-  ['meter_boundary_window_hours', 'INT', 24, true, 3, 'Cửa sổ chốt chỉ số theo kỳ (giờ)', '抄表周期结算时间窗（小时）'],
-  ['reading_self_edit_hours', 'INT', 24, true, 3, 'Thời gian tự sửa chỉ số của mình (giờ)', '本人修改读数时限（小时）'],
+  // d4.47 (Tách điện nước – Phiên 3): bỏ meter_boundary_window_hours, reading_self_edit_hours, meter_loss_tolerance — dòng cũ còn trong sheet
+  // Settings không ai đọc (không gửi app, không hiện ở Trạng thái hệ thống), Phiên 4 xóa
   // d4.11: logo công ty trên báo cáo/PDF/Excel (tệp riêng tư trong thư mục dữ liệu; sửa bằng report.logo.set, không sửa ở đây)
   ['report_logo_file_id', 'STRING', '', false, 3, 'Tệp logo trên báo cáo (Drive)', '报表标志文件（云端硬盘）'],
   ['report_logo_rev', 'STRING', '', true, 3, 'Phiên bản logo trên báo cáo', '报表标志版本'],
@@ -116,9 +116,6 @@ var SETTINGS_DEFAULTS = [
   // d4.21: mã biểu mẫu ISO in trên từng loại PDF ({loại PDF: mã}; loại = WORK_ORDER, REPAIR, EQUIPMENT, ANNUAL_MONTH hoặc mã mẫu báo cáo).
   // Sửa ở Tài khoản → Quản trị → Mã biểu mẫu trên PDF; trống thì không in
   ['pdf_form_codes', 'JSON', {}, true, 5, 'Mã biểu mẫu in trên PDF (theo loại PDF)', 'PDF表单编号（按PDF类型）'],
-  // d4.26: ngưỡng thất thoát đồng hồ tổng – nhánh (%). d4.46 (Tách điện nước – Phiên 2): cân bằng và meter.tolerance.set đã bỏ, khóa chỉ còn
-  // giữ chỗ (không ai đọc/sửa) tới Phiên 3 gỡ cùng các khóa điện nước khác
-  ['meter_loss_tolerance', 'JSON', { ELECTRICITY: 3, WATER: 5, meters: {} }, true, 3, 'Ngưỡng thất thoát đồng hồ tổng – nhánh (%)', '总表与分表损耗允许范围（%）'],
   // d4.35: mã biểu ISO → nguồn ngày có hồ sơ cho app ISO (feed.isoEvidence); sửa ở Tài khoản → Quản trị → Kết nối app ISO
   ['iso_form_map', 'JSON', ISO_FORM_MAP_DEFAULT_, false, 1, 'Mã biểu ISO → nguồn ngày có hồ sơ (app ISO)', 'ISO表单编号 → 记录日期来源（ISO应用）'],
   // d4.35: giờ bắt đầu các ca (sổ dừng máy BM-CĐ-04-03 cột Ca); ca kéo dài tới giờ bắt đầu ca sau, ca cuối qua nửa đêm
@@ -173,14 +170,19 @@ var CODE_PATTERNS = {
 /** Vai trò cấp 2 và module chính (4.1). */
 var SUBROLES = {
   KY_THUAT: ['equipment', 'warehouse', 'maintenance', 'repairs', 'circuits'],
-  DOC_DIEN_NUOC: ['utilities'],
   HD_KD: ['contracts', 'inspections'],
   THU_KHO: ['warehouse'],
   BAO_SU_CO: ['repairs']
 };
 
-/** 15 module của RolePermissions (4.8). */
-var PERM_MODULES = ['equipment', 'maintenance', 'repairs', 'warehouse', 'utilities', 'reports', 'circuits',
+/**
+ * Vai trò cấp 2 đã gỡ (d4.47 — Tách điện nước – Phiên 3: Đọc điện nước chuyển sang app Checksheet). Dòng UserScopes còn vai trò này
+ * không cho quyền gì (userScopes_ bỏ qua); Người dùng và Trạng thái hệ thống báo để Quản trị chọn vai trò khác (Đổi cấp/vai trò ngừng dòng cũ).
+ */
+var RETIRED_SUBROLES_ = { DOC_DIEN_NUOC: 1 };
+
+/** 14 module của RolePermissions (4.8; d4.47 bỏ utilities — dòng cũ trong sheet không còn đọc). */
+var PERM_MODULES = ['equipment', 'maintenance', 'repairs', 'warehouse', 'reports', 'circuits',
   'contracts', 'inspections', 'catalog', 'users', 'notifications', 'audit', 'backup', 'system'];
 
 /** Loại hồ sơ → module quyền và sheet. qr: có cấp qr_key. */
@@ -199,7 +201,8 @@ var ENTITY_TYPES = {
   WORK_ORDER: { module: 'maintenance', sheet: 'WorkOrders', key: 'work_order_id', code: 'work_order_code', qr: true },
   REPAIR: { module: 'repairs', sheet: 'Repairs', key: 'repair_id', code: 'repair_code', qr: true },
   MATERIAL_REQUEST: { module: 'maintenance', sheet: 'MaterialRequests', key: 'request_id', code: 'request_code', qr: false, byWork: true },
-  // Đợt 3: Điện nước, Lộ điện, Báo cáo
+  // Đợt 3: Lộ điện, Báo cáo. Đồng hồ, chỉ số, sự kiện, biểu giá (module utilities): đã gỡ ở d4.47, không ai có quyền module này;
+  // giữ 4 dòng tới Phiên 4 (xóa dữ liệu thử, bỏ 5 sheet) cho Xóa sạch, sao lưu, nhật ký cũ
   METER: { module: 'utilities', sheet: 'Meters', key: 'meter_id', code: 'meter_code', qr: true },
   METER_READING: { module: 'utilities', sheet: 'MeterReadings', key: 'reading_id', code: null, qr: false },
   METER_EVENT: { module: 'utilities', sheet: 'MeterEvents', key: 'event_id', code: null, qr: false },
@@ -235,9 +238,7 @@ var COST_FIELDS = {
   Inspections: ['cost', 'currency'],
   WorkOrders: ['labor_cost', 'other_cost', 'cost_currency'],
   Repairs: ['labor_cost', 'outside_cost', 'cost_currency'],
-  MaterialUsageLines: ['manual_unit_cost', 'currency', 'inventory_cost_snapshot'],
-  // Đợt 3: biểu giá điện nước (4.5)
-  UtilityTariffs: ['unit_price', 'currency', 'tax_rate', 'detail_json']
+  MaterialUsageLines: ['manual_unit_cost', 'currency', 'inventory_cost_snapshot']
 };
 
 /** Trường không dịch tự động (2.3). Tên trường gốc (không hậu tố _vi/_zh). */
@@ -1260,23 +1261,7 @@ var SUB_MSG = {
   LAST_ADMIN: ['Phải còn ít nhất một tài khoản cấp 4 đang hoạt động', '必须保留至少一个启用的四级账号'],
   RESTRICTION_REQUIRED: ['Đạt có điều kiện cần ghi hạn chế', '有条件合格须填写限制条件'],
   GROUP_INVALID: ['Mẫu checklist này có dòng lỗi (xem các dòng cùng mẫu)', '该检查表模板有错误行（请查看同一模板的其他行）'],
-  // Đợt 3: Điện nước (3.12), Lộ điện (3.13), Báo cáo
-  METER_INACTIVE: ['Đồng hồ đã ngừng dùng', '计量表已停用'],
-  READING_BEFORE_START: ['Lúc đọc trước khi đồng hồ bắt đầu dùng', '读数时间早于表计启用时间'],
-  READING_DUPLICATE: ['Đã có chỉ số cùng lúc đọc này', '该读数时间已有读数'],
-  READING_DECREASED: ['Chỉ số nhỏ hơn lần đọc trước (hoặc lớn hơn lần sau) trong cùng giai đoạn', '读数小于同一阶段的上次读数（或大于下次读数）'],
-  EDIT_WINDOW_PASSED: ['Đã quá thời gian tự sửa chỉ số; nhờ trưởng bộ phận sửa', '已超过本人修改期限；请联系部门主管修改'],
-  SEGMENT_BOUND_FIXED: ['Số mở/chốt giai đoạn chỉ sửa giá trị, không hủy hay đổi lúc đọc', '阶段起止读数只能修改数值，不能作废或修改时间'],
-  // d4.39: dời ngày / hủy nhiều chỉ số (reading.bulk)
-  READING_VOID: ['Chỉ số đã hủy — bỏ chọn, hoặc bấm Kiểm tra lại trước', '读数已作废——请取消选择，或先点击“重新核查”'],
-  READING_FUTURE: ['Sau khi dời, lúc đọc nằm ở tương lai', '调整后读数时间在未来'],
-  READING_SAME_DAY: ['Sau khi dời, trùng ngày với một chỉ số khác của đồng hồ — chọn cả chỉ số đó hoặc dời ít ngày hơn', '调整后与该表另一读数同一天——请一并选择该读数或减少调整天数'],
-  READING_ORDER: ['Sau khi dời, thứ tự số đọc bị đảo (số sau nhỏ hơn số trước)', '调整后读数顺序颠倒（后一读数小于前一读数）'],
-  MULTIPLIER_NEEDS_EVENT: ['Đã có chỉ số: đổi hệ số bằng sự kiện Đổi hệ số', '已有读数：请通过“变更倍率”事件修改倍率'],
-  METER_LOOP: ['Đồng hồ tổng tạo vòng (A thuộc B, B thuộc A)', '总表关系形成循环'],
-  EVENT_PENDING: ['Đồng hồ đang có sự kiện chờ duyệt', '该表计有待审批事件'],
-  EVENT_CLOSING_TOO_LOW: ['Số chốt nhỏ hơn chỉ số hợp lệ đã ghi trước lúc sự kiện', '结束读数小于事件前已记录的有效读数'],
-  TARIFF_OVERLAP: ['Trùng ngày hiệu lực với biểu giá đã duyệt', '与已批准价格的生效期重叠'],
+  // Đợt 3: Lộ điện (3.13), Báo cáo (mã lỗi điện nước gỡ ở d4.47 — Tách điện nước – Phiên 3)
   CIRCUIT_LOOP: ['Tạo vòng cấp điện (đi ngược gặp lại chính nó)', '形成供电循环（反向追溯回到自身）'],
   PANEL_EQUIPMENT_AS_LOAD: ['Thiết bị đã nối với tủ: phụ tải phải trỏ tủ đó, không trỏ thiết bị', '设备已关联配电柜：负载须指向该配电柜，不能指向设备'],
   PANEL_EQUIPMENT_TAKEN: ['Thiết bị đã nối với tủ khác', '该设备已关联其他配电柜'],
@@ -2000,7 +1985,8 @@ function userPickList_() {
 /* 07_perm: ACTION_REGISTRY, RolePermissions, tính quyền (phụ lục 1.5 mục 4) */
 
 /*
- * Mỗi dòng: mã | module | cờ | ô C1 KT ĐN HĐ TK BS C3 C4 | mạng | đợt | R/W
+ * Mỗi dòng: mã | module | cờ | ô C1 KT HĐ TK BS C3 C4 | mạng | đợt | R/W
+ *  (d4.47: bỏ cột ĐN — vai trò Đọc điện nước đã gỡ cùng điện nước)
  *  - module: tên module; '*' = theo hồ sơ (tài liệu, QR, nhập/xuất, dịch); '*work' = theo work_type;
  *    'contracts|inspections' = một trong hai.
  *  - cờ: V C E A I X $ R; 'C/E' = một trong hai (thao tác quyết định); 'I+A' = cả hai; '-' = không qua RolePermissions.
@@ -2011,209 +1997,196 @@ function userPickList_() {
  */
 var ACTION_TABLE_ = [
   // 4.4.1 Thiết bị
-  'equipment.view|equipment|V|Y Y Y Y Y Y Y Y|cache|1|R',
-  'equipment.create|equipment|C|N N N N N N Y Y|net|1|W',
-  'equipment.edit|equipment|E|N N N N N N Y Y|net|1|W',
-  'equipment.archive|equipment|E|N N N N N N Y Y|net|1|W',
-  'equipment.unarchive|equipment|E|N N N N N N Y Y|net|1|W',
-  'equipment.spec.edit|equipment|E|N N N N N N Y Y|net|1|W',
+  'equipment.view|equipment|V|Y Y Y Y Y Y Y|cache|1|R',
+  'equipment.create|equipment|C|N N N N N Y Y|net|1|W',
+  'equipment.edit|equipment|E|N N N N N Y Y|net|1|W',
+  'equipment.archive|equipment|E|N N N N N Y Y|net|1|W',
+  'equipment.unarchive|equipment|E|N N N N N Y Y|net|1|W',
+  'equipment.spec.edit|equipment|E|N N N N N Y Y|net|1|W',
   // 4.4.2 Vật tư, linh kiện theo máy
-  'material.view|warehouse|V|Y Y Y Y Y Y Y Y|cache|1|R',
-  'material.create|warehouse|C|N N N N IFON N Y Y|net|1|W',
-  'material.edit|warehouse|E|N N N N IFON N Y Y|net|1|W',
-  'material.archive|warehouse|E|N N N N N N Y Y|net|1|W',
-  'part.link|equipment|E|N Y N N N N Y Y|net|1|W',
-  'part.unlink|equipment|E|N OWN N N N N Y Y|net|1|W',
-  'part.approve|equipment|A|N N N N N N NS NS|pin|1|W',
-  'part.replace|equipment|E|N ASG N N N N Y Y|offline|2|W',
+  'material.view|warehouse|V|Y Y Y Y Y Y Y|cache|1|R',
+  'material.create|warehouse|C|N N N IFON N Y Y|net|1|W',
+  'material.edit|warehouse|E|N N N IFON N Y Y|net|1|W',
+  'material.archive|warehouse|E|N N N N N Y Y|net|1|W',
+  'part.link|equipment|E|N Y N N N Y Y|net|1|W',
+  'part.unlink|equipment|E|N OWN N N N Y Y|net|1|W',
+  'part.approve|equipment|A|N N N N N NS NS|pin|1|W',
+  'part.replace|equipment|E|N ASG N N N Y Y|offline|2|W',
   // 4.4.3 Bảo trì
-  'maintenance.view|maintenance|V|Y Y Y Y Y Y Y Y|cache|2|R',
-  'maintenance.plan.edit|maintenance|C/E|N N N N N N Y Y|net|2|W',
-  'maintenance.checklist.edit|maintenance|E|N N N N N N Y Y|net|2|W',
-  'maintenance.wo.create|maintenance|C|N Y N N N N Y Y|offline|2|W',
-  'maintenance.assign|maintenance|E|N N N N N N Y Y|net|2|W',
-  'maintenance.execute|maintenance|E|N ASG N N N N Y Y|offline|2|W',
-  'maintenance.submit|maintenance|E|N ASG N N N N Y Y|offline|2|W',
-  'maintenance.accept|maintenance|A|N N N N N N NS NS|pin|2|W',
-  'maintenance.cancel|maintenance|E|N OWN N N N N Y Y|net|2|W',
+  'maintenance.view|maintenance|V|Y Y Y Y Y Y Y|cache|2|R',
+  'maintenance.plan.edit|maintenance|C/E|N N N N N Y Y|net|2|W',
+  'maintenance.checklist.edit|maintenance|E|N N N N N Y Y|net|2|W',
+  'maintenance.wo.create|maintenance|C|N Y N N N Y Y|offline|2|W',
+  'maintenance.assign|maintenance|E|N N N N N Y Y|net|2|W',
+  'maintenance.execute|maintenance|E|N ASG N N N Y Y|offline|2|W',
+  'maintenance.submit|maintenance|E|N ASG N N N Y Y|offline|2|W',
+  'maintenance.accept|maintenance|A|N N N N N NS NS|pin|2|W',
+  'maintenance.cancel|maintenance|E|N OWN N N N Y Y|net|2|W',
   // Bổ sung Đợt 2: ghi giờ chạy cho kế hoạch theo giờ (1.4 §5.2 "cần nguồn đọc giờ chạy thực tế"; 4.4.3 không có dòng riêng)
-  'maintenance.hours.record|maintenance|C|N Y N N N N Y Y|offline|2|W',
+  'maintenance.hours.record|maintenance|C|N Y N N N Y Y|offline|2|W',
   // d4.18 ("đợt" 5, ngoài đặc tả): kế hoạch cho cả nhóm máy cùng loại, sửa cả nhóm; kế hoạch năm lập – gửi – duyệt (không tự duyệt), PDF
-  'maintenance.plan.group|maintenance|C/E|N N N N N N Y Y|net|5|W',
-  'maintenance.plan.group_edit|maintenance|E|N N N N N N Y Y|net|5|W',
-  'annual_plan.save|maintenance|C/E|N N N N N N Y Y|net|5|W',
-  'annual_plan.submit|maintenance|E|N N N N N N Y Y|net|5|W',
-  'annual_plan.approve|maintenance|A|N N N N N N NS NS|pin|5|W',
-  'annual_plan.cancel|maintenance|E|N N N N N N Y Y|net|5|W',
-  'annual_plan.view|maintenance|V|Y Y Y Y Y Y Y Y|net|5|R',
-  'annual_plan.pdf|maintenance|X|IFON IFON IFON IFON IFON N Y Y|net|5|R',
+  'maintenance.plan.group|maintenance|C/E|N N N N N Y Y|net|5|W',
+  'maintenance.plan.group_edit|maintenance|E|N N N N N Y Y|net|5|W',
+  'annual_plan.save|maintenance|C/E|N N N N N Y Y|net|5|W',
+  'annual_plan.submit|maintenance|E|N N N N N Y Y|net|5|W',
+  'annual_plan.approve|maintenance|A|N N N N N NS NS|pin|5|W',
+  'annual_plan.cancel|maintenance|E|N N N N N Y Y|net|5|W',
+  'annual_plan.view|maintenance|V|Y Y Y Y Y Y Y|net|5|R',
+  'annual_plan.pdf|maintenance|X|IFON IFON IFON IFON N Y Y|net|5|R',
   // 4.4.4 Sửa chữa
-  'repair.view|repairs|V|Y Y Y Y Y Y Y Y|cache|2|R',
-  'repair.report|repairs|C|N Y Y Y Y Y Y Y|offline|2|W',
-  'repair.editReport|repairs|E|N OWN OWN OWN OWN OWN Y Y|offline|2|W',
-  'repair.assign|repairs|E|N N N N N N Y Y|net|2|W',
-  'repair.process|repairs|E|N ASG N N N N Y Y|offline|2|W',
-  'repair.submit|repairs|E|N ASG N N N N Y Y|offline|2|W',
-  'repair.accept|repairs|A|N N N N N N NS NS|pin|2|W',
-  'repair.cancel|repairs|E|N OWN OWN OWN OWN OWN Y Y|net|2|W',
-  'repair.reopen|repairs|A|N N N N N N Y Y|pin|2|W',
+  'repair.view|repairs|V|Y Y Y Y Y Y Y|cache|2|R',
+  'repair.report|repairs|C|N Y Y Y Y Y Y|offline|2|W',
+  'repair.editReport|repairs|E|N OWN OWN OWN OWN Y Y|offline|2|W',
+  'repair.assign|repairs|E|N N N N N Y Y|net|2|W',
+  'repair.process|repairs|E|N ASG N N N Y Y|offline|2|W',
+  'repair.submit|repairs|E|N ASG N N N Y Y|offline|2|W',
+  'repair.accept|repairs|A|N N N N N NS NS|pin|2|W',
+  'repair.cancel|repairs|E|N OWN OWN OWN OWN Y Y|net|2|W',
+  'repair.reopen|repairs|A|N N N N N Y Y|pin|2|W',
   // Chỉ chạy trong lô Excel "Sự cố (lịch sử)" — lô nhạy cảm, người commit duyệt (6.9.1)
-  'repair.history.import|repairs|I|N N N N N N Y Y|net|2|W',
+  'repair.history.import|repairs|I|N N N N N Y Y|net|2|W',
   // 4.4.5 Đề nghị và lượng dùng vật tư
-  'matreq.create|*work|C|N ASG N N N N Y Y|offline|2|W',
-  'matreq.submit|*work|E|N OWN N N N N Y Y|offline|2|W',
-  'matreq.approve|*work|A|N N N N N N NS NS|pin|2|W',
-  'matreq.cancel|*work|E|N OWN N N N N Y Y|net|2|W',
-  'usage.record|*work|C|N ASG N N N N Y Y|offline|2|W',
-  'usage.confirm|*work|A|N N N N N N NS NS|pin|2|W',
-  'work.cost.edit|*work|E+$|N N N N N N Y Y|net|2|W',
-  // 4.4.6 Điện nước
-  'utility.view|utilities|V|Y Y Y Y Y Y Y Y|cache|3|R',
-  'meter.edit|utilities|C/E|N N N N N N Y Y|net|3|W',
-  // d4.26: ngưỡng thất thoát tổng – nhánh (chung theo loại: chỉ cấp 4, kiểm trong thao tác; riêng từng đồng hồ tổng: C3/C4)
-  'reading.create|utilities|C|N N Y N N N Y Y|offline|3|W',
-  'reading.editOwn|utilities|E|N N OWN N N N Y Y|net|3|W',
-  'reading.editOthers|utilities|E|N N N N N N Y Y|net|3|W',
-  // Bổ sung d4.39: dời ngày / hủy nhiều chỉ số một lượt (Trưởng bộ phận, Quản trị; PIN)
-  'reading.bulk|utilities|E|N N N N N N Y Y|pin|3|W',
-  'meter.event.create|utilities|C|N Y Y N N N Y Y|net|3|W',
-  'meter.event.approve|utilities|A|N N N N N N NS NS|pin|3|W',
-  'tariff.view|utilities|$|N N IFON N N N Y Y|cache|3|R',
-  'tariff.edit|utilities|E+$|N N N N N N Y Y|net|3|W',
-  'tariff.approve|utilities|A+$|N N N N N N NS NS|pin|3|W',
+  'matreq.create|*work|C|N ASG N N N Y Y|offline|2|W',
+  'matreq.submit|*work|E|N OWN N N N Y Y|offline|2|W',
+  'matreq.approve|*work|A|N N N N N NS NS|pin|2|W',
+  'matreq.cancel|*work|E|N OWN N N N Y Y|net|2|W',
+  'usage.record|*work|C|N ASG N N N Y Y|offline|2|W',
+  'usage.confirm|*work|A|N N N N N NS NS|pin|2|W',
+  'work.cost.edit|*work|E+$|N N N N N Y Y|net|2|W',
+  // 4.4.6 Điện nước: đã gỡ (Tách điện nước – Phiên 3, d4.47) — điện nước chuyển sang app Checksheet
   // 4.4.7 Lộ điện
-  'circuit.view|circuits|V|Y Y Y Y Y Y Y Y|cache|3|R',
-  'circuit.edit|circuits|C/E|N N N N N N Y Y|net|3|W',
-  'circuit.verify|circuits|A|N N N N N N NS NS|pin|3|W',
-  'circuit.drawing.upload|circuits|C|N Y N N N N Y Y|net|3|W',
-  'circuit.drawing.approve|circuits|A|N N N N N N NS NS|pin|3|W',
+  'circuit.view|circuits|V|Y Y Y Y Y Y Y|cache|3|R',
+  'circuit.edit|circuits|C/E|N N N N N Y Y|net|3|W',
+  'circuit.verify|circuits|A|N N N N N NS NS|pin|3|W',
+  'circuit.drawing.upload|circuits|C|N Y N N N Y Y|net|3|W',
+  'circuit.drawing.approve|circuits|A|N N N N N NS NS|pin|3|W',
   // 4.4.8 Hợp đồng
-  'contract.view|contracts|V|Y Y Y Y Y Y Y Y|cache|1|R',
-  'contract.create|contracts|C|N N N Y N N Y Y|net|1|W',
-  'contract.edit|contracts|E|N N N Y N N Y Y|net|1|W',
-  'contract.editTerms|contracts|A|N N N N N N NS NS|pin|1|W',
-  'contract.archive|contracts|E|N N N N N N Y Y|net|1|W',
-  'contract.close|contracts|A|N N N N N N Y Y|pin|1|W',
-  'contract.renewal.create|contracts|C|N N N Y N N Y Y|net|1|W',
-  'contract.renewal.submit|contracts|C|N N N Y N N Y Y|net|1|W',
-  'contract.renewal.approve|contracts|A|N N N N N N NS NS|pin|1|W',
-  'contract.service.record|contracts|C/E|N Y N Y N N Y Y|offline|1|W',
-  'contract.service.accept|contracts|A|N N N N N N NS NS|pin|1|W',
+  'contract.view|contracts|V|Y Y Y Y Y Y Y|cache|1|R',
+  'contract.create|contracts|C|N N Y N N Y Y|net|1|W',
+  'contract.edit|contracts|E|N N Y N N Y Y|net|1|W',
+  'contract.editTerms|contracts|A|N N N N N NS NS|pin|1|W',
+  'contract.archive|contracts|E|N N N N N Y Y|net|1|W',
+  'contract.close|contracts|A|N N N N N Y Y|pin|1|W',
+  'contract.renewal.create|contracts|C|N N Y N N Y Y|net|1|W',
+  'contract.renewal.submit|contracts|C|N N Y N N Y Y|net|1|W',
+  'contract.renewal.approve|contracts|A|N N N N N NS NS|pin|1|W',
+  'contract.service.record|contracts|C/E|N Y Y N N Y Y|offline|1|W',
+  'contract.service.accept|contracts|A|N N N N N NS NS|pin|1|W',
   // 4.4.9 Kiểm định
-  'inspection.view|inspections|V|Y Y Y Y Y Y Y Y|cache|1|R',
-  'inspection.type.edit|inspections|E|N N N N N N Y Y|net|1|W',
-  'inspection.requirement.edit|inspections|C/E|N N N Y N N Y Y|net|1|W',
-  'inspection.submit|inspections|C|N N N Y N N Y Y|offline|1|W',
-  'inspection.approve|inspections|A|N N N N N N NS NS|pin|1|W',
-  'inspection.revoke|inspections|A|N N N N N N Y Y|pin|1|W',
-  'inspection.schedule|inspections|E|N N N Y N N Y Y|net|H|W',
+  'inspection.view|inspections|V|Y Y Y Y Y Y Y|cache|1|R',
+  'inspection.type.edit|inspections|E|N N N N N Y Y|net|1|W',
+  'inspection.requirement.edit|inspections|C/E|N N Y N N Y Y|net|1|W',
+  'inspection.submit|inspections|C|N N Y N N Y Y|offline|1|W',
+  'inspection.approve|inspections|A|N N N N N NS NS|pin|1|W',
+  'inspection.revoke|inspections|A|N N N N N Y Y|pin|1|W',
+  'inspection.schedule|inspections|E|N N Y N N Y Y|net|H|W',
   // 4.4.10 Báo cáo
-  'report.run|reports|V|Y Y Y Y Y Y Y Y|net|3|R',
-  'report.view|reports|V|Y Y Y Y Y Y Y Y|net|3|R',
-  'report.save|reports|X|IFON IFON IFON IFON IFON N Y Y|net|3|W',
-  'report.export|reports|X|IFON IFON IFON IFON IFON N Y Y|net|3|R',
-  'report.definition.edit|reports|E|N N N N N N N Y|net|3|W',
+  'report.run|reports|V|Y Y Y Y Y Y Y|net|3|R',
+  'report.view|reports|V|Y Y Y Y Y Y Y|net|3|R',
+  'report.save|reports|X|IFON IFON IFON IFON N Y Y|net|3|W',
+  'report.export|reports|X|IFON IFON IFON IFON N Y Y|net|3|R',
+  'report.definition.edit|reports|E|N N N N N N Y|net|3|W',
   // Bổ sung d4.11: logo công ty trên báo cáo (C4 tải lên/gỡ, có PIN; ai xem được báo cáo thì lấy được logo cho bản xem trước/Excel)
-  'report.logo.set|reports|E|N N N N N N N Y|pin|3|W',
-  'report.logo.get|reports|V|Y Y Y Y Y Y Y Y|net|3|R',
+  'report.logo.set|reports|E|N N N N N N Y|pin|3|W',
+  'report.logo.get|reports|V|Y Y Y Y Y Y Y|net|3|R',
   // 4.4.11 Nhập/xuất, QR
-  'import.template|*|I|N MC MC MC MC N Y Y|net|1|R',
-  'import.preview|*|I|N MC MC MC MC N Y Y|net|1|W',
-  'import.errors|*|I|N MC MC MC MC N Y Y|net|1|R',
-  'import.submit|*|I|N MC MC MC MC N Y Y|net|1|W',
-  'import.commit|*|I+A|N N N N N N Y Y|pin|1|W',
-  'import.cancel|*|I|N OWN OWN OWN OWN N Y Y|net|1|W',
-  'export.xlsx|*|X|IFON IFON IFON IFON IFON N Y Y|net|1|R',
-  'export.pdf|*|X|IFON IFON IFON IFON IFON N Y Y|net|3|R',
-  'qr.resolve|*|V|Y Y Y Y Y Y Y Y|cache|1|R',
-  'qr.view|*|V|Y Y Y Y Y Y Y Y|cache|1|R',
-  'qr.print|*|V|N MC MC MC MC N Y Y|net|1|R',
+  'import.template|*|I|N MC MC MC N Y Y|net|1|R',
+  'import.preview|*|I|N MC MC MC N Y Y|net|1|W',
+  'import.errors|*|I|N MC MC MC N Y Y|net|1|R',
+  'import.submit|*|I|N MC MC MC N Y Y|net|1|W',
+  'import.commit|*|I+A|N N N N N Y Y|pin|1|W',
+  'import.cancel|*|I|N OWN OWN OWN N Y Y|net|1|W',
+  'export.xlsx|*|X|IFON IFON IFON IFON N Y Y|net|1|R',
+  'export.pdf|*|X|IFON IFON IFON IFON N Y Y|net|3|R',
+  'qr.resolve|*|V|Y Y Y Y Y Y Y|cache|1|R',
+  'qr.view|*|V|Y Y Y Y Y Y Y|cache|1|R',
+  'qr.print|*|V|N MC MC MC N Y Y|net|1|R',
   // 4.4.12 Tài liệu và ảnh
-  'doc.view|*|V|Y Y Y Y Y Y Y Y|cache|1|R',
-  'doc.thumbs|*|V|Y Y Y Y Y Y Y Y|net|1|R',
-  'doc.download|*|V|Y Y Y Y Y Y Y Y|net|1|R',
-  'doc.upload|*|C|N SPEC SPEC MC IFON OWN Y Y|offline|1|W',
-  'doc.setPrivate|*|E|N OWN OWN OWN OWN OWN Y Y|net|1|W',
-  'doc.archive|*|E|N OWN OWN OWN OWN OWN Y Y|net|1|W',
+  'doc.view|*|V|Y Y Y Y Y Y Y|cache|1|R',
+  'doc.thumbs|*|V|Y Y Y Y Y Y Y|net|1|R',
+  'doc.download|*|V|Y Y Y Y Y Y Y|net|1|R',
+  'doc.upload|*|C|N SPEC MC IFON OWN Y Y|offline|1|W',
+  'doc.setPrivate|*|E|N OWN OWN OWN OWN Y Y|net|1|W',
+  'doc.archive|*|E|N OWN OWN OWN OWN Y Y|net|1|W',
   // 4.4.13 Danh mục chung
-  'catalog.view|catalog|V|Y Y Y Y Y Y Y Y|cache|1|R',
-  'location.edit|catalog|E|N N N N N N N Y|net|1|W',
-  'vendor.edit|catalog|C/E|N N N Y N N Y Y|net|1|W',
-  'lookup.edit|catalog|E|N N N N N N Y Y|net|1|W',
-  'glossary.edit|catalog|E|N N N N N N Y Y|net|1|W',
+  'catalog.view|catalog|V|Y Y Y Y Y Y Y|cache|1|R',
+  'location.edit|catalog|E|N N N N N N Y|net|1|W',
+  'vendor.edit|catalog|C/E|N N Y N N Y Y|net|1|W',
+  'lookup.edit|catalog|E|N N N N N Y Y|net|1|W',
+  'glossary.edit|catalog|E|N N N N N Y Y|net|1|W',
   // 4.4.14 Tài khoản và người dùng
-  'auth.login|-|-|Y Y Y Y Y Y Y Y|public|1|R',
-  'auth.reauth|-|-|Y Y Y Y Y Y Y Y|session|1|R',
-  'auth.logout|-|-|Y Y Y Y Y Y Y Y|session|1|R',
-  'account.view|-|-|Y Y Y Y Y Y Y Y|session|1|R',
-  'pin.change|-|-|Y Y Y Y Y Y Y Y|session|1|R',
-  'session.listOwn|-|-|Y Y Y Y Y Y Y Y|session|1|R',
-  'session.revokeOwn|-|-|Y Y Y Y Y Y Y Y|session|1|R',
-  'auth.logoutAll|-|-|Y Y Y Y Y Y Y Y|pin|1|R',
-  'user.pickList|-|-|N N N Y N N Y Y|net|1|R',
-  'user.view|users|V|N N N N N N Y Y|net|1|R',
-  'user.create|users|C|N N N N N N N Y|pin|1|W',
-  'user.setRole|users|E|N N N N N N N Y|pin|1|W',
-  'user.lock|users|E|N N N N N N N Y|pin|1|W',
-  'user.unlock|users|E|N N N N N N N Y|pin|1|W',
-  'user.resetPin|users|E|N N N N N N N Y|pin|1|W',
-  'user.revokeSessions|users|E|N N N N N N N Y|pin|1|W',
+  'auth.login|-|-|Y Y Y Y Y Y Y|public|1|R',
+  'auth.reauth|-|-|Y Y Y Y Y Y Y|session|1|R',
+  'auth.logout|-|-|Y Y Y Y Y Y Y|session|1|R',
+  'account.view|-|-|Y Y Y Y Y Y Y|session|1|R',
+  'pin.change|-|-|Y Y Y Y Y Y Y|session|1|R',
+  'session.listOwn|-|-|Y Y Y Y Y Y Y|session|1|R',
+  'session.revokeOwn|-|-|Y Y Y Y Y Y Y|session|1|R',
+  'auth.logoutAll|-|-|Y Y Y Y Y Y Y|pin|1|R',
+  'user.pickList|-|-|N N Y N N Y Y|net|1|R',
+  'user.view|users|V|N N N N N Y Y|net|1|R',
+  'user.create|users|C|N N N N N N Y|pin|1|W',
+  'user.setRole|users|E|N N N N N N Y|pin|1|W',
+  'user.lock|users|E|N N N N N N Y|pin|1|W',
+  'user.unlock|users|E|N N N N N N Y|pin|1|W',
+  'user.resetPin|users|E|N N N N N N Y|pin|1|W',
+  'user.revokeSessions|users|E|N N N N N N Y|pin|1|W',
   // 4.4.15 Nhắc hạn và Gmail
-  'alert.view|contracts|inspections|V|Y Y Y Y Y Y Y Y|cache|1|R',
-  'alert.acknowledge|contracts|inspections|E|N N N Y N N Y Y|net|1|W',
-  'notify.log.view|notifications|V|N N N N N N Y Y|net|1|R',
-  'notify.recipient.edit|notifications|E|N N N N N N N Y|pin|1|W',
-  'notify.settings.edit|notifications|E|N N N N N N N Y|pin|1|W',
-  'notify.resend|notifications|E|N N N N N N N Y|pin|1|W',
+  'alert.view|contracts|inspections|V|Y Y Y Y Y Y Y|cache|1|R',
+  'alert.acknowledge|contracts|inspections|E|N N Y N N Y Y|net|1|W',
+  'notify.log.view|notifications|V|N N N N N Y Y|net|1|R',
+  'notify.recipient.edit|notifications|E|N N N N N N Y|pin|1|W',
+  'notify.settings.edit|notifications|E|N N N N N N Y|pin|1|W',
+  'notify.resend|notifications|E|N N N N N N Y|pin|1|W',
   // 4.4.16 Nhật ký, sao lưu, cấu hình, xóa sạch
-  'audit.own|-|-|Y Y Y Y Y Y Y Y|cache|1|R',
-  'audit.view|audit|V|N N N N N N Y Y|net|1|R',
-  'audit.auth|audit|V|N N N N N N N Y|pin|1|R',
-  'backup.view|backup|V|N N N N N N N Y|net|1|R',
-  'backup.run|backup|E|N N N N N N N Y|pin|1|W',
+  'audit.own|-|-|Y Y Y Y Y Y Y|cache|1|R',
+  'audit.view|audit|V|N N N N N Y Y|net|1|R',
+  'audit.auth|audit|V|N N N N N N Y|pin|1|R',
+  'backup.view|backup|V|N N N N N N Y|net|1|R',
+  'backup.run|backup|E|N N N N N N Y|pin|1|W',
   // d4.27: lưu trữ theo năm (chuyển dữ liệu phát sinh cũ sang tệp lưu trữ; Quản trị, PIN khi bắt đầu)
-  'archive.view|backup|V|N N N N N N N Y|net|4|R',
-  'archive.start|backup|E|N N N N N N N Y|pin|4|W',
-  'archive.step|backup|E|N N N N N N N Y|net|4|R',
-  'settings.edit|system|E|N N N N N N N Y|pin|1|W',
-  'permission.view|system|V|N N N N N N N Y|pin|1|R',
-  'permission.edit|system|E|N N N N N N N Y|pin|1|W',
+  'archive.view|backup|V|N N N N N N Y|net|4|R',
+  'archive.start|backup|E|N N N N N N Y|pin|4|W',
+  'archive.step|backup|E|N N N N N N Y|net|4|R',
+  'settings.edit|system|E|N N N N N N Y|pin|1|W',
+  'permission.view|system|V|N N N N N N Y|pin|1|R',
+  'permission.edit|system|E|N N N N N N Y|pin|1|W',
   // Bổ sung kỹ thuật: màn Trạng thái hệ thống đọc healthCheck + Settings (5.2)
-  'system.status|system|V|N N N N N N N Y|net|1|R',
-  'system.reset.preview|system|R|N N N N N N N OWNER|pin|4|R',
-  'system.reset.request|system|R|N N N N N N N OWNER|pin|4|W',
-  'system.reset.status|system|R|N N N N N N N OWNER|pin|4|R',
-  'system.reset.resume|system|R|N N N N N N N OWNER|pin|4|W',
-  'system.restore.preview|system|R|N N N N N N N OWNER|pin|H|R',
-  'system.restore.request|system|R|N N N N N N N OWNER|pin|H|W',
+  'system.status|system|V|N N N N N N Y|net|1|R',
+  'system.reset.preview|system|R|N N N N N N OWNER|pin|4|R',
+  'system.reset.request|system|R|N N N N N N OWNER|pin|4|W',
+  'system.reset.status|system|R|N N N N N N OWNER|pin|4|R',
+  'system.reset.resume|system|R|N N N N N N OWNER|pin|4|W',
+  'system.restore.preview|system|R|N N N N N N OWNER|pin|H|R',
+  'system.restore.request|system|R|N N N N N N OWNER|pin|H|W',
   // 4.4.17 Hệ thống, đồng bộ, dịch
-  'system.health|-|-|Y Y Y Y Y Y Y Y|public|1|R',
-  'system.getPublicState|-|-|Y Y Y Y Y Y Y Y|public|1|R',
+  'system.health|-|-|Y Y Y Y Y Y Y|public|1|R',
+  'system.getPublicState|-|-|Y Y Y Y Y Y Y|public|1|R',
   // Bổ sung d4.12: app Checksheet lấy danh sách thiết bị (không phiên, khóa bằng mã kết nối FEED_KEY_CS)
-  'feed.equipment|-|-|Y Y Y Y Y Y Y Y|public|1|R',
+  'feed.equipment|-|-|Y Y Y Y Y Y Y|public|1|R',
   // Bổ sung d4.35: app ISO lấy "ngày có hồ sơ" theo mã biểu (không phiên, khóa bằng mã kết nối FEED_KEY_ISO); Quản trị xem trước bảng ánh xạ
-  'feed.isoEvidence|-|-|Y Y Y Y Y Y Y Y|public|1|R',
-  'iso.feed.preview|system|V|N N N N N N N Y|net|1|R',
+  'feed.isoEvidence|-|-|Y Y Y Y Y Y Y|public|1|R',
+  'iso.feed.preview|system|V|N N N N N N Y|net|1|R',
   // Bổ sung d4.36: ảnh nền màn đăng nhập / trang chủ — mọi người đã đăng nhập lấy ảnh; Quản trị thay (PIN)
-  'bg.get|-|-|Y Y Y Y Y Y Y Y|session|1|R',
-  'bg.set|system|E|N N N N N N N Y|pin|1|W',
-  'sync.bootstrap|-|-|Y Y Y Y Y Y Y Y|session|1|R',
-  'sync.changes|-|-|Y Y Y Y Y Y Y Y|session|1|R',
-  'sync.push|-|-|Y Y Y Y Y Y Y Y|session|1|R',
-  'sync.getOperationStatus|-|-|Y Y Y Y Y Y Y Y|session|1|R',
-  'i18n.suggest|*|C/E|N REC REC REC REC REC REC REC|net|1|R',
-  'i18n.retranslate|*|E|N REC REC REC REC REC REC REC|net|1|W',
-  'i18n.machineTranslate|-|-|N N N N N N N N|internal|1|W',
+  'bg.get|-|-|Y Y Y Y Y Y Y|session|1|R',
+  'bg.set|system|E|N N N N N N Y|pin|1|W',
+  'sync.bootstrap|-|-|Y Y Y Y Y Y Y|session|1|R',
+  'sync.changes|-|-|Y Y Y Y Y Y Y|session|1|R',
+  'sync.push|-|-|Y Y Y Y Y Y Y|session|1|R',
+  'sync.getOperationStatus|-|-|Y Y Y Y Y Y Y|session|1|R',
+  'i18n.suggest|*|C/E|N REC REC REC REC REC REC|net|1|R',
+  'i18n.retranslate|*|E|N REC REC REC REC REC REC|net|1|W',
+  'i18n.machineTranslate|-|-|N N N N N N N|internal|1|W',
   // PoC (chỉ môi trường THỬ, gỡ sau PoC)
-  'poc.vectors|-|-|Y Y Y Y Y Y Y Y|session|POC|R',
-  'poc.echo|-|-|Y Y Y Y Y Y Y Y|session|POC|R',
-  'poc.sleep|-|-|Y Y Y Y Y Y Y Y|session|POC|W',
-  'poc.stats|-|-|Y Y Y Y Y Y Y Y|session|POC|R',
-  'poc.mail|-|-|N N N N N N N Y|session|POC|R',
-  'poc.translate|-|-|N N N N N N N Y|session|POC|R',
-  'poc.makeTestFiles|-|-|N N N N N N N Y|session|POC|R',
-  'poc.driveChecks|-|-|N N N N N N N Y|session|POC|R',
-  'poc.triggers|-|-|N N N N N N N Y|session|POC|R'
+  'poc.vectors|-|-|Y Y Y Y Y Y Y|session|POC|R',
+  'poc.echo|-|-|Y Y Y Y Y Y Y|session|POC|R',
+  'poc.sleep|-|-|Y Y Y Y Y Y Y|session|POC|W',
+  'poc.stats|-|-|Y Y Y Y Y Y Y|session|POC|R',
+  'poc.mail|-|-|N N N N N N Y|session|POC|R',
+  'poc.translate|-|-|N N N N N N Y|session|POC|R',
+  'poc.makeTestFiles|-|-|N N N N N N Y|session|POC|R',
+  'poc.driveChecks|-|-|N N N N N N Y|session|POC|R',
+  'poc.triggers|-|-|N N N N N N Y|session|POC|R'
 ];
 
 var ACTION_REGISTRY = (function () {
@@ -2240,7 +2213,7 @@ var ACTION_REGISTRY = (function () {
 
 var FLAG_COL_ = { V: 'can_view', C: 'can_create', E: 'can_edit', A: 'can_approve', I: 'can_import', X: 'can_export', $: 'can_view_cost', R: 'can_reset_system' };
 
-var BUSINESS_MODULES_ = ['equipment', 'maintenance', 'repairs', 'warehouse', 'utilities', 'reports', 'circuits', 'contracts', 'inspections', 'catalog'];
+var BUSINESS_MODULES_ = ['equipment', 'maintenance', 'repairs', 'warehouse', 'reports', 'circuits', 'contracts', 'inspections', 'catalog'];
 
 /** Ma trận mặc định 4.8: [C1, C2, C3, C4] */
 var ROLE_DEFAULTS_ = {
@@ -2248,7 +2221,6 @@ var ROLE_DEFAULTS_ = {
   warehouse: ['V', 'VI', 'VCEAIX$', 'VCEAIX$'],
   maintenance: ['V', 'VCEI', 'VCEAIX$', 'VCEAIX$'],
   repairs: ['V', 'VCEI', 'VCEAIX$', 'VCEAIX$'],
-  utilities: ['V', 'VCEI', 'VCEAIX$', 'VCEAIX$'],
   circuits: ['V', 'VCI', 'VCEAIX', 'VCEAIX'],
   contracts: ['V', 'VCEI$', 'VCEAIX$', 'VCEAIX$'],
   inspections: ['V', 'VCEI$', 'VCEAIX$', 'VCEAIX$'],
@@ -2335,7 +2307,7 @@ function ctxSubroles_(ctx) {
   return ctx.subroles;
 }
 
-var CELL_INDEX_ = { 1: 0, KY_THUAT: 1, DOC_DIEN_NUOC: 2, HD_KD: 3, THU_KHO: 4, BAO_SU_CO: 5, 3: 6, 4: 7 };
+var CELL_INDEX_ = { 1: 0, KY_THUAT: 1, HD_KD: 2, THU_KHO: 3, BAO_SU_CO: 4, 3: 5, 4: 6 };
 
 /** Ô của một action với người dùng: {allowed, conds[], ns} — bước 5 (4.2) */
 function evalCells_(ctx, def, module) {
@@ -3008,21 +2980,10 @@ var HANDLERS_ = {
   'usage.confirm': function (ctx) { return usageConfirm_(ctx); },
   'work.cost.edit': function (ctx) { return workCostEdit_(ctx); },
   'part.replace': function (ctx) { return partReplace_(ctx); },
-  // Đợt 3: Điện nước, Lộ điện, Báo cáo
-  'utility.view': function (ctx) { return utilityView_(ctx); },
-  'meter.edit': function (ctx) { return meterEdit_(ctx); },
+  // Đợt 3: Lộ điện, Báo cáo (Điện nước gỡ ở d4.47 — Tách điện nước – Phiên 3); Lưu trữ theo năm (d4.27)
   'archive.view': function (ctx) { return archiveView_(ctx); },
   'archive.start': function (ctx) { return archiveStart_(ctx); },
   'archive.step': function (ctx) { return archiveStep_(ctx); },
-  'reading.create': function (ctx) { return readingCreate_(ctx); },
-  'reading.editOwn': function (ctx) { return readingEditOwn_(ctx); },
-  'reading.editOthers': function (ctx) { return readingEditOthers_(ctx); },
-  'reading.bulk': function (ctx) { return readingBulk_(ctx); },
-  'meter.event.create': function (ctx) { return meterEventCreate_(ctx); },
-  'meter.event.approve': function (ctx) { return meterEventApprove_(ctx); },
-  'tariff.view': function (ctx) { return tariffView_(ctx); },
-  'tariff.edit': function (ctx) { return tariffEdit_(ctx); },
-  'tariff.approve': function (ctx) { return tariffApprove_(ctx); },
   'circuit.view': function (ctx) { return circuitView_(ctx); },
   'circuit.edit': function (ctx) { return circuitEdit_(ctx); },
   'circuit.verify': function (ctx) { return circuitVerify_(ctx); },
@@ -4126,7 +4087,6 @@ function docUploadCondOk_(ctx, auth, module, kind, entity, entityType) {
       return (module === 'equipment' || module === 'circuits') &&
         ['PHOTO_EQUIPMENT', 'PHOTO_SITE', 'MANUAL', 'DRAWING', 'OTHER'].indexOf(kind) >= 0;
     }
-    if (c === 'SPEC:DOC_DIEN_NUOC') return module === 'utilities' && kind === 'PHOTO_METER';
     // "của mình" = phiếu mình báo, còn ở trạng thái cho sửa (Mới báo) — 4.3
     if (c === 'OWN:BAO_SU_CO') return module === 'repairs' && !!entity && entity.reported_by === ctx.user.user_id && entity.status === 'REPORTED';
     return false;
@@ -4466,13 +4426,8 @@ var SYNC_ENTITIES_ = [
   { type: 'MATERIAL_REQUEST', sheet: 'MaterialRequests', action: null, module: '*work', dot: 2 },
   { type: 'MATERIAL_REQUEST_LINE', sheet: 'MaterialRequestLines', action: null, module: '*work', dot: 2 },
   { type: 'MATERIAL_USAGE', sheet: 'MaterialUsageLines', action: null, module: '*work', dot: 2 },
-  // Đợt 3. Chỉ số: chỉ gửi 45 ngày gần nhất + lần hợp lệ mới nhất của mỗi đồng hồ (form ghi chỉ số ngoại tuyến cần số trước);
-  // tổng hợp kỳ, báo cáo tính ở máy chủ. Biểu giá chỉ người có quyền giá (tariff.view).
-  { type: 'METER', sheet: 'Meters', action: 'utility.view', module: 'utilities', qr: true, dot: 3 },
-  { type: 'METER_SEGMENT', sheet: 'MeterSegments', action: 'utility.view', module: 'utilities', dot: 3 },
-  { type: 'METER_READING', sheet: 'MeterReadings', action: 'utility.view', module: 'utilities', dot: 3, recentDays: 45 },
-  { type: 'METER_EVENT', sheet: 'MeterEvents', action: 'utility.view', module: 'utilities', dot: 3 },
-  { type: 'TARIFF', sheet: 'UtilityTariffs', action: 'tariff.view', module: 'utilities', dot: 3 },
+  // Đợt 3: Lộ điện, Báo cáo. Đồng hồ, giai đoạn, chỉ số, sự kiện, biểu giá đã gỡ ở d4.47 (Tách điện nước – Phiên 3): máy chủ không gửi
+  // nữa, app tự xóa bản ghi cũ trên máy (js/sync.js RETIRED_TYPES)
   { type: 'PANEL', sheet: 'Panels', action: 'circuit.view', module: 'circuits', qr: true, dot: 3 },
   { type: 'CIRCUIT', sheet: 'Circuits', action: 'circuit.view', module: 'circuits', qr: true, dot: 3 },
   { type: 'CIRCUIT_LOAD', sheet: 'CircuitLoads', action: 'circuit.view', module: 'circuits', dot: 3 },
@@ -4481,19 +4436,6 @@ var SYNC_ENTITIES_ = [
   // d4.18: kế hoạch năm (trạng thái, người lập/duyệt); bản chụp lịch tải riêng bằng annual_plan.view
   { type: 'ANNUAL_PLAN', sheet: 'AnnualPlans', action: 'maintenance.view', module: 'maintenance', dot: 5 }
 ];
-
-/** Lần đọc hợp lệ mới nhất của mỗi đồng hồ (reading_id) — giữ trên máy kể cả khi cũ hơn cửa sổ đồng bộ */
-function latestReadingIds_(rows) {
-  var best = {};
-  (rows || readRows_('MeterReadings')).forEach(function (r) {
-    if (r.archived_at || r.status !== 'VALID') return;
-    var b = best[r.meter_id];
-    if (!b || String(r.measured_at) > String(b.measured_at)) best[r.meter_id] = r;
-  });
-  var out = {};
-  Object.keys(best).forEach(function (k) { out[best[k].reading_id] = true; });
-  return out;
-}
 
 /** Action xem theo module của phiếu (WORK_ORDER → maintenance.view, REPAIR → repair.view) */
 var WORK_VIEW_ACTION_ = { maintenance: 'maintenance.view', repairs: 'repair.view' };
@@ -4526,13 +4468,6 @@ function syncProject_(ctx, ent, row, qm, costCache) {
     if (!(('alert:' + am) in costCache)) costCache['alert:' + am] = can_(ctx, 'alert.view', { module: am });
     if (!costCache['alert:' + am]) return null;
     return projectRow_(ctx, row, ent.sheet);
-  }
-  if (ent.recentDays) {
-    if (!('__recentFrom' in costCache)) costCache.__recentFrom = isoVN_(new Date(now_().getTime() - ent.recentDays * 86400000));
-    if (String(row.measured_at) < costCache.__recentFrom) {
-      if (!costCache.__latestReadings) costCache.__latestReadings = latestReadingIds_(costCache.__readingRows);
-      if (!costCache.__latestReadings[row.reading_id]) return null;
-    }
   }
   if (ent.type === 'REPORT_RUN' && !reportRunVisible_(ctx, row, costCache)) return null;
   if (ent.type === 'REPORT_DEFINITION' && !reportDefVisible_(ctx, row)) return null;
@@ -4576,7 +4511,6 @@ function syncBootstrap_(ctx) {
     // Hết giờ trước khi đọc bảng kế tiếp: trang sau đọc tiếp từ bảng này
     if (count && Date.now() - t0 > budget) { next = ei + ':0'; break; }
     var rows = tc.rows(ent.sheet);
-    if (ent.recentDays) costCache.__readingRows = rows;
     var key = sheetSchema_(ent.sheet).key;
     if (off && anchor && !(rows[off] && rows[off][key] === anchor)) {
       off = 0;
@@ -4637,7 +4571,6 @@ function syncChanges_(ctx) {
     if (ent.qr && !qm) { qm = {}; tc.rows('QrRegistry').forEach(function (q) { qm[q.entity_id] = q.qr_key; }); }
     var key = sheetSchema_(ent.sheet).key;
     var rows = tc.rows(ent.sheet);
-    if (ent.recentDays) costCache.__readingRows = rows;
     rows.forEach(function (r) {
       if (!(Number(r.sync_revision || 0) > cursor)) return;
       var o = r.archived_at ? null : syncProject_(ctx, ent, r, qm || {}, costCache);
@@ -4712,8 +4645,16 @@ function syncOpStatus_(ctx) {
 var VIEW_ACTION_BY_MODULE_ = {
   equipment: 'equipment.view', warehouse: 'material.view', contracts: 'contract.view', inspections: 'inspection.view',
   maintenance: 'maintenance.view', repairs: 'repair.view',
-  utilities: 'utility.view', circuits: 'circuit.view', reports: 'report.view'
+  // d4.47 (Tách điện nước – Phiên 3): bỏ utilities — tem đồng hồ cũ (QrRegistry METER, còn tới Phiên 4) tra ra "không có hoặc không có quyền"
+  circuits: 'circuit.view', reports: 'report.view'
 };
+
+/** Người dùng xem được hồ sơ của dòng QrRegistry (loại hồ sơ còn dùng, có quyền xem module) */
+function qrRowVisible_(ctx, r) {
+  var et = ENTITY_TYPES[r.entity_type];
+  var va = et ? VIEW_ACTION_BY_MODULE_[et.module] : null;
+  return !!va && can_(ctx, va, { module: et.module });
+}
 
 /**
  * qr.resolve {qr_key} hoặc {code}. Client đã lọc chuỗi lạ (qr.foreign).
@@ -4728,7 +4669,7 @@ function qrResolve_(ctx) {
   } else if (p.code) {
     var code = trimStr_(p.code).toUpperCase();
     var cands = findAll_('QrRegistry', 'code', code);
-    row = cands.filter(function (r) { return can_(ctx, VIEW_ACTION_BY_MODULE_[ENTITY_TYPES[r.entity_type].module], { module: ENTITY_TYPES[r.entity_type].module }); })[0] || null;
+    row = cands.filter(function (r) { return qrRowVisible_(ctx, r); })[0] || null;
   } else {
     throw validationError_([fieldError_('qr_key', 'REQUIRED')]);
   }
@@ -4759,7 +4700,7 @@ function qrResolve_(ctx) {
  * qr.print {entity_type, ids}: dữ liệu tem (mã, tên, khu vực, qr_key) cho hồ sơ người in được xem; ghi AuditLogs số tem.
  * Tem không có logo, không giá, không PIN/token (6.5.2). Cần mạng (4.4.11).
  */
-var PRINTABLE_ = { EQUIPMENT: 1, MATERIAL: 1, INSPECTION_REQUIREMENT: 1, CONTRACT: 1, MAINTENANCE_PLAN: 1, WORK_ORDER: 1, REPAIR: 1, METER: 1, PANEL: 1, CIRCUIT: 1 };
+var PRINTABLE_ = { EQUIPMENT: 1, MATERIAL: 1, INSPECTION_REQUIREMENT: 1, CONTRACT: 1, MAINTENANCE_PLAN: 1, WORK_ORDER: 1, REPAIR: 1, PANEL: 1, CIRCUIT: 1 };
 function qrPrint_(ctx) {
   var p = ctx.req.payload || {};
   var et = ENTITY_TYPES[p.entity_type];
@@ -4786,8 +4727,8 @@ function qrPrint_(ctx) {
       it.equipment_code = e.equipment_code || '';
     });
   }
-  // Đồng hồ, tủ, lộ: dòng dưới tem là mã khu vực (lộ: mã tủ)
-  if ((p.entity_type === 'METER' || p.entity_type === 'PANEL' || p.entity_type === 'CIRCUIT') && items.length) {
+  // Tủ, lộ: dòng dưới tem là mã khu vực (lộ: mã tủ)
+  if ((p.entity_type === 'PANEL' || p.entity_type === 'CIRCUIT') && items.length) {
     var locs2 = {};
     readRows_('Locations').forEach(function (l) { locs2[l.location_id] = l.location_code; });
     var pans = {};
@@ -6878,6 +6819,8 @@ function projectUser_(ctx, u, scopesByUser, sessionsByUser) {
   var o = {
     user_id: u.user_id, employee_code: u.employee_code, display_name: u.display_name, role_level: Number(u.role_level),
     subroles: (scopesByUser[u.user_id] || []).slice(), active: !!u.active, is_system_owner: !!u.is_system_owner,
+    // d4.47: vai trò cấp 2 đã gỡ (Đọc điện nước) còn trên tài khoản — app báo để Quản trị chọn vai trò khác
+    retired_subroles: Number(u.role_level) === 2 && scopesByUser.__retired ? (scopesByUser.__retired[u.user_id] || []).slice() : [],
     pin_locked: !!(lu && lu.getTime() > t), locked_until: lu && lu.getTime() > t ? u.locked_until : '',
     must_change_pin: !!u.must_change_pin, temp_pin_expires_at: u.must_change_pin ? u.temp_pin_expires_at : '',
     record_version: u.record_version || 1, created_at: u.created_at, updated_at: u.updated_at
@@ -6892,13 +6835,24 @@ function projectUser_(ctx, u, scopesByUser, sessionsByUser) {
 }
 
 function activeSubroles_() {
-  var m = {};
+  var m = {}, old = {};
   readRows_('UserScopes').forEach(function (s) {
-    if (!s.active || !SUBROLES[s.subrole] || s.location_id || s.module) return;
-    (m[s.user_id] = m[s.user_id] || []);
-    if (m[s.user_id].indexOf(s.subrole) < 0) m[s.user_id].push(s.subrole);
+    if (!s.active || s.location_id || s.module) return;
+    var t = SUBROLES[s.subrole] ? m : RETIRED_SUBROLES_[s.subrole] ? old : null;
+    if (!t) return;
+    (t[s.user_id] = t[s.user_id] || []);
+    if (t[s.user_id].indexOf(s.subrole) < 0) t[s.user_id].push(s.subrole);
   });
+  // Không đếm là một người dùng (khóa bắt đầu bằng __)
+  Object.defineProperty(m, '__retired', { value: old, enumerable: false });
   return m;
+}
+
+/** Mã nhân viên (đang hoạt động, cấp 2) còn vai trò đã gỡ — healthCheck (d4.47) */
+function retiredSubroleUsers_() {
+  var old = activeSubroles_().__retired || {};
+  return readRows_('Users').filter(function (u) { return u.active && Number(u.role_level) === 2 && old[u.user_id]; })
+    .map(function (u) { return u.employee_code; }).sort();
 }
 
 function userView_(ctx) {
@@ -8068,7 +8022,7 @@ function auditAuth_(ctx) {
 /* ---------------- Cấu hình ---------------- */
 
 /** Khóa không sửa trong app: mốc A7 cố định, kho làm sau, khóa của đợt sau */
-var SETTINGS_READONLY_ = { email_stages: 1, overdue_repeat_days: 1, lead_days: 1, warehouse_connected: 1, report_logo_file_id: 1, report_logo_rev: 1, meter_loss_tolerance: 1,
+var SETTINGS_READONLY_ = { email_stages: 1, overdue_repeat_days: 1, lead_days: 1, warehouse_connected: 1, report_logo_file_id: 1, report_logo_rev: 1,
   bg_login_file_id: 1, bg_login_rev: 1, bg_home_file_id: 1, bg_home_rev: 1 };
 var SETTINGS_BOUNDS_ = {
   session_days: [1, 90], session_warn_days: [0, 30], change_pin_session_minutes: [5, 60], reauth_window_minutes: [1, 30], temp_pin_hours: [1, 168],
@@ -8078,8 +8032,7 @@ var SETTINGS_BOUNDS_ = {
   offline_probe_seconds: [3, 30], mt_chunk_chars: [200, 5000], mt_max_fields_per_request: [1, 100], mt_sync_budget_seconds: [1, 20], mt_daily_budget: [0, 100000],
   email_hour: [0, 23], email_max_attempts: [1, 10], client_timeout_seconds: [10, 60], client_long_timeout_seconds: [20, 300], list_page_size: [10, 200],
   sync_page_size: [100, 2000], doc_max_bytes: [1048576, 52428800], doc_mobile_upload_max_bytes: [1048576, 52428800], offline_files_max_mb: [10, 2000],
-  photo_max_edge_px: [640, 4096], photo_jpeg_quality: [0.5, 0.95], photo_thumb_edge_px: [120, 1024], backup_hour: [0, 23], backup_keep_count: [2, 52],
-  meter_boundary_window_hours: [1, 24], reading_self_edit_hours: [1, 168]
+  photo_max_edge_px: [640, 4096], photo_jpeg_quality: [0.5, 0.95], photo_thumb_edge_px: [120, 1024], backup_hour: [0, 23], backup_keep_count: [2, 52]
 };
 var SETTINGS_ENUMS_ = {
   backup_weekday: ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'],
@@ -8334,6 +8287,9 @@ function healthRows_() {
   // Tệp ảnh trên Drive bị xóa tay → app tự về ảnh mặc định; dòng này báo để Quản trị chọn lại
   var bgL = bgHealthText_('LOGIN'), bgH = bgHealthText_('HOME'), bgLost = /mất/.test(bgL + bgH);
   add('bg', !bgLost, 'Đăng nhập: ' + bgL + ' · Trang chủ: ' + bgH, bgLost ? 'Chọn lại ảnh ở Tài khoản → Quản trị → Ảnh nền đăng nhập, trang chủ' : '');
+  // d4.47 (Tách điện nước – Phiên 3): tài khoản còn vai trò Đọc điện nước (đã gỡ) — không còn quyền gì theo vai trò đó, Quản trị chọn vai trò khác
+  var retired = retiredSubroleUsers_();
+  add('retired_subrole', !retired.length, retired.length, retired.length ? retired.slice(0, 20).join(', ') + ' — Tài khoản → Quản trị → Người dùng và PIN tạm → Đổi cấp/vai trò' : '');
   var over = permissionMatrix_().filter(function (r) { return r.over_ceiling || r.missing; });
   add('permissions_ceiling', !over.length, over.length, over.map(function (r) { return r.role_level + '|' + r.module; }).join(', '));
   var docBad = 0, checked = 0;
@@ -12100,1218 +12056,6 @@ function repairHistoryImport_(ctx) {
   });
 }
 
-// ===== 30_utilities.js =====
-/* 30_utilities: Điện nước — 1.4 §5.5, §10.2–10.3; phụ lục 1.5 mục 3.12 (B1), 4.4.6, 4.5, 4.6, 6.9.2.
- * Đồng hồ → giai đoạn (thay/reset/đổi hệ số tạo giai đoạn mới, có số chốt và số mở) → chỉ số lũy kế ghi giờ đọc thực tế.
- * Chốt kỳ (B1): số chốt tại mốc B = lần đọc hợp lệ đầu tiên trong [B, B + W giờ); không nội suy, không chia đều;
- * lần đọc trước mốc không bao giờ dùng làm số chốt. Kết quả kỳ là dữ liệu tính, không lưu thành bảng.
- * Chỉ số giảm trong cùng giai đoạn mà không có sự kiện → NEEDS_REVIEW, không dùng để tính. */
-
-var UTILITY_TYPES_ = ['ELECTRICITY', 'WATER'];
-var UTILITY_UNIT_ = { ELECTRICITY: 'kWh', WATER: 'm³' };
-var PERIOD_TYPES_ = ['DAY_1', 'DAY_5', 'DAY_10', 'MONTH', 'CUSTOM'];
-var METER_EVENT_TYPES_ = ['REPLACE', 'RESET', 'MULTIPLIER_CHANGE'];
-var TARIFF_PRICING_ = ['FLAT'];
-var READING_KIND_ORDER_ = { SEGMENT_CLOSING: 0, SEGMENT_OPENING: 1, REGULAR: 2 };
-var METER_VALUE_MAX_ = 1e12;
-var MULTIPLIER_MAX_ = 100000;
-var PERIOD_CHART_N_ = { DAY_1: 7, DAY_5: 6, DAY_10: 6, MONTH: 6, CUSTOM: 1 };
-
-/* ---------------- Số, thời điểm ---------------- */
-
-/** Số không âm, tối đa 3 chữ số lẻ (chỉ số đồng hồ giữ đúng số lẻ đã nhập, 5.4.1); null nếu sai */
-function meterNum_(v, max) {
-  if (v === '' || v === null || v === undefined || typeof v === 'boolean') return null;
-  var n = Number(v);
-  if (!isFinite(n) || n < 0 || n >= (max || METER_VALUE_MAX_)) return null;
-  if (Math.abs(Math.round(n * 1000) - n * 1000) > 1e-6 * Math.max(1, Math.abs(n * 1000))) return null;
-  return Math.round(n * 1000) / 1000;
-}
-
-function milli_(v) { return Math.round(Number(v) * 1000); }
-
-/** (cuối − đầu) × hệ số, tính bằng số nguyên theo phần nghìn (5.4.1); trả số đã đổi lại đơn vị */
-function segUse_(startV, endV, mult) {
-  var d = milli_(endV) - milli_(startV), m = milli_(mult);
-  var p = d * m;
-  var outMilli = Math.abs(p) < 9e15 ? Math.round(p / 1000) : Number((BigInt(d) * BigInt(m) + BigInt(500)) / BigInt(1000));
-  return outMilli / 1000;
-}
-
-/** Mốc 00:00 giờ Việt Nam của một ngày YYYY-MM-DD (ms) */
-function boundaryMs_(iso) {
-  return Date.parse(iso + 'T00:00:00+07:00');
-}
-
-function windowHours_() {
-  var w = Number(setting_('meter_boundary_window_hours'));
-  return w >= 1 && w <= 24 ? Math.floor(w) : 24;
-}
-
-function lastDayOfMonth_(y, m) { return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
-
-/** Kỳ chứa ngày d theo kiểu kỳ (3.12): [a, b] (ngày, gồm cả hai đầu) */
-function periodOf_(type, d) {
-  var y = Number(d.slice(0, 4)), m = Number(d.slice(5, 7)), day = Number(d.slice(8, 10));
-  var ym = d.slice(0, 8);
-  var last = lastDayOfMonth_(y, m);
-  if (type === 'DAY_1') return [d, d];
-  if (type === 'MONTH') return [ym + '01', ym + pad2_(last)];
-  var step = type === 'DAY_5' ? 5 : 10;
-  var start = Math.floor((day - 1) / step) * step + 1;
-  // Kỳ cuối tháng gom phần còn lại (26–cuối; 21–cuối)
-  var lastStart = Math.floor((last - 1) / step) * step + 1;
-  if (type === 'DAY_5' && lastStart > 26) lastStart = 26;
-  if (type === 'DAY_10' && lastStart > 21) lastStart = 21;
-  if (start > lastStart) start = lastStart;
-  var end = start === lastStart ? last : start + step - 1;
-  return [ym + pad2_(start), ym + pad2_(end)];
-}
-
-/** Kỳ liền trước của kỳ [a, b] */
-function prevPeriod_(type, a) {
-  return periodOf_(type, addDaysIso_(a, -1));
-}
-
-/* ---------------- Đọc dữ liệu đồng hồ ---------------- */
-
-function meterOrThrow_(id) {
-  if (!isUuidV4_(id)) throw validationError_([fieldError_('meter_id', 'ID_INVALID')]);
-  var m = findOne_('Meters', 'meter_id', id);
-  if (!m || m.archived_at) throw apiError_('NOT_FOUND');
-  return m;
-}
-
-/** Giai đoạn của đồng hồ, sắp theo thứ tự */
-function meterSegments_(meterId, all) {
-  return (all || findAll_('MeterSegments', 'meter_id', meterId)).filter(function (s) { return s.meter_id === meterId && !s.archived_at; })
-    .sort(function (a, b) { return Number(a.seq_no) - Number(b.seq_no); });
-}
-
-/** Giai đoạn chứa thời điểm ms: [start_at, end_at) ; null nếu trước giai đoạn đầu */
-function segmentAt_(segs, ms) {
-  for (var i = segs.length - 1; i >= 0; i--) {
-    var s = segs[i];
-    var st = tms_(s.start_at);
-    if (st === null || ms >= st) {
-      var en = tms_(s.end_at);
-      if (en !== null && ms >= en) return null;
-      return s;
-    }
-  }
-  return null;
-}
-
-/** Thứ tự chọn số chốt: lúc đọc → giai đoạn cũ trước → chốt trước mở → lúc ghi */
-function readingCmp_(segSeq) {
-  return function (a, b) {
-    return (tms_(a.measured_at) - tms_(b.measured_at)) || ((segSeq[a.meter_segment_id] || 0) - (segSeq[b.meter_segment_id] || 0)) ||
-      ((READING_KIND_ORDER_[a.reading_kind] || 2) - (READING_KIND_ORDER_[b.reading_kind] || 2)) || String(a.created_at).localeCompare(String(b.created_at));
-  };
-}
-
-/**
- * Trạng thái VALID/NEEDS_REVIEW của các lần đọc thường trong một giai đoạn (bỏ VOID). Xét theo thứ tự ghi (lần ghi trước
- * được giữ): một lần đọc hợp lệ khi không nhỏ hơn lần hợp lệ liền trước và không lớn hơn lần hợp lệ liền sau (theo lúc đọc).
- * Số mở/chốt của giai đoạn luôn hợp lệ. Trả {reading_id: status}.
- */
-function segmentStatuses_(rows) {
-  var valid = [];
-  var out = {};
-  var put = function (r) {
-    var t = tms_(r.measured_at);
-    var i = 0;
-    while (i < valid.length && tms_(valid[i].measured_at) <= t) i++;
-    valid.splice(i, 0, r);
-  };
-  var live = rows.filter(function (r) { return r.status !== 'VOID'; });
-  live.filter(function (r) { return r.reading_kind === 'SEGMENT_OPENING' || r.reading_kind === 'SEGMENT_CLOSING'; }).forEach(function (r) { out[r.reading_id] = 'VALID'; put(r); });
-  live.filter(function (r) { return r.reading_kind !== 'SEGMENT_OPENING' && r.reading_kind !== 'SEGMENT_CLOSING'; })
-    .sort(function (a, b) { return String(a.created_at).localeCompare(String(b.created_at)) || (tms_(a.measured_at) - tms_(b.measured_at)); })
-    .forEach(function (r) {
-      var t = tms_(r.measured_at), v = milli_(r.cumulative_value);
-      var prev = null, next = null;
-      valid.forEach(function (x) {
-        var tx = tms_(x.measured_at);
-        if (tx <= t) prev = x; else if (!next) next = x;
-      });
-      var ok = (!prev || v >= milli_(prev.cumulative_value)) && (!next || v <= milli_(next.cumulative_value));
-      out[r.reading_id] = ok ? 'VALID' : 'NEEDS_REVIEW';
-      if (ok) put(r);
-    });
-  return out;
-}
-
-/**
- * Tính lại trạng thái các lần đọc của những giai đoạn bị ảnh hưởng; đẩy dòng đổi trạng thái vào writes.
- * rowsBySeg: {segment_id: [readings sau khi đã áp thay đổi]}; skip: reading_id đã có trong writes (đã đặt trạng thái riêng)
- */
-function recheckSegments_(ctx, rowsBySeg, writes, skip) {
-  var changed = [];
-  Object.keys(rowsBySeg).forEach(function (sid) {
-    var st = segmentStatuses_(rowsBySeg[sid]);
-    rowsBySeg[sid].forEach(function (r) {
-      if (r.status === 'VOID' || !st[r.reading_id]) return;
-      if (skip && skip[r.reading_id]) { skip[r.reading_id].status = st[r.reading_id]; return; }
-      if (r.status === st[r.reading_id]) return;
-      var r2 = clone_(r); delete r2.__row;
-      r2.status = st[r.reading_id];
-      cUpdate_(ctx, r2);
-      writes.push({ sheet: 'MeterReadings', mode: 'update', row: r2 });
-      changed.push(r2.reading_id);
-    });
-  });
-  return changed;
-}
-
-/* ---------------- Đồng hồ (meter.edit) ---------------- */
-
-var METER_CYCLE_DEFAULT_ = 'MONTH';
-
-function checkMeterFields_(p, errs, cur) {
-  if (p.utility_type !== undefined && UTILITY_TYPES_.indexOf(p.utility_type) < 0) errs.push(fieldError_('utility_type', p.utility_type ? 'INVALID_VALUE' : 'REQUIRED'));
-  if (p.multiplier !== undefined && meterNum_(p.multiplier, MULTIPLIER_MAX_) === null) errs.push(fieldError_('multiplier', 'INVALID_VALUE'));
-  if (p.multiplier !== undefined && Number(p.multiplier) === 0) errs.push(fieldError_('multiplier', 'INVALID_VALUE'));
-  if (p.reading_cycle_type !== undefined && PERIOD_TYPES_.indexOf(p.reading_cycle_type) < 0) errs.push(fieldError_('reading_cycle_type', 'INVALID_VALUE'));
-  var cyc = p.reading_cycle_type !== undefined ? p.reading_cycle_type : (cur ? cur.reading_cycle_type : METER_CYCLE_DEFAULT_);
-  if (cyc === 'CUSTOM') {
-    var v = p.reading_cycle_value !== undefined ? p.reading_cycle_value : (cur ? cur.reading_cycle_value : null);
-    var a = p.reading_cycle_anchor_date !== undefined ? p.reading_cycle_anchor_date : (cur ? cur.reading_cycle_anchor_date : '');
-    if (!(Number(v) >= 1 && Number(v) <= 31 && Math.floor(Number(v)) === Number(v))) errs.push(fieldError_('reading_cycle_value', 'INVALID_VALUE'));
-    if (!isDateStr_(a)) errs.push(fieldError_('reading_cycle_anchor_date', a ? 'INVALID_DATE' : 'REQUIRED'));
-  }
-  ['location_id', 'parent_meter_id', 'assigned_user_id'].forEach(function (f) {
-    if (p[f] !== undefined && p[f] !== '' && !isUuidV4_(p[f])) errs.push(fieldError_(f, 'ID_INVALID'));
-  });
-  if (p.serial !== undefined && String(p.serial).length > 80) errs.push(fieldError_('serial', 'INVALID_VALUE'));
-  if (p.note !== undefined && String(p.note).length > 500) errs.push(fieldError_('note', 'INVALID_VALUE'));
-  if (p.opening_value !== undefined && p.opening_value !== '' && p.opening_value !== null && meterNum_(p.opening_value) === null) errs.push(fieldError_('opening_value', 'INVALID_VALUE'));
-  checkTimeField_(p, 'opening_at', errs);
-}
-
-/** Đồng hồ cha: cùng loại, không phải chính nó, không tạo vòng (A → B → A) */
-function assertMeterParent_(meterId, parentId, type, errs) {
-  if (!parentId) return;
-  if (parentId === meterId) { errs.push(fieldError_('parent_meter_id', 'INVALID_VALUE')); return; }
-  var all = {};
-  readRows_('Meters').forEach(function (m) { all[m.meter_id] = m; });
-  var p = all[parentId];
-  if (!p || p.archived_at) { errs.push(fieldError_('parent_meter_id', 'NOT_FOUND')); return; }
-  if (p.utility_type !== type) { errs.push(fieldError_('parent_meter_id', 'INVALID_VALUE')); return; }
-  var seen = {}, cur = p;
-  for (var i = 0; cur && i < 100; i++) {
-    if (cur.meter_id === meterId) { errs.push(fieldError_('parent_meter_id', 'METER_LOOP')); return; }
-    if (seen[cur.meter_id]) break;
-    seen[cur.meter_id] = true;
-    cur = all[cur.parent_meter_id];
-  }
-}
-
-/**
- * meter.edit (C3/C4): thêm/sửa/ngừng đồng hồ.
- * {meter_id, meter_code?, name_vi/zh, utility_type (khi thêm), location_id?, parent_meter_id?, serial?, multiplier (hệ số ban đầu),
- *  reading_cycle_type, reading_cycle_value?, reading_cycle_anchor_date?, assigned_user_id?, position_vi/zh?, note?,
- *  opening_value?, opening_at? (khi thêm: số mở của giai đoạn đầu), active?, reason? (khi ngừng)}
- * Hệ số đổi bằng sự kiện (meter.event.create) khi giai đoạn hiện tại đã có chỉ số; loại điện/nước không đổi sau khi thêm.
- */
-function meterEdit_(ctx) {
-  var p = ctx.req.payload || {};
-  var add = Number(ctx.req.expected_version || 0) === 0;
-  var errs = [];
-  if (!isUuidV4_(p.meter_id)) errs.push(fieldError_('meter_id', 'ID_INVALID'));
-  var cur0 = add ? null : meterOrThrow_(p.meter_id);
-  if (add) {
-    requireOneLang_(errs, p, null, 'name');
-    if (!p.utility_type) errs.push(fieldError_('utility_type', 'REQUIRED'));
-  } else {
-    if (p.name_vi !== undefined || p.name_zh !== undefined) requireOneLang_(errs, p, cur0, 'name');
-    if (p.utility_type !== undefined && p.utility_type !== cur0.utility_type) errs.push(fieldError_('utility_type', 'INVALID_VALUE'));
-  }
-  checkMeterFields_(p, errs, cur0);
-  if (p.active === false && !add && !trimStr_(p.reason)) errs.push(fieldError_('reason', 'REQUIRED'));
-  if (errs.length) throw validationError_(errs);
-  var trF = ['name', 'position'].filter(function (f) { return p[f + '_vi'] !== undefined || p[f + '_zh'] !== undefined; });
-  var tr = trF.length ? applyTranslations_('Meters', trF, p, cur0) : null;
-  return executeWrite_(ctx, {
-    entity_type: 'METER', entity_id: p.meter_id,
-    build: function (st) {
-      var e2 = [];
-      var su = {};
-      var nowIso = isoVN_(now_());
-      var writes = [];
-      var row, before = null, qrKey = null;
-      if (add) {
-        if (findRowNums_('Meters', 'meter_id', p.meter_id).length) e2.push(fieldError_('meter_id', 'ID_EXISTS'));
-      } else {
-        row = meterOrThrow_(p.meter_id);
-        assertVersion_(ctx, row, 'METER', 'Meters');
-        before = clone_(row); delete before.__row;
-        row = clone_(row); delete row.__row;
-      }
-      var type = add ? p.utility_type : row.utility_type;
-      if (p.location_id && !findRowNums_('Locations', 'location_id', p.location_id).length) e2.push(fieldError_('location_id', 'NOT_FOUND'));
-      if (p.assigned_user_id && !findRowNums_('Users', 'user_id', p.assigned_user_id).length) e2.push(fieldError_('assigned_user_id', 'NOT_FOUND'));
-      if (p.parent_meter_id !== undefined) assertMeterParent_(p.meter_id, p.parent_meter_id, type, e2);
-      if (e2.length) throw validationError_(e2);
-      if (add) {
-        var code = allocCode_(st, su, 'METER', p.meter_code, null);
-        qrKey = allocQrKey_();
-        var segId = uuid_();
-        var mult = p.multiplier !== undefined && p.multiplier !== '' ? meterNum_(p.multiplier, MULTIPLIER_MAX_) : 1;
-        var openAt = p.opening_at ? normTime_(p.opening_at) : nowIso;
-        var hasOpen = p.opening_value !== undefined && p.opening_value !== '' && p.opening_value !== null;
-        row = cNew_(ctx, {
-          meter_id: p.meter_id, meter_code: code, name_vi: tr ? tr.values.name_vi : '', name_zh: tr ? tr.values.name_zh : '',
-          utility_type: type, location_id: p.location_id || '', parent_meter_id: p.parent_meter_id || '', current_segment_id: segId,
-          serial: trimStr_(p.serial), unit: UTILITY_UNIT_[type], multiplier: mult,
-          reading_cycle_type: p.reading_cycle_type || METER_CYCLE_DEFAULT_,
-          reading_cycle_value: p.reading_cycle_type === 'CUSTOM' ? Number(p.reading_cycle_value) : '',
-          reading_cycle_anchor_date: p.reading_cycle_type === 'CUSTOM' ? p.reading_cycle_anchor_date : '',
-          assigned_user_id: p.assigned_user_id || '', active: true,
-          position_vi: tr && tr.values.position_vi !== undefined ? tr.values.position_vi : '', position_zh: tr && tr.values.position_zh !== undefined ? tr.values.position_zh : '',
-          note: trimStr_(p.note), i18n_meta: tr ? tr.meta : {}
-        });
-        var seg = cNew_(ctx, {
-          segment_id: segId, meter_id: p.meter_id, serial: row.serial, start_at: openAt, end_at: '', opening_value: hasOpen ? meterNum_(p.opening_value) : '',
-          closing_value: '', multiplier: mult, event_id: '', status: 'ACTIVE', seq_no: 1
-        });
-        writes.push({ sheet: 'Meters', mode: 'insert', row: row });
-        writes.push({ sheet: 'MeterSegments', mode: 'insert', row: seg });
-        if (hasOpen) {
-          writes.push({ sheet: 'MeterReadings', mode: 'insert', row: cNew_(ctx, {
-            reading_id: uuid_(), meter_id: p.meter_id, meter_segment_id: segId, measured_at: openAt, cumulative_value: seg.opening_value,
-            multiplier_at_reading: mult, reading_user_id: ctx.user.user_id, status: 'VALID', note_vi: '', note_zh: '',
-            reading_kind: 'SEGMENT_OPENING', event_id: '', edit_reason: '', void_reason: ''
-          }) });
-        }
-        writes.push({ sheet: 'QrRegistry', mode: 'insert', row: qrRow_(qrKey, 'METER', p.meter_id, code, row.name_vi, row.name_zh) });
-      } else {
-        if (p.meter_code !== undefined && trimStr_(p.meter_code).toUpperCase() !== row.meter_code) row.meter_code = allocCode_(st, su, 'METER', p.meter_code, null);
-        if (tr) {
-          trF.forEach(function (f) { row[f + '_vi'] = tr.values[f + '_vi']; row[f + '_zh'] = tr.values[f + '_zh']; });
-          row.i18n_meta = Object.assign({}, row.i18n_meta || {});
-          trF.forEach(function (f) { if (tr.meta[f]) row.i18n_meta[f] = tr.meta[f]; else delete row.i18n_meta[f]; });
-        }
-        ['location_id', 'parent_meter_id', 'assigned_user_id'].forEach(function (f) { if (p[f] !== undefined) row[f] = p[f] || ''; });
-        if (p.serial !== undefined) row.serial = trimStr_(p.serial);
-        if (p.note !== undefined) row.note = trimStr_(p.note);
-        if (p.reading_cycle_type !== undefined) row.reading_cycle_type = p.reading_cycle_type;
-        if (row.reading_cycle_type === 'CUSTOM') {
-          if (p.reading_cycle_value !== undefined) row.reading_cycle_value = Number(p.reading_cycle_value);
-          if (p.reading_cycle_anchor_date !== undefined) row.reading_cycle_anchor_date = p.reading_cycle_anchor_date;
-        } else { row.reading_cycle_value = ''; row.reading_cycle_anchor_date = ''; }
-        var segs = meterSegments_(row.meter_id);
-        var curSeg = segs[segs.length - 1];
-        var segUpd = null;
-        var segRow = function () { if (!segUpd) { segUpd = clone_(curSeg); delete segUpd.__row; } return segUpd; };
-        if (p.multiplier !== undefined && Number(p.multiplier) !== Number(row.multiplier)) {
-          // Hệ số ban đầu sửa được khi giai đoạn hiện tại chưa có chỉ số; có rồi thì phải ghi sự kiện đổi hệ số (3.12)
-          var used = findAll_('MeterReadings', 'meter_id', row.meter_id).some(function (r) { return r.meter_segment_id === curSeg.segment_id && r.status !== 'VOID'; });
-          if (used) throw validationError_([fieldError_('multiplier', 'MULTIPLIER_NEEDS_EVENT')]);
-          row.multiplier = meterNum_(p.multiplier, MULTIPLIER_MAX_);
-          segRow().multiplier = row.multiplier;
-        }
-        // Sửa serial (nhập nhầm) đổi theo giai đoạn hiện tại; thay đồng hồ thật thì ghi sự kiện thay
-        if (p.serial !== undefined && curSeg && curSeg.serial !== row.serial) segRow().serial = row.serial;
-        if (segUpd) { cUpdate_(ctx, segUpd); writes.push({ sheet: 'MeterSegments', mode: 'update', row: segUpd }); }
-        if (p.active !== undefined) row.active = p.active !== false;
-        cUpdate_(ctx, row);
-        writes.unshift({ sheet: 'Meters', mode: 'update', row: row });
-        var qr = findOne_('QrRegistry', 'entity_id', row.meter_id);
-        if (qr && (qr.code !== row.meter_code || qr.label_vi !== row.name_vi || qr.label_zh !== row.name_zh || qr.active !== row.active)) {
-          var q2 = clone_(qr); delete q2.__row;
-          q2.code = row.meter_code; q2.label_vi = row.name_vi; q2.label_zh = row.name_zh; q2.active = row.active;
-          writes.push({ sheet: 'QrRegistry', mode: 'update', row: q2 });
-        }
-        qrKey = qr ? qr.qr_key : null;
-      }
-      var after = clone_(row); delete after.__row;
-      return {
-        writes: writes, state: su,
-        result: { entity_type: 'METER', entity_id: row.meter_id, display_code: row.meter_code, qr_key: qrKey, record_version: row.record_version, record: projectRow_(ctx, row, 'Meters') },
-        record_version: row.record_version,
-        audit: { entity_type: 'METER', entity_id: row.meter_id, before_json: before, after_json: after, reason: trimStr_(p.reason) }
-      };
-    }
-  });
-}
-
-/* ---------------- Chỉ số (reading.*) ---------------- */
-
-function readingOrThrow_(id) {
-  if (!isUuidV4_(id)) throw validationError_([fieldError_('reading_id', 'ID_INVALID')]);
-  var r = findOne_('MeterReadings', 'reading_id', id);
-  if (!r || r.archived_at) throw apiError_('NOT_FOUND');
-  return r;
-}
-
-/** Hai lần đọc cùng đồng hồ, cùng giai đoạn, cùng lúc đọc (khóa chống trùng, 1.4 §10.3) */
-function readingDuplicate_(rows, segId, ms, exceptId) {
-  return rows.some(function (r) { return r.reading_id !== exceptId && r.status !== 'VOID' && r.meter_segment_id === segId && tms_(r.measured_at) === ms; });
-}
-
-/**
- * reading.create (ĐN, C3, C4; offline được): {reading_id, meter_id, cumulative_value, measured_at, note_vi/zh?}.
- * Ảnh đồng hồ gửi sau bằng doc.upload (METER_READING, PHOTO_METER). Lần đọc đầu tiên của đồng hồ chưa có số mở là
- * mốc gốc (SEGMENT_OPENING). Chỉ số giảm trong giai đoạn → NEEDS_REVIEW (lưu, không dùng để tính).
- */
-function readingCreate_(ctx) {
-  var p = ctx.req.payload || {};
-  var errs = [];
-  if (!isUuidV4_(p.reading_id)) errs.push(fieldError_('reading_id', 'ID_INVALID'));
-  if (!isUuidV4_(p.meter_id)) errs.push(fieldError_('meter_id', 'REQUIRED'));
-  var val = meterNum_(p.cumulative_value);
-  if (val === null) errs.push(fieldError_('cumulative_value', p.cumulative_value === '' || p.cumulative_value === undefined || p.cumulative_value === null ? 'REQUIRED' : 'INVALID_VALUE'));
-  if (!p.measured_at) errs.push(fieldError_('measured_at', 'REQUIRED')); else checkTimeField_(p, 'measured_at', errs);
-  ['note_vi', 'note_zh'].forEach(function (f) { if (p[f] !== undefined && String(p[f]).length > 200) errs.push(fieldError_(f, 'INVALID_VALUE')); });
-  if (Number(ctx.req.expected_version || 0) !== 0) errs.push(fieldError_('expected_version', 'INVALID_VALUE'));
-  if (errs.length) throw validationError_(errs);
-  var tr = (trimStr_(p.note_vi) || trimStr_(p.note_zh)) ? applyTranslations_('MeterReadings', ['note'], p, null) : null;
-  return executeWrite_(ctx, {
-    entity_type: 'METER_READING', entity_id: p.reading_id,
-    build: function () {
-      if (findRowNums_('MeterReadings', 'reading_id', p.reading_id).length) throw validationError_([fieldError_('reading_id', 'ID_EXISTS')]);
-      var m = meterOrThrow_(p.meter_id);
-      if (m.active === false) throw validationError_([fieldError_('meter_id', 'METER_INACTIVE')]);
-      var at = normTime_(p.measured_at), ms = tms_(at);
-      var segs = meterSegments_(m.meter_id);
-      var all = findAll_('MeterReadings', 'meter_id', m.meter_id);
-      var writes = [];
-      var seg = segmentAt_(segs, ms);
-      var first = segs[0];
-      var kind = 'REGULAR';
-      // Đồng hồ thêm không kèm số mở: lần đọc đầu tiên là mốc gốc của giai đoạn đầu (có thể sớm hơn lúc thêm đồng hồ)
-      var firstEmpty = first && segs.length === 1 && (first.opening_value === null || first.opening_value === '') &&
-        !all.some(function (r) { return r.status !== 'VOID'; });
-      if (firstEmpty) {
-        seg = first;
-        kind = 'SEGMENT_OPENING';
-        var f2 = clone_(first); delete f2.__row;
-        f2.opening_value = val;
-        if (ms < tms_(first.start_at)) f2.start_at = at;
-        cUpdate_(ctx, f2);
-        writes.push({ sheet: 'MeterSegments', mode: 'update', row: f2 });
-      }
-      if (!seg) throw validationError_([fieldError_('measured_at', 'READING_BEFORE_START')]);
-      if (readingDuplicate_(all, seg.segment_id, ms, null)) throw validationError_([fieldError_('measured_at', 'READING_DUPLICATE')]);
-      var row = cNew_(ctx, {
-        reading_id: p.reading_id, meter_id: m.meter_id, meter_segment_id: seg.segment_id, measured_at: at, cumulative_value: val,
-        multiplier_at_reading: seg.multiplier, reading_user_id: ctx.user.user_id, status: 'VALID',
-        note_vi: tr ? tr.values.note_vi : '', note_zh: tr ? tr.values.note_zh : '', i18n_meta: tr ? tr.meta : {},
-        reading_kind: kind, event_id: '', edit_reason: '', void_reason: ''
-      });
-      var bySeg = {};
-      bySeg[seg.segment_id] = all.filter(function (r) { return r.meter_segment_id === seg.segment_id; }).concat([row]);
-      var skip = {}; skip[row.reading_id] = row;
-      recheckSegments_(ctx, bySeg, writes, skip);
-      writes.unshift({ sheet: 'MeterReadings', mode: 'insert', row: row });
-      // Lần hợp lệ liền trước cùng giai đoạn: để app hiện tiêu thụ từ lần đọc trước
-      var prev = null;
-      all.forEach(function (r) {
-        if (r.meter_segment_id !== seg.segment_id || r.status !== 'VALID' || tms_(r.measured_at) >= ms) return;
-        if (!prev || tms_(r.measured_at) > tms_(prev.measured_at)) prev = r;
-      });
-      return {
-        writes: writes,
-        result: {
-          entity_type: 'METER_READING', entity_id: row.reading_id, record_version: 1, status: row.status, record: projectRow_(ctx, row, 'MeterReadings'),
-          previous: prev ? { reading_id: prev.reading_id, cumulative_value: prev.cumulative_value, measured_at: prev.measured_at } : null,
-          consumption: prev && row.status === 'VALID' ? segUse_(prev.cumulative_value, row.cumulative_value, seg.multiplier) : null
-        },
-        record_version: 1,
-        audit: { entity_type: 'METER', entity_id: m.meter_id, before_json: null, after_json: { reading_id: row.reading_id, cumulative_value: val, measured_at: at, status: row.status, reading_kind: kind } }
-      };
-    }
-  });
-}
-
-/**
- * reading.editOwn (ĐN: chỉ số của mình trong reading_self_edit_hours; C3/C4) và reading.editOthers (C3/C4):
- * {reading_id, cumulative_value?, measured_at?, note_vi/zh?, status?: VOID | VALID, reason}. Bắt nhập lý do; AuditLogs trước–sau.
- * Số mở/chốt của giai đoạn (do sự kiện hoặc lúc thêm đồng hồ) chỉ sửa giá trị (C3/C4), không hủy, không đổi lúc đọc.
- */
-function readingEdit_(ctx, own) {
-  var p = ctx.req.payload || {};
-  var errs = [];
-  if (!trimStr_(p.reason)) errs.push(fieldError_('reason', 'REQUIRED'));
-  if (p.cumulative_value !== undefined && meterNum_(p.cumulative_value) === null) errs.push(fieldError_('cumulative_value', 'INVALID_VALUE'));
-  checkTimeField_(p, 'measured_at', errs);
-  if (p.status !== undefined && ['VOID', 'VALID'].indexOf(p.status) < 0) errs.push(fieldError_('status', 'INVALID_VALUE'));
-  if (errs.length) throw validationError_(errs);
-  var r0 = readingOrThrow_(p.reading_id);
-  var tr = (p.note_vi !== undefined || p.note_zh !== undefined) ? applyTranslations_('MeterReadings', ['note'], p, r0) : null;
-  return executeWrite_(ctx, {
-    entity_type: 'METER_READING', entity_id: p.reading_id,
-    build: function () {
-      var r = readingOrThrow_(p.reading_id);
-      var lvl = Number(ctx.user.role_level);
-      if (own) {
-        if (r.reading_user_id !== ctx.user.user_id) throw apiError_('FORBIDDEN');
-        if (lvl < 3) {
-          var hrs = Number(setting_('reading_self_edit_hours') || 24);
-          if (now_().getTime() - tms_(r.created_at) > hrs * 3600000) throw validationError_([fieldError_('reading_id', 'EDIT_WINDOW_PASSED')]);
-          // Người đọc sửa được mốc gốc do chính mình ghi (lần đọc đầu), không sửa số chốt/mở do sự kiện sinh ra
-          if (r.reading_kind !== 'REGULAR' && r.event_id) throw apiError_('FORBIDDEN');
-        }
-      }
-      assertVersion_(ctx, r, 'METER_READING', 'MeterReadings');
-      var m = meterOrThrow_(r.meter_id);
-      var segs = meterSegments_(m.meter_id);
-      var all = findAll_('MeterReadings', 'meter_id', m.meter_id);
-      var before = { cumulative_value: r.cumulative_value, measured_at: r.measured_at, status: r.status, note_vi: r.note_vi, note_zh: r.note_zh };
-      var row = clone_(r); delete row.__row;
-      var bound = r.reading_kind === 'SEGMENT_OPENING' || r.reading_kind === 'SEGMENT_CLOSING';
-      if (bound && (p.measured_at !== undefined && normTime_(p.measured_at) !== r.measured_at || p.status === 'VOID')) throw validationError_([fieldError_('reading_id', 'SEGMENT_BOUND_FIXED')]);
-      if (p.cumulative_value !== undefined) row.cumulative_value = meterNum_(p.cumulative_value);
-      if (tr) { row.note_vi = tr.values.note_vi; row.note_zh = tr.values.note_zh; row.i18n_meta = Object.assign({}, row.i18n_meta || {}, tr.meta); }
-      var oldSeg = r.meter_segment_id;
-      if (p.measured_at !== undefined && !bound) {
-        row.measured_at = normTime_(p.measured_at);
-        var seg = segmentAt_(segs, tms_(row.measured_at));
-        if (!seg) throw validationError_([fieldError_('measured_at', 'READING_BEFORE_START')]);
-        row.meter_segment_id = seg.segment_id;
-        row.multiplier_at_reading = seg.multiplier;
-      }
-      if (p.status === 'VOID') { row.status = 'VOID'; row.void_reason = trimStr_(p.reason).slice(0, 300); }
-      else if (r.status === 'VOID' || p.status === 'VALID') { row.status = 'VALID'; row.void_reason = ''; }
-      if (row.status !== 'VOID' && readingDuplicate_(all, row.meter_segment_id, tms_(row.measured_at), row.reading_id)) throw validationError_([fieldError_('measured_at', 'READING_DUPLICATE')]);
-      row.edit_reason = trimStr_(p.reason).slice(0, 300);
-      cUpdate_(ctx, row);
-      var writes = [];
-      // Sửa số mở/chốt: đổi theo giá trị của giai đoạn
-      if (bound && p.cumulative_value !== undefined) {
-        var sg = segs.filter(function (s) { return s.segment_id === r.meter_segment_id; })[0];
-        if (sg) {
-          var s2 = clone_(sg); delete s2.__row;
-          if (r.reading_kind === 'SEGMENT_OPENING') s2.opening_value = row.cumulative_value; else s2.closing_value = row.cumulative_value;
-          cUpdate_(ctx, s2);
-          writes.push({ sheet: 'MeterSegments', mode: 'update', row: s2 });
-        }
-      }
-      var replaced = all.map(function (x) { return x.reading_id === row.reading_id ? row : x; });
-      var bySeg = {};
-      [oldSeg, row.meter_segment_id].forEach(function (sid) { bySeg[sid] = replaced.filter(function (x) { return x.meter_segment_id === sid; }); });
-      var skip = {}; skip[row.reading_id] = row;
-      var flipped = recheckSegments_(ctx, bySeg, writes, skip);
-      if (p.status === 'VALID' && row.status !== 'VALID') throw validationError_([fieldError_('cumulative_value', 'READING_DECREASED')]);
-      // Sửa số mở/chốt làm lần đọc hợp lệ khác thành "cần kiểm tra" → từ chối (số mở/chốt phải bao các lần đọc của giai đoạn)
-      if (bound && writes.some(function (w) { return w.sheet === 'MeterReadings' && flipped.indexOf(w.row.reading_id) >= 0 && w.row.status === 'NEEDS_REVIEW'; })) throw validationError_([fieldError_('cumulative_value', 'READING_DECREASED')]);
-      writes.unshift({ sheet: 'MeterReadings', mode: 'update', row: row });
-      return {
-        writes: writes,
-        result: { entity_type: 'METER_READING', entity_id: row.reading_id, record_version: row.record_version, status: row.status, record: projectRow_(ctx, row, 'MeterReadings') },
-        record_version: row.record_version,
-        audit: { entity_type: 'METER', entity_id: m.meter_id, before_json: before, after_json: { reading_id: row.reading_id, cumulative_value: row.cumulative_value, measured_at: row.measured_at, status: row.status }, reason: trimStr_(p.reason) }
-      };
-    }
-  });
-}
-
-function readingEditOwn_(ctx) { return readingEdit_(ctx, true); }
-function readingEditOthers_(ctx) { return readingEdit_(ctx, false); }
-
-var READING_BULK_MAX_ = 200;
-
-/**
- * reading.bulk (d4.39, C3/C4 + PIN; người dùng yêu cầu 26/11/2026 — chép sổ giấy theo "ngày chốt" làm lệch một ngày, sửa từng số rất lâu):
- * {meter_id, reading_ids: [...] (1–200), op: SHIFT | VOID, days (SHIFT: −7…7, khác 0), time? 'HH:MM' (SHIFT: đặt giờ đọc, trống = giữ giờ),
- *  reason, versions?: {reading_id: record_version}} — một lượt ghi, một dòng nhật ký.
- * SHIFT: dời lúc đọc thêm `days` ngày; chặn: chỉ số đã hủy, số mở/chốt do sự kiện (mốc gốc đầu tiên dời được nếu vẫn là số sớm nhất của
- *  giai đoạn), thời điểm tương lai, trùng lúc đọc, rơi vào cùng ngày với chỉ số khác (trước đó khác ngày), đảo thứ tự (số hợp lệ thành
- *  "cần kiểm tra"). VOID: hủy các chỉ số thường (như Hủy chỉ số từng cái). Lỗi theo dòng: field reading_ids, row = vị trí trong reading_ids.
- */
-function readingBulk_(ctx) {
-  var p = ctx.req.payload || {};
-  var errs = [];
-  var ids = Array.isArray(p.reading_ids) ? p.reading_ids.map(String) : [];
-  var uniq = {};
-  ids.forEach(function (id) { uniq[id] = true; });
-  if (!ids.length || ids.length > READING_BULK_MAX_ || Object.keys(uniq).length !== ids.length || ids.some(function (id) { return !isUuidV4_(id); })) {
-    errs.push(fieldError_('reading_ids', ids.length ? 'INVALID_VALUE' : 'REQUIRED'));
-  }
-  if (p.op !== 'SHIFT' && p.op !== 'VOID') errs.push(fieldError_('op', p.op ? 'INVALID_VALUE' : 'REQUIRED'));
-  var days = Number(p.days);
-  if (p.op === 'SHIFT' && !(days >= -7 && days <= 7 && days !== 0 && Math.floor(days) === days)) errs.push(fieldError_('days', 'INVALID_VALUE'));
-  var hm = p.op === 'SHIFT' && p.time !== undefined && p.time !== null && p.time !== '' ? String(p.time) : '';
-  if (hm && !/^([01]\d|2[0-3]):[0-5]\d$/.test(hm)) errs.push(fieldError_('time', 'INVALID_VALUE'));
-  var reason = trimStr_(p.reason);
-  if (!reason) errs.push(fieldError_('reason', 'REQUIRED'));
-  if (reason.length > 300) errs.push(fieldError_('reason', 'INVALID_VALUE'));
-  if (errs.length) throw validationError_(errs);
-  return executeWrite_(ctx, {
-    entity_type: 'METER', entity_id: p.meter_id,
-    build: function () {
-      var m = meterOrThrow_(p.meter_id);
-      var segs = meterSegments_(m.meter_id);
-      var firstSeg = segs[0] || null;
-      var all = findAll_('MeterReadings', 'meter_id', m.meter_id).filter(function (r) { return !r.archived_at; });
-      var byId = {};
-      all.forEach(function (r) { byId[r.reading_id] = r; });
-      var vers = p.versions && typeof p.versions === 'object' ? p.versions : {};
-      var rowErrs = [];
-      var bad = function (i, code) { rowErrs.push(fieldError_('reading_ids', code, i)); };
-      var dayOf = function (iso) { return isoVN_(parseTime_(iso)).slice(0, 10); };
-      var nowMs = now_().getTime();
-      var moved = {}, olds = {};
-      var segUpd = null;
-      ids.forEach(function (id, i) {
-        var r = byId[id];
-        if (!r) { bad(i, 'NOT_FOUND'); return; }
-        if (vers[id] !== undefined && Number(vers[id]) !== Number(r.record_version || 0)) {
-          throw apiError_('VERSION_CONFLICT', { entity_type: 'METER_READING', server: projectRow_(ctx, r, 'MeterReadings'), server_version: r.record_version });
-        }
-        if (r.status === 'VOID') { bad(i, 'READING_VOID'); return; }
-        var kind = r.reading_kind || 'REGULAR';
-        // Mốc gốc (lần đọc đầu của đồng hồ, không do sự kiện) được dời; số mở/chốt do sự kiện thì không
-        var baseline = kind === 'SEGMENT_OPENING' && !r.event_id && firstSeg && r.meter_segment_id === firstSeg.segment_id;
-        if (kind !== 'REGULAR' && !(p.op === 'SHIFT' && baseline)) { bad(i, 'SEGMENT_BOUND_FIXED'); return; }
-        var row = clone_(r); delete row.__row;
-        olds[id] = { measured_at: r.measured_at, status: r.status, segment: r.meter_segment_id };
-        if (p.op === 'VOID') {
-          row.status = 'VOID'; row.void_reason = reason.slice(0, 300);
-        } else {
-          var t = tms_(r.measured_at) + days * 86400000;
-          var at = isoVN_(new Date(t));
-          if (hm) at = normTime_(at.slice(0, 10) + 'T' + hm + ':00+07:00');
-          var ms = tms_(at);
-          if (ms > nowMs + 5 * 60000) { bad(i, 'READING_FUTURE'); return; }
-          var seg = segmentAt_(segs, ms);
-          if (!seg && baseline && ms < tms_(firstSeg.start_at)) {
-            // Mốc gốc dời sớm hơn lúc bắt đầu giai đoạn đầu: giai đoạn bắt đầu theo mốc gốc (như khi ghi lần đọc đầu)
-            seg = firstSeg;
-            segUpd = clone_(firstSeg); delete segUpd.__row;
-            segUpd.start_at = at;
-          }
-          if (!seg) { bad(i, 'READING_BEFORE_START'); return; }
-          if (baseline && seg.segment_id !== firstSeg.segment_id) { bad(i, 'SEGMENT_BOUND_FIXED'); return; }
-          row.measured_at = at;
-          row.meter_segment_id = seg.segment_id;
-          row.multiplier_at_reading = seg.multiplier;
-        }
-        row.edit_reason = reason.slice(0, 300);
-        moved[id] = row;
-      });
-      if (rowErrs.length) throw validationError_(rowErrs);
-      var replaced = all.map(function (x) { return moved[x.reading_id] || x; });
-      var live = replaced.filter(function (x) { return x.status !== 'VOID'; });
-      if (p.op === 'SHIFT') {
-        ids.forEach(function (id, i) {
-          var row = moved[id];
-          var ms = tms_(row.measured_at), d = dayOf(row.measured_at), d0 = dayOf(olds[id].measured_at);
-          if (readingDuplicate_(replaced, row.meter_segment_id, ms, row.reading_id)) { bad(i, 'READING_DUPLICATE'); return; }
-          // Rơi vào cùng ngày với một chỉ số khác (trước khi dời hai số khác ngày) → số đầu ngày dùng để tính sẽ đổi ngầm: chặn
-          // Số chốt/mở do sự kiện thay/reset/đổi hệ số vốn nằm cùng ngày với số thường: không tính là trùng ngày
-          var clash = live.some(function (y) {
-            if (y.reading_id === id || y.event_id || dayOf(y.measured_at) !== d) return false;
-            var y0 = olds[y.reading_id] ? olds[y.reading_id].measured_at : y.measured_at;
-            return dayOf(y0) !== d0;
-          });
-          if (clash) { bad(i, 'READING_SAME_DAY'); return; }
-          if (row.reading_kind === 'SEGMENT_OPENING' && live.some(function (y) { return y.reading_id !== id && y.meter_segment_id === row.meter_segment_id && tms_(y.measured_at) < ms; })) {
-            bad(i, 'SEGMENT_BOUND_FIXED');
-          }
-        });
-        if (rowErrs.length) throw validationError_(rowErrs);
-      }
-      var writes = [];
-      var bySeg = {};
-      ids.forEach(function (id) { bySeg[olds[id].segment] = true; bySeg[moved[id].meter_segment_id] = true; });
-      Object.keys(bySeg).forEach(function (sid) { bySeg[sid] = replaced.filter(function (x) { return x.meter_segment_id === sid; }); });
-      var skip = {};
-      ids.forEach(function (id) { skip[id] = moved[id]; });
-      recheckSegments_(ctx, bySeg, writes, skip);
-      if (p.op === 'SHIFT') {
-        // Đảo thứ tự: số đang hợp lệ (dời hoặc không) thành "cần kiểm tra" → chặn, không ghi gì
-        ids.forEach(function (id, i) { if (olds[id].status === 'VALID' && moved[id].status === 'NEEDS_REVIEW') bad(i, 'READING_ORDER'); });
-        writes.forEach(function (w) {
-          if (w.row.status !== 'NEEDS_REVIEW') return;
-          var at = byId[w.row.reading_id];
-          if (at && at.status === 'VALID') rowErrs.push(fieldError_('reading_ids', 'READING_ORDER', null));
-        });
-        if (rowErrs.length) throw validationError_(rowErrs);
-      }
-      ids.forEach(function (id) { cUpdate_(ctx, moved[id]); writes.unshift({ sheet: 'MeterReadings', mode: 'update', row: moved[id] }); });
-      if (segUpd) { cUpdate_(ctx, segUpd); writes.push({ sheet: 'MeterSegments', mode: 'update', row: segUpd }); }
-      var items = ids.map(function (id) { var r = moved[id]; return { reading_id: id, measured_at: r.measured_at, status: r.status, record_version: r.record_version }; });
-      return {
-        writes: writes,
-        result: { entity_type: 'METER', entity_id: m.meter_id, op: p.op, count: ids.length, items: items },
-        record_version: null,
-        audit: {
-          entity_type: 'METER', entity_id: m.meter_id, reason: reason,
-          before_json: { op: p.op, items: ids.map(function (id) { return { reading_id: id, measured_at: olds[id].measured_at, status: olds[id].status }; }) },
-          after_json: { op: p.op, days: p.op === 'SHIFT' ? days : undefined, time: hm || undefined, items: items.map(function (x) { return { reading_id: x.reading_id, measured_at: x.measured_at, status: x.status }; }) }
-        }
-      };
-    }
-  });
-}
-
-/* ---------------- Sự kiện đồng hồ (thay, reset, đổi hệ số) ---------------- */
-
-/**
- * meter.event.create (KT, ĐN, C3, C4): {event_id, meter_id, event_type, event_at, closing_value, opening_value?, new_serial?,
- * new_multiplier?, note_vi/zh?}. Chờ duyệt; mỗi đồng hồ một sự kiện chờ duyệt. Lúc sự kiện phải sau đầu giai đoạn hiện tại.
- * Đổi hệ số: cùng đồng hồ → số mở = số chốt.
- */
-function meterEventCreate_(ctx) {
-  var p = ctx.req.payload || {};
-  var errs = [];
-  if (!isUuidV4_(p.event_id)) errs.push(fieldError_('event_id', 'ID_INVALID'));
-  if (!isUuidV4_(p.meter_id)) errs.push(fieldError_('meter_id', 'REQUIRED'));
-  if (METER_EVENT_TYPES_.indexOf(p.event_type) < 0) errs.push(fieldError_('event_type', p.event_type ? 'INVALID_VALUE' : 'REQUIRED'));
-  if (!p.event_at) errs.push(fieldError_('event_at', 'REQUIRED')); else checkTimeField_(p, 'event_at', errs);
-  var closing = meterNum_(p.closing_value);
-  if (closing === null) errs.push(fieldError_('closing_value', p.closing_value === undefined || p.closing_value === '' ? 'REQUIRED' : 'INVALID_VALUE'));
-  var opening = p.event_type === 'MULTIPLIER_CHANGE' ? closing : meterNum_(p.opening_value);
-  if (opening === null && p.event_type !== 'MULTIPLIER_CHANGE') errs.push(fieldError_('opening_value', p.opening_value === undefined || p.opening_value === '' ? 'REQUIRED' : 'INVALID_VALUE'));
-  if (p.new_multiplier !== undefined && p.new_multiplier !== '' && (meterNum_(p.new_multiplier, MULTIPLIER_MAX_) === null || Number(p.new_multiplier) === 0)) errs.push(fieldError_('new_multiplier', 'INVALID_VALUE'));
-  if (p.event_type === 'MULTIPLIER_CHANGE' && (p.new_multiplier === undefined || p.new_multiplier === '')) errs.push(fieldError_('new_multiplier', 'REQUIRED'));
-  if (p.new_serial !== undefined && String(p.new_serial).length > 80) errs.push(fieldError_('new_serial', 'INVALID_VALUE'));
-  if (Number(ctx.req.expected_version || 0) !== 0) errs.push(fieldError_('expected_version', 'INVALID_VALUE'));
-  if (errs.length) throw validationError_(errs);
-  var tr = (trimStr_(p.note_vi) || trimStr_(p.note_zh)) ? applyTranslations_('MeterEvents', ['note'], p, null) : null;
-  return executeWrite_(ctx, {
-    entity_type: 'METER_EVENT', entity_id: p.event_id,
-    build: function () {
-      if (findRowNums_('MeterEvents', 'event_id', p.event_id).length) throw validationError_([fieldError_('event_id', 'ID_EXISTS')]);
-      var m = meterOrThrow_(p.meter_id);
-      if (m.active === false) throw validationError_([fieldError_('meter_id', 'METER_INACTIVE')]);
-      if (findAll_('MeterEvents', 'meter_id', m.meter_id).some(function (e) { return e.status === 'PENDING_APPROVAL' && !e.archived_at; })) throw validationError_([fieldError_('meter_id', 'EVENT_PENDING')]);
-      var segs = meterSegments_(m.meter_id);
-      var cur = segs[segs.length - 1];
-      var at = normTime_(p.event_at), ms = tms_(at);
-      if (!cur || ms <= tms_(cur.start_at)) throw validationError_([fieldError_('event_at', 'TIME_ORDER_INVALID')]);
-      var newMult = p.new_multiplier !== undefined && p.new_multiplier !== '' ? meterNum_(p.new_multiplier, MULTIPLIER_MAX_) : Number(m.multiplier);
-      if (p.event_type === 'MULTIPLIER_CHANGE' && newMult === Number(m.multiplier)) throw validationError_([fieldError_('new_multiplier', 'INVALID_VALUE')]);
-      // Số chốt không nhỏ hơn lần đọc hợp lệ trước lúc sự kiện trong giai đoạn hiện tại
-      var low = null;
-      findAll_('MeterReadings', 'meter_id', m.meter_id).forEach(function (r) {
-        if (r.meter_segment_id !== cur.segment_id || r.status !== 'VALID' || tms_(r.measured_at) > ms) return;
-        if (low === null || Number(r.cumulative_value) > low) low = Number(r.cumulative_value);
-      });
-      if (low !== null && closing < low) throw validationError_([fieldError_('closing_value', 'EVENT_CLOSING_TOO_LOW')]);
-      var row = cNew_(ctx, {
-        event_id: p.event_id, meter_id: m.meter_id, event_type: p.event_type, event_at: at, old_serial: m.serial || '',
-        new_serial: p.event_type === 'REPLACE' ? trimStr_(p.new_serial) : (m.serial || ''), closing_value: closing, opening_value: opening,
-        old_segment_id: cur.segment_id, new_segment_id: '', approved_by: '', note: '', status: 'PENDING_APPROVAL', approved_at: '',
-        new_multiplier: newMult, old_multiplier: Number(m.multiplier), note_vi: tr ? tr.values.note_vi : '', note_zh: tr ? tr.values.note_zh : '',
-        i18n_meta: tr ? tr.meta : {}, reject_reason: ''
-      });
-      return {
-        writes: [{ sheet: 'MeterEvents', mode: 'insert', row: row }],
-        result: { entity_type: 'METER_EVENT', entity_id: row.event_id, record_version: 1, record: projectRow_(ctx, row, 'MeterEvents') },
-        record_version: 1,
-        audit: { entity_type: 'METER', entity_id: m.meter_id, before_json: null, after_json: { event_id: row.event_id, event_type: row.event_type, event_at: at, closing_value: closing, opening_value: opening, new_multiplier: newMult } }
-      };
-    }
-  });
-}
-
-/**
- * meter.event.approve (C3/C4, PIN, không phải người lập): {event_id, decision: APPROVE | REJECT, reason (khi từ chối)}.
- * Duyệt: đóng giai đoạn cũ (số chốt), mở giai đoạn mới (số mở, hệ số, serial), ghi hai dòng chỉ số SEGMENT_CLOSING/OPENING
- * cùng lúc sự kiện; lần đọc thường sau lúc sự kiện chuyển sang giai đoạn mới và được xét lại trạng thái.
- */
-function meterEventApprove_(ctx) {
-  var p = ctx.req.payload || {};
-  var errs = [];
-  if (['APPROVE', 'REJECT'].indexOf(p.decision) < 0) errs.push(fieldError_('decision', 'REQUIRED'));
-  if (p.decision === 'REJECT' && !trimStr_(p.reason)) errs.push(fieldError_('reason', 'REQUIRED'));
-  if (!isUuidV4_(p.event_id)) errs.push(fieldError_('event_id', 'ID_INVALID'));
-  if (errs.length) throw validationError_(errs);
-  return executeWrite_(ctx, {
-    entity_type: 'METER_EVENT', entity_id: p.event_id,
-    build: function (st) {
-      var ev = findOne_('MeterEvents', 'event_id', p.event_id);
-      if (!ev || ev.archived_at) throw apiError_('NOT_FOUND');
-      var basis = assertNotSelf_(ctx, 'meter.event.approve', [ev.created_by]);
-      assertVersion_(ctx, ev, 'METER_EVENT', 'MeterEvents');
-      if (ev.status !== 'PENDING_APPROVAL') throw validationError_([fieldError_('status', 'STATUS_INVALID')]);
-      var nowIso = isoVN_(now_());
-      var e2 = clone_(ev); delete e2.__row;
-      var writes = [];
-      if (p.decision === 'REJECT') {
-        e2.status = 'REJECTED'; e2.reject_reason = trimStr_(p.reason).slice(0, 300);
-        cUpdate_(ctx, e2);
-        writes.push({ sheet: 'MeterEvents', mode: 'update', row: e2 });
-      } else {
-        var m = meterOrThrow_(ev.meter_id);
-        var segs = meterSegments_(m.meter_id);
-        var cur = segs[segs.length - 1];
-        var ms = tms_(ev.event_at);
-        if (!cur || cur.segment_id !== ev.old_segment_id || ms <= tms_(cur.start_at)) throw validationError_([fieldError_('event_at', 'TIME_ORDER_INVALID')]);
-        var all = findAll_('MeterReadings', 'meter_id', m.meter_id);
-        var low = null;
-        all.forEach(function (r) { if (r.meter_segment_id === cur.segment_id && r.status === 'VALID' && tms_(r.measured_at) <= ms && (low === null || Number(r.cumulative_value) > low)) low = Number(r.cumulative_value); });
-        if (low !== null && Number(ev.closing_value) < low) throw validationError_([fieldError_('closing_value', 'EVENT_CLOSING_TOO_LOW')]);
-        var newSegId = uuid_();
-        var oldSeg = clone_(cur); delete oldSeg.__row;
-        oldSeg.end_at = ev.event_at; oldSeg.closing_value = ev.closing_value; oldSeg.status = 'CLOSED';
-        cUpdate_(ctx, oldSeg);
-        var newSeg = cNew_(ctx, {
-          segment_id: newSegId, meter_id: m.meter_id, serial: ev.new_serial || m.serial || '', start_at: ev.event_at, end_at: '',
-          opening_value: ev.opening_value, closing_value: '', multiplier: ev.new_multiplier, event_id: ev.event_id, status: 'ACTIVE',
-          seq_no: Number(cur.seq_no) + 1
-        });
-        var mk = function (segId, kind, value, mult) {
-          return cNew_(ctx, {
-            reading_id: uuid_(), meter_id: m.meter_id, meter_segment_id: segId, measured_at: ev.event_at, cumulative_value: value,
-            multiplier_at_reading: mult, reading_user_id: ev.created_by, status: 'VALID', note_vi: '', note_zh: '',
-            reading_kind: kind, event_id: ev.event_id, edit_reason: '', void_reason: ''
-          });
-        };
-        var closeR = mk(cur.segment_id, 'SEGMENT_CLOSING', ev.closing_value, Number(cur.multiplier));
-        var openR = mk(newSegId, 'SEGMENT_OPENING', ev.opening_value, Number(ev.new_multiplier));
-        // Lần đọc thường sau lúc sự kiện (đã ghi trước khi duyệt) thuộc giai đoạn mới
-        var moved = [];
-        var keep = [];
-        all.forEach(function (r) {
-          if (r.meter_segment_id === cur.segment_id && tms_(r.measured_at) >= ms && r.reading_kind === 'REGULAR') {
-            var r2 = clone_(r); delete r2.__row;
-            r2.meter_segment_id = newSegId; r2.multiplier_at_reading = Number(ev.new_multiplier);
-            if (r2.status !== 'VOID' && tms_(r2.measured_at) === ms) { r2.status = 'VOID'; r2.void_reason = 'EVENT_SAME_TIME'; }
-            moved.push(r2);
-          } else keep.push(r);
-        });
-        var mm = clone_(m); delete mm.__row;
-        mm.current_segment_id = newSegId; mm.serial = newSeg.serial; mm.multiplier = Number(ev.new_multiplier);
-        cUpdate_(ctx, mm);
-        e2.status = 'APPROVED'; e2.approved_by = ctx.user.user_id; e2.approved_at = nowIso; e2.new_segment_id = newSegId;
-        cUpdate_(ctx, e2);
-        writes.push({ sheet: 'MeterEvents', mode: 'update', row: e2 });
-        writes.push({ sheet: 'MeterSegments', mode: 'update', row: oldSeg });
-        writes.push({ sheet: 'MeterSegments', mode: 'insert', row: newSeg });
-        writes.push({ sheet: 'Meters', mode: 'update', row: mm });
-        writes.push({ sheet: 'MeterReadings', mode: 'insert', row: closeR });
-        writes.push({ sheet: 'MeterReadings', mode: 'insert', row: openR });
-        var bySeg = {};
-        bySeg[cur.segment_id] = keep.filter(function (r) { return r.meter_segment_id === cur.segment_id; }).concat([closeR]);
-        bySeg[newSegId] = moved.concat([openR]);
-        var skip = {};
-        moved.forEach(function (r) { skip[r.reading_id] = r; });
-        skip[closeR.reading_id] = closeR; skip[openR.reading_id] = openR;
-        recheckSegments_(ctx, bySeg, writes, skip);
-        moved.forEach(function (r) { cUpdate_(ctx, r); writes.push({ sheet: 'MeterReadings', mode: 'update', row: r }); });
-      }
-      return {
-        writes: writes,
-        result: { entity_type: 'METER_EVENT', entity_id: e2.event_id, status: e2.status, record_version: e2.record_version, record: projectRow_(ctx, e2, 'MeterEvents') },
-        record_version: e2.record_version,
-        audit: {
-          entity_type: 'METER', entity_id: ev.meter_id, before_json: { event_id: ev.event_id, status: ev.status },
-          after_json: { event_id: ev.event_id, status: e2.status, new_segment_id: e2.new_segment_id || undefined },
-          reason: trimStr_(p.reason || p.self_approval_reason), auth_basis: selfBasis_(basis)
-        }
-      };
-    }
-  });
-}
-
-/* ---------------- Chốt kỳ (B1, 3.12) ---------------- */
-
-/**
- * Dữ liệu một lần đọc toàn bộ: đồng hồ, giai đoạn, lần đọc hợp lệ theo đồng hồ (đã sắp). Dùng chung cho tổng hợp, báo cáo.
- */
-function utilityData_() {
-  var meters = readRows_('Meters').filter(function (m) { return !m.archived_at; });
-  var segAll = readRows_('MeterSegments').filter(function (s) { return !s.archived_at; });
-  var segsBy = {}, segSeq = {}, segById = {};
-  segAll.forEach(function (s) { (segsBy[s.meter_id] = segsBy[s.meter_id] || []).push(s); segSeq[s.segment_id] = Number(s.seq_no); segById[s.segment_id] = s; });
-  Object.keys(segsBy).forEach(function (k) { segsBy[k].sort(function (a, b) { return Number(a.seq_no) - Number(b.seq_no); }); });
-  var readsBy = {};
-  readRows_('MeterReadings').forEach(function (r) {
-    if (r.archived_at || r.status !== 'VALID') return;
-    (readsBy[r.meter_id] = readsBy[r.meter_id] || []).push(r);
-  });
-  var cmp = readingCmp_(segSeq);
-  Object.keys(readsBy).forEach(function (k) { readsBy[k].sort(cmp); });
-  return { meters: meters, segsBy: segsBy, segSeq: segSeq, segById: segById, readsBy: readsBy };
-}
-
-/** Lần đọc hợp lệ đầu tiên trong [from, to) */
-function firstReadingIn_(list, from, to) {
-  for (var i = 0; i < list.length; i++) {
-    var t = tms_(list[i].measured_at);
-    if (t >= to) return null;
-    if (t >= from) return list[i];
-  }
-  return null;
-}
-
-/**
- * Kết quả một đồng hồ trong một kỳ [a, b] (3.12): {period_start, period_end, opening_*, closing_*, consumption, unit, status, missing_side}.
- * status: OK | MISSING_READING | BASELINE | NEEDS_REVIEW | OPEN_PERIOD (kỳ chưa tới hạn chốt; await_opening = còn trong W giờ đầu kỳ, chưa đọc) | NO_READING (chưa có số đo nào).
- */
-function meterPeriod_(d, m, a, b, W, nowMs) {
-  var list = d.readsBy[m.meter_id] || [];
-  var bs = boundaryMs_(a), be = boundaryMs_(addDaysIso_(b, 1)), w = W * 3600000;
-  var out = {
-    meter_id: m.meter_id, period_start: a, period_end: b, opening_reading_id: null, opening_value: null, opening_at: null,
-    closing_reading_id: null, closing_value: null, closing_at: null, consumption: null, unit: m.unit || UTILITY_UNIT_[m.utility_type],
-    status: 'OK', missing_side: null, multiplier: null
-  };
-  if (!list.length || tms_(list[0].measured_at) >= be + w) { out.status = 'NO_READING'; return out; }
-  var o = firstReadingIn_(list, bs, bs + w), c = firstReadingIn_(list, be, be + w);
-  if (o) { out.opening_reading_id = o.reading_id; out.opening_value = o.cumulative_value; out.opening_at = o.measured_at; }
-  if (c) { out.closing_reading_id = c.reading_id; out.closing_value = c.cumulative_value; out.closing_at = c.measured_at; }
-  var started = tms_(list[0].measured_at) >= bs;
-  if (!o && started) { out.status = 'BASELINE'; return out; }
-  // d4.33: còn trong W giờ đầu kỳ mà chưa đọc → chưa phải thiếu số; kỳ đang mở, chờ số đầu kỳ (hạn opening_due_at)
-  if (!o && nowMs < bs + w) { out.status = 'OPEN_PERIOD'; out.await_opening = true; out.opening_due_at = new Date(bs + w).toISOString(); return out; }
-  if (!c && nowMs < be + w) { out.status = o ? 'OPEN_PERIOD' : 'MISSING_READING'; out.missing_side = o ? null : 'OPENING'; return out; }
-  if (!o || !c) { out.status = 'MISSING_READING'; out.missing_side = !o && !c ? 'BOTH' : (!o ? 'OPENING' : 'CLOSING'); return out; }
-  // Tổng các giai đoạn từ giai đoạn của số mở tới giai đoạn của số đóng
-  var segs = d.segsBy[m.meter_id] || [];
-  var sa = d.segSeq[o.meter_segment_id], sb = d.segSeq[c.meter_segment_id];
-  var total = 0, bad = false, mults = {};
-  segs.forEach(function (s) {
-    var q = Number(s.seq_no);
-    if (q < sa || q > sb) return;
-    var startV = q === sa ? o.cumulative_value : s.opening_value;
-    var endV = q === sb ? c.cumulative_value : s.closing_value;
-    if (startV === null || startV === '' || endV === null || endV === '' || s.multiplier === null || s.multiplier === '') { bad = true; return; }
-    total += segUse_(startV, endV, s.multiplier);
-    mults[s.multiplier] = true;
-  });
-  if (bad || sa === undefined || sb === undefined || sb < sa) { out.status = 'NEEDS_REVIEW'; return out; }
-  out.consumption = Math.round(total * 1000) / 1000;
-  var mk = Object.keys(mults);
-  out.multiplier = mk.length === 1 ? Number(mk[0]) : null;
-  return out;
-}
-
-/** Danh sách kỳ [a, b] theo kiểu kỳ, từ kỳ chứa ngày `at` lùi về n kỳ (cũ → mới) */
-function periodsBack_(type, at, n) {
-  var out = [];
-  var cur = periodOf_(type, at);
-  for (var i = 0; i < n; i++) { out.unshift(cur); cur = prevPeriod_(type, cur[0]); }
-  return out;
-}
-
-/** Mã khu vực cha (để biểu giá theo khu vực áp cho khu vực con) */
-function locationChain_(locs, id) {
-  var out = [], seen = {};
-  while (id && locs[id] && !seen[id]) { out.push(id); seen[id] = true; id = locs[id].parent_location_id; }
-  return out;
-}
-
-/** Biểu giá đã duyệt áp cho cả khoảng [d1, d2]: khu vực của đồng hồ (hoặc khu vực cha), không có thì toàn nhà máy */
-function tariffFor_(tariffs, locs, m, d1, d2) {
-  var chain = locationChain_(locs, m.location_id).concat(['']);
-  for (var i = 0; i < chain.length; i++) {
-    var list = tariffs.filter(function (t) { return t.utility_type === m.utility_type && (t.location_id || '') === chain[i]; });
-    if (!list.length) continue;
-    var hit = list.filter(function (t) { return t.effective_from <= d1 && (!t.effective_to || t.effective_to >= d2); })[0];
-    return hit || null; // có biểu giá ở cấp này nhưng không phủ trọn khoảng đọc → chưa đủ căn cứ
-  }
-  return null;
-}
-
-/** Tiền (5.4.5): VND không số lẻ; tiền khác 2 số lẻ. tax_rate là %. */
-function tariffCost_(t, consumption) {
-  var money = consumption * Number(t.unit_price) * (1 + (Number(t.tax_rate) || 0) / 100);
-  return t.currency === 'VND' ? Math.round(money) : Math.round(money * 100) / 100;
-}
-
-/**
- * Tổng hợp theo kỳ (UT-01, WEB-UT-01; báo cáo Điện nước, bảng theo ngày, cân bằng tổng – nhánh đã bỏ ở d4.46):
- * f = {period_type, date (ngày trong kỳ) | from, to (CUSTOM), location_id?, utility_type?, meter_ids?}
- * Trả {period_type, period_start, period_end, window_hours, rows[], totals{type: {consumption, unit, partial, missing, meters}},
- *      chart{line: [{period_start, period_end, totals}], by_location: [{location_id, type, consumption}]}, cost_*}
- */
-function utilitySummary_(ctx, f, opts) {
-  opts = opts || {};
-  var type = PERIOD_TYPES_.indexOf(f.period_type) >= 0 ? f.period_type : 'MONTH';
-  var a, b;
-  if (type === 'CUSTOM') {
-    a = isDateStr_(f.from) ? f.from : todayVN_(); b = isDateStr_(f.to) ? f.to : a;
-    if (b < a) { var t0 = a; a = b; b = t0; }
-    if (dayNum_(b) - dayNum_(a) > 400) throw validationError_([fieldError_('to', 'INVALID_VALUE')]);
-  } else {
-    var pr = periodOf_(type, isDateStr_(f.date) ? f.date : todayVN_());
-    a = pr[0]; b = pr[1];
-  }
-  var W = windowHours_();
-  var nowMs = now_().getTime();
-  var d = opts.data || utilityData_();
-  var locs = {};
-  readRows_('Locations').forEach(function (l) { locs[l.location_id] = l; });
-  var inLoc = function (m) {
-    if (!f.location_id) return true;
-    return locationChain_(locs, m.location_id).indexOf(f.location_id) >= 0;
-  };
-  var meters = d.meters.filter(function (m) {
-    return (!f.utility_type || m.utility_type === f.utility_type) && inLoc(m) && (!f.meter_ids || f.meter_ids.indexOf(m.meter_id) >= 0) &&
-      (m.active !== false || (d.readsBy[m.meter_id] || []).length);
-  });
-  var ids = {};
-  meters.forEach(function (m) { ids[m.meter_id] = true; });
-  // Không cộng đồng hồ tổng với đồng hồ nhánh: chỉ cộng đồng hồ không có cha trong tập đang xem (1.4 §5.5)
-  var top = function (m) { return !m.parent_meter_id || !ids[m.parent_meter_id]; };
-  var costOk = opts.cost !== undefined ? opts.cost : can_(ctx, 'tariff.view', { module: 'utilities' });
-  var tariffs = costOk ? readRows_('UtilityTariffs').filter(function (t) { return t.status === 'APPROVED' && !t.archived_at; }) : [];
-  var rows = meters.map(function (m) {
-    var r = meterPeriod_(d, m, a, b, W, nowMs);
-    r.meter_code = m.meter_code; r.name_vi = m.name_vi; r.name_zh = m.name_zh; r.utility_type = m.utility_type;
-    r.location_id = m.location_id; r.parent_meter_id = m.parent_meter_id || ''; r.in_total = top(m); r.active = m.active !== false;
-    if (r.multiplier === null) { var segs = d.segsBy[m.meter_id] || []; r.multiplier = segs.length ? Number(segs[segs.length - 1].multiplier) : Number(m.multiplier); }
-    if (costOk && r.status === 'OK') {
-      var t = tariffFor_(tariffs, locs, m, String(r.opening_at).slice(0, 10), String(r.closing_at).slice(0, 10));
-      if (t) { r.cost = tariffCost_(t, r.consumption); r.currency = t.currency; r.tariff_id = t.tariff_id; }
-      else r.cost_note = 'NO_TARIFF';
-    }
-    return r;
-  });
-  rows.sort(function (x, y) { return String(x.utility_type).localeCompare(String(y.utility_type)) || String(x.meter_code).localeCompare(String(y.meter_code)); });
-  var totals = {};
-  UTILITY_TYPES_.forEach(function (ut) {
-    var list = rows.filter(function (r) { return r.utility_type === ut && r.in_total; });
-    if (!list.length) return;
-    var sum = 0, missing = 0, cost = {}, costMissing = 0;
-    list.forEach(function (r) {
-      if (r.status === 'OK') {
-        sum += r.consumption;
-        if (costOk) { if (r.cost !== undefined) cost[r.currency] = (cost[r.currency] || 0) + r.cost; else costMissing++; }
-      } else if (r.status !== 'NO_READING' && r.status !== 'OPEN_PERIOD') missing++;
-    });
-    totals[ut] = { consumption: Math.round(sum * 1000) / 1000, unit: UTILITY_UNIT_[ut], meters: list.length, missing: missing,
-      partial: missing > 0, open: list.filter(function (r) { return r.status === 'OPEN_PERIOD'; }).length,
-      ok: list.filter(function (r) { return r.status === 'OK'; }).length };
-    if (costOk) { totals[ut].cost = cost; totals[ut].cost_missing = costMissing; }
-  });
-  var out = { period_type: type, period_start: a, period_end: b, window_hours: W, rows: rows, totals: totals, cost_visible: !!costOk, today: todayVN_() };
-  if (opts.chart !== false) {
-    var line = [];
-    if (type !== 'CUSTOM') {
-      periodsBack_(type, a, PERIOD_CHART_N_[type]).forEach(function (pr2) {
-        var tt = {};
-        meters.forEach(function (m) {
-          if (!top(m)) return;
-          var r = pr2[0] === a ? rows.filter(function (x) { return x.meter_id === m.meter_id; })[0] : meterPeriod_(d, m, pr2[0], pr2[1], W, nowMs);
-          var x = tt[m.utility_type] = tt[m.utility_type] || { consumption: 0, partial: false, open: false, ok: 0 };
-          if (r.status === 'OK') { x.consumption += r.consumption; x.ok++; }
-          else if (r.status === 'OPEN_PERIOD') x.open = true;
-          else if (r.status !== 'NO_READING') x.partial = true;
-        });
-        Object.keys(tt).forEach(function (k) { tt[k].consumption = Math.round(tt[k].consumption * 1000) / 1000; });
-        line.push({ period_start: pr2[0], period_end: pr2[1], totals: tt });
-      });
-    }
-    var byLoc = {};
-    rows.forEach(function (r) {
-      if (!r.in_total || r.status !== 'OK') return;
-      var k = (r.location_id || '') + '|' + r.utility_type;
-      byLoc[k] = byLoc[k] || { location_id: r.location_id || '', utility_type: r.utility_type, consumption: 0 };
-      byLoc[k].consumption += r.consumption;
-    });
-    out.chart = { line: line, by_location: Object.keys(byLoc).map(function (k) { byLoc[k].consumption = Math.round(byLoc[k].consumption * 1000) / 1000; return byLoc[k]; }) };
-  }
-  return out;
-}
-
-/**
- * Tổng hợp kỳ cho màn Điện nước có lưu đệm (CacheService, 10 phút): khóa = bộ lọc + quyền giá + phiên bản các bảng nguồn
- * (ghi chỉ số, sự kiện, biểu giá, đồng hồ, khu vực → phiên bản tăng → khóa mới; cửa sổ W nằm trong khóa) + khối 10 phút (trạng thái theo giờ
- * như Kỳ chưa kết thúc tự đổi). Đọc 1 sheet SystemState thay vì 5 sheet nguồn khi trúng đệm.
- */
-function utilitySummaryCached_(ctx, f) {
-  var cost = can_(ctx, 'tariff.view', { module: 'utilities' });
-  var key = null;
-  try {
-    var sm = readState_().map;
-    var revs = ['Meters', 'MeterSegments', 'MeterReadings', 'MeterEvents', 'UtilityTariffs', 'Locations']
-      .map(function (n) { return sm['table_rev.' + n] || 0; }).join('.');
-    var raw = JSON.stringify(f) + '|' + (cost ? 1 : 0) + '|' + revs + '|W' + windowHours_() + '|' + (sm.last_restore_at || '') + '|' + (sm.last_reset_at || '') + '|' +
-      Math.floor(now_().getTime() / 600000) + '|' + SERVER_VERSION;
-    key = 'ut:sum:' + b64url_(sha256_(raw)).slice(0, 40);
-    var hit = cache_().get(key);
-    if (hit) return JSON.parse(hit);
-  } catch (e) { key = null; }
-  var out = utilitySummary_(ctx, f, { cost: cost });
-  if (key) { try { var js = JSON.stringify(out); if (js.length < 95000) cache_().put(key, js, 600); } catch (e2) { /* quá lớn: bỏ qua đệm */ } }
-  return out;
-}
-
-/* ---------------- Xem (utility.view) ---------------- */
-
-/**
- * utility.view: {meter_id} hồ sơ đồng hồ (giai đoạn, sự kiện, chỉ số mới nhất trước, có phân trang);
- * {summary: {...}} tổng hợp theo kỳ; không tham số: danh sách đồng hồ kèm lần đọc hợp lệ gần nhất.
- */
-function utilityView_(ctx) {
-  var p = ctx.req.payload || {};
-  if (p.summary) return utilitySummaryCached_(ctx, p.summary || {});
-  var qm = qrMap_();
-  if (p.meter_id) {
-    var m = meterOrThrow_(p.meter_id);
-    var o = projectRow_(ctx, m, 'Meters'); o.qr_key = qm[m.meter_id] || null;
-    var reads = findAll_('MeterReadings', 'meter_id', m.meter_id).filter(function (r) { return !r.archived_at; })
-      .sort(function (x, y) { return String(y.measured_at).localeCompare(String(x.measured_at)) || String(y.created_at).localeCompare(String(x.created_at)); });
-    var size = Math.min(500, Number(p.page_size) || 200);
-    var start = Number(p.page_token || 0);
-    var page = reads.slice(start, start + size);
-    // Ảnh đồng hồ của các chỉ số trong trang: máy chưa đồng bộ (vd máy tính để mở từ trước) vẫn thấy ảnh mới
-    var inPage = {};
-    page.forEach(function (r) { inPage[r.reading_id] = true; });
-    var photos = can_(ctx, 'doc.view', { module: 'utilities' }) ? readRows_('Documents').filter(function (d) {
-      return d.entity_type === 'METER_READING' && inPage[d.entity_id] && d.active !== false && !d.archived_at && d.access_scope !== 'COST_VIEW';
-    }).map(function (d) { return projectDoc_(ctx, d); }) : [];
-    return {
-      item: o,
-      segments: meterSegments_(m.meter_id).map(function (s) { return projectRow_(ctx, s, 'MeterSegments'); }),
-      events: findAll_('MeterEvents', 'meter_id', m.meter_id).filter(function (e) { return !e.archived_at; }).map(function (e) { return projectRow_(ctx, e, 'MeterEvents'); }),
-      documents: photos,
-      readings: page.map(function (r) { return projectRow_(ctx, r, 'MeterReadings'); }),
-      total: reads.length, next_page_token: start + size < reads.length ? String(start + size) : null
-    };
-  }
-  var d = utilityData_();
-  var items = d.meters.map(function (m) {
-    var o2 = projectRow_(ctx, m, 'Meters'); o2.qr_key = qm[m.meter_id] || null;
-    var list = d.readsBy[m.meter_id] || [];
-    var last = list[list.length - 1];
-    o2.last_reading = last ? { reading_id: last.reading_id, cumulative_value: last.cumulative_value, measured_at: last.measured_at } : null;
-    return o2;
-  });
-  return { items: items, total: items.length };
-}
-
-/* ---------------- Biểu giá (tariff.*) ---------------- */
-
-function tariffOrThrow_(id) {
-  if (!isUuidV4_(id)) throw validationError_([fieldError_('tariff_id', 'ID_INVALID')]);
-  var t = findOne_('UtilityTariffs', 'tariff_id', id);
-  if (!t || t.archived_at) throw apiError_('NOT_FOUND');
-  return t;
-}
-
-/**
- * tariff.edit (C3/C4, quyền giá): biểu giá nháp. {tariff_id, utility_type, location_id?, effective_from, effective_to?,
- * pricing_type: FLAT, unit_price, currency?, tax_rate? (%), name_vi/zh?, archive?: true}. Bản đã duyệt không sửa:
- * đổi giá thì thêm biểu giá mới có ngày hiệu lực mới (duyệt xong tự đóng biểu giá cũ đang mở).
- */
-function tariffEdit_(ctx) {
-  var p = ctx.req.payload || {};
-  var add = Number(ctx.req.expected_version || 0) === 0;
-  var errs = [];
-  if (!isUuidV4_(p.tariff_id)) errs.push(fieldError_('tariff_id', 'ID_INVALID'));
-  if (p.archive === true) {
-    if (add) errs.push(fieldError_('archive', 'INVALID_VALUE'));
-  } else {
-    if (add || p.utility_type !== undefined) { if (UTILITY_TYPES_.indexOf(p.utility_type) < 0) errs.push(fieldError_('utility_type', p.utility_type ? 'INVALID_VALUE' : 'REQUIRED')); }
-    if (add || p.effective_from !== undefined) { if (!isDateStr_(p.effective_from)) errs.push(fieldError_('effective_from', p.effective_from ? 'INVALID_DATE' : 'REQUIRED')); }
-    if (p.effective_to !== undefined && p.effective_to !== '' && !isDateStr_(p.effective_to)) errs.push(fieldError_('effective_to', 'INVALID_DATE'));
-    if (p.pricing_type !== undefined && TARIFF_PRICING_.indexOf(p.pricing_type) < 0) errs.push(fieldError_('pricing_type', 'INVALID_VALUE'));
-    if (add || p.unit_price !== undefined) { var up = Number(p.unit_price); if (p.unit_price === '' || p.unit_price === null || p.unit_price === undefined || !(up >= 0 && up < 1e12)) errs.push(fieldError_('unit_price', p.unit_price === undefined || p.unit_price === '' || p.unit_price === null ? 'REQUIRED' : 'INVALID_VALUE')); }
-    if (p.tax_rate !== undefined && p.tax_rate !== '' && !(Number(p.tax_rate) >= 0 && Number(p.tax_rate) <= 100)) errs.push(fieldError_('tax_rate', 'INVALID_VALUE'));
-    if (p.currency !== undefined && p.currency !== '' && !/^[A-Z]{3}$/.test(String(p.currency).toUpperCase())) errs.push(fieldError_('currency', 'INVALID_VALUE'));
-    if (p.location_id && !isUuidV4_(p.location_id)) errs.push(fieldError_('location_id', 'ID_INVALID'));
-  }
-  if (errs.length) throw validationError_(errs);
-  var cur0 = add ? null : tariffOrThrow_(p.tariff_id);
-  var trF = (p.name_vi !== undefined || p.name_zh !== undefined) ? ['name'] : [];
-  var tr = trF.length ? applyTranslations_('UtilityTariffs', trF, p, cur0) : null;
-  return executeWrite_(ctx, {
-    entity_type: 'TARIFF', entity_id: p.tariff_id,
-    build: function () {
-      var row, before = null;
-      if (add) {
-        if (findRowNums_('UtilityTariffs', 'tariff_id', p.tariff_id).length) throw validationError_([fieldError_('tariff_id', 'ID_EXISTS')]);
-        row = cNew_(ctx, { tariff_id: p.tariff_id, status: 'DRAFT', pricing_type: 'FLAT', currency: setting_('default_currency') || 'VND', tax_rate: 0, detail_json: '', approved_by: '', approved_at: '', reject_reason: '', name_vi: '', name_zh: '', location_id: '', effective_to: '' });
-      } else {
-        var cur = tariffOrThrow_(p.tariff_id);
-        assertVersion_(ctx, cur, 'TARIFF', 'UtilityTariffs');
-        if (cur.status === 'APPROVED') throw validationError_([fieldError_('status', 'STATUS_INVALID')]);
-        before = clone_(cur); delete before.__row;
-        row = clone_(cur); delete row.__row;
-      }
-      if (p.archive === true && !add) {
-        row.archived_at = isoVN_(now_());
-      } else {
-        ['utility_type', 'effective_from', 'pricing_type'].forEach(function (f) { if (p[f] !== undefined) row[f] = p[f]; });
-        if (p.effective_to !== undefined) row.effective_to = p.effective_to || '';
-        if (p.location_id !== undefined) row.location_id = p.location_id || '';
-        if (p.unit_price !== undefined) row.unit_price = Number(p.unit_price);
-        if (p.tax_rate !== undefined) row.tax_rate = p.tax_rate === '' ? 0 : Number(p.tax_rate);
-        if (p.currency !== undefined && p.currency !== '') row.currency = String(p.currency).toUpperCase();
-        row.unit = UTILITY_UNIT_[row.utility_type];
-        if (tr) { row.name_vi = tr.values.name_vi; row.name_zh = tr.values.name_zh; row.i18n_meta = Object.assign({}, row.i18n_meta || {}, tr.meta); }
-        if (row.effective_to && row.effective_to < row.effective_from) throw validationError_([fieldError_('effective_to', 'INVALID_DATE')]);
-        if (row.location_id && !findRowNums_('Locations', 'location_id', row.location_id).length) throw validationError_([fieldError_('location_id', 'NOT_FOUND')]);
-        if (row.status === 'REJECTED') { row.status = 'DRAFT'; row.reject_reason = ''; }
-      }
-      if (!add) cUpdate_(ctx, row);
-      var after = clone_(row); delete after.__row;
-      return {
-        writes: [{ sheet: 'UtilityTariffs', mode: add ? 'insert' : 'update', row: row }],
-        result: { entity_type: 'TARIFF', entity_id: row.tariff_id, record_version: row.record_version, record: projectRow_(ctx, row, 'UtilityTariffs') },
-        record_version: row.record_version,
-        audit: { entity_type: 'TARIFF', entity_id: row.tariff_id, before_json: before, after_json: after }
-      };
-    }
-  });
-}
-
-/**
- * tariff.approve (C3/C4, quyền giá, PIN; không phải người lập/người sửa cuối): {tariff_id, decision: APPROVE | REJECT, reason}.
- * Không chồng ngày với biểu giá đã duyệt cùng loại, cùng khu vực; biểu giá cũ đang mở (không có ngày hết) và bắt đầu
- * trước thì tự đóng vào ngày trước ngày hiệu lực mới.
- */
-function tariffApprove_(ctx) {
-  var p = ctx.req.payload || {};
-  var errs = [];
-  if (['APPROVE', 'REJECT'].indexOf(p.decision) < 0) errs.push(fieldError_('decision', 'REQUIRED'));
-  if (p.decision === 'REJECT' && !trimStr_(p.reason)) errs.push(fieldError_('reason', 'REQUIRED'));
-  if (errs.length) throw validationError_(errs);
-  return executeWrite_(ctx, {
-    entity_type: 'TARIFF', entity_id: p.tariff_id,
-    build: function () {
-      var t = tariffOrThrow_(p.tariff_id);
-      var basis = assertNotSelf_(ctx, 'tariff.approve', [t.created_by, t.updated_by]);
-      assertVersion_(ctx, t, 'TARIFF', 'UtilityTariffs');
-      if (t.status !== 'DRAFT') throw validationError_([fieldError_('status', 'STATUS_INVALID')]);
-      var row = clone_(t); delete row.__row;
-      var writes = [];
-      if (p.decision === 'REJECT') {
-        row.status = 'REJECTED'; row.reject_reason = trimStr_(p.reason).slice(0, 300);
-      } else {
-        var others = readRows_('UtilityTariffs').filter(function (x) {
-          return x.tariff_id !== t.tariff_id && !x.archived_at && x.status === 'APPROVED' && x.utility_type === t.utility_type && (x.location_id || '') === (t.location_id || '');
-        });
-        others.forEach(function (x) {
-          var xTo = x.effective_to || '9999-12-31', tTo = t.effective_to || '9999-12-31';
-          if (x.effective_from > tTo || xTo < t.effective_from) return; // không chồng
-          if (!x.effective_to && x.effective_from < t.effective_from) {
-            var x2 = clone_(x); delete x2.__row;
-            x2.effective_to = addDaysIso_(t.effective_from, -1);
-            cUpdate_(ctx, x2);
-            writes.push({ sheet: 'UtilityTariffs', mode: 'update', row: x2 });
-            return;
-          }
-          throw validationError_([fieldError_('effective_from', 'TARIFF_OVERLAP')]);
-        });
-        row.status = 'APPROVED'; row.approved_by = ctx.user.user_id; row.approved_at = isoVN_(now_());
-      }
-      cUpdate_(ctx, row);
-      writes.unshift({ sheet: 'UtilityTariffs', mode: 'update', row: row });
-      return {
-        writes: writes,
-        result: { entity_type: 'TARIFF', entity_id: row.tariff_id, status: row.status, record_version: row.record_version, record: projectRow_(ctx, row, 'UtilityTariffs') },
-        record_version: row.record_version,
-        audit: { entity_type: 'TARIFF', entity_id: row.tariff_id, before_json: { status: t.status }, after_json: { status: row.status, closed: writes.length - 1 || undefined }, reason: trimStr_(p.reason || p.self_approval_reason), auth_basis: selfBasis_(basis) }
-      };
-    }
-  });
-}
-
-/** tariff.view: danh sách biểu giá (mọi trạng thái) */
-function tariffView_(ctx) {
-  var items = readRows_('UtilityTariffs').filter(function (t) { return !t.archived_at; }).map(function (t) { return projectRow_(ctx, t, 'UtilityTariffs'); });
-  items.sort(function (a, b) { return String(a.utility_type).localeCompare(String(b.utility_type)) || String(b.effective_from).localeCompare(String(a.effective_from)); });
-  return { items: items };
-}
-
 // ===== 31_circuits.js =====
 /* 31_circuits: Tra cứu lộ điện — 1.4 §5.7, §10.2–10.3; phụ lục 1.5 mục 3.13 (B2), 4.4.7, 4.6, 6.9.2.
  * Nguồn → tủ → lộ → phụ tải. Nguồn (điểm nhận lưới, MBA, máy phát, tủ tổng) là một loại tủ; tủ nối hồ sơ Thiết bị (B2):
@@ -13930,6 +12674,12 @@ function rptEq_(L, id) { var e = L.eqs[id]; return e ? e.equipment_code : ''; }
 function rptEqName_(L, id) { var e = L.eqs[id]; return e ? rptName_(e) : ''; }
 function rptLoc_(L, id) { var l = L.locs[id]; return l ? l.location_code + ' · ' + rptName_(l) : ''; }
 function rptUser_(L, id) { var u = L.users[id]; return u ? u.display_name : ''; }
+/** Chuỗi khu vực từ khu vực của hồ sơ lên các khu vực cha (chuyển từ 30_utilities.js khi gỡ điện nước, d4.47) */
+function locationChain_(locs, id) {
+  var out = [], seen = {};
+  while (id && locs[id] && !seen[id]) { out.push(id); seen[id] = true; id = locs[id].parent_location_id; }
+  return out;
+}
 /** Hồ sơ thuộc khu vực lọc (gồm khu vực con) */
 function rptInLoc_(L, locId, filterLoc) { return !filterLoc || locationChain_(L.locs, locId).indexOf(filterLoc) >= 0; }
 function rptInRange_(d, f) { var s = String(d || '').slice(0, 10); return (!f.from || s >= f.from) && (!f.to || s <= f.to); }
@@ -18179,4 +16929,4 @@ function bgSet_(ctx) {
 
 // ===== i18n/labels.json =====
 /** Bản chép từ điển nhãn của app (5.3) cho email, Excel, lời báo */
-var LABELS = {"nav.home":["Trang chủ","首页"],"nav.work":["Công việc","工单"],"nav.scan":["Quét QR","扫码"],"nav.alerts":["Nhắc hạn","到期提醒"],"nav.account":["Tài khoản","账户"],"menu.title":["Danh mục","功能菜单"],"module.equipment":["Thiết bị","设备"],"module.maintenance":["Bảo trì","保养"],"module.repairs":["Sửa chữa","维修"],"module.warehouse":["Kho vật tư","物料库"],"module.utilities":["Điện nước","水电"],"module.reports":["Báo cáo","报表"],"module.circuits":["Tra cứu lộ điện","电路查询"],"module.contracts":["Hợp đồng thuê ngoài","外包合同"],"module.inspections":["Kiểm định","检验"],"tab.specs":["Thông số","参数"],"tab.parts":["Linh kiện","配件"],"tab.documents":["Tài liệu","文件"],"tab.history":["Lịch sử","历史记录"],"tab.plans":["Kế hoạch","计划"],"tab.work_orders":["Phiếu thực hiện","执行工单"],"tab.calendar":["Lịch","日程"],"tab.catalog":["Danh mục","物料目录"],"tab.parts_by_equipment":["Vật tư theo máy","设备用料"],"tab.requests":["Đề nghị","物料申请"],"tab.usage":["Lượng dùng","物料用量"],"btn.import_excel":["Nhập Excel","导入Excel"],"btn.export_excel":["Xuất Excel","导出Excel"],"btn.report":["Báo cáo","报表"],"btn.qr":["QR","二维码"],"btn.view_qr":["Xem QR","查看二维码"],"btn.print_qr":["In QR","打印二维码"],"btn.save_draft":["Lưu nháp","保存草稿"],"btn.submit_review":["Gửi duyệt","提交审核"],"btn.submit_acceptance":["Gửi nghiệm thu","提交验收"],"btn.approve":["Duyệt","批准"],"btn.reject":["Từ chối","驳回"],"btn.accept_pass":["Nghiệm thu đạt","验收通过"],"btn.accept_fail":["Không đạt, trả lại","验收不通过"],"btn.add":["Thêm","新增"],"btn.edit":["Sửa","编辑"],"btn.save":["Lưu","保存"],"btn.cancel":["Hủy","取消"],"btn.back":["Quay lại","返回"],"btn.close":["Đóng","关闭"],"btn.ok":["Đồng ý","确定"],"btn.confirm":["Đúng","确认"],"btn.retry":["Thử lại","重试"],"btn.more":["Thêm thao tác","更多操作"],"btn.search":["Tìm","搜索"],"btn.filter":["Lọc","筛选"],"btn.clear_filter":["Bỏ lọc","清除筛选"],"btn.sync_now":["Đồng bộ ngay","立即同步"],"btn.export_backup":["Xuất dự phòng","导出备份"],"btn.keep_drafts":["Giữ nháp trên máy","保留本机草稿"],"btn.delete_drafts":["Xóa nháp","删除草稿"],"btn.delete_draft":["Xóa nháp","删除草稿"],"btn.change_pin":["Đổi PIN","修改PIN"],"btn.logout":["Đăng xuất","退出登录"],"btn.logout_all":["Đăng xuất mọi thiết bị","退出所有设备"],"btn.relogin":["Đăng nhập lại","重新登录"],"btn.download":["Tải về","下载"],"btn.open_save":["Mở / Lưu","打开/保存"],"btn.download_offline":["Tải để xem ngoại tuyến","下载以离线查看"],"btn.remove_offline":["Bỏ lưu ngoại tuyến","取消离线保存"],"btn.set_private":["Đặt riêng tư","设为私有"],"btn.suggest_translation":["Gợi ý dịch","翻译建议"],"btn.retranslate":["Dịch lại","重新翻译"],"btn.backup_now":["Sao lưu ngay","立即备份"],"btn.resend":["Gửi lại","重新发送"],"btn.archive":["Ngừng sử dụng","停用"],"btn.unarchive":["Dùng lại","恢复使用"],"btn.upload":["Tải lên","上传"],"btn.add_link":["Thêm liên kết","添加链接"],"btn.take_photo":["Chụp ảnh","拍照"],"btn.choose_file":["Chọn tệp","选择文件"],"btn.remove":["Bỏ","移除"],"btn.use_server":["Dùng bản máy chủ","采用服务器版本"],"btn.edit_on_server":["Sửa tiếp trên bản máy chủ","基于服务器版本修改"],"btn.copy_to_draft":["Chép thành nháp mới","复制为新草稿"],"btn.view":["Xem","查看"],"btn.open":["Mở","打开"],"btn.revoke":["Thu hồi","撤销"],"btn.replace_part":["Thay linh kiện","更换配件"],"btn.link_part":["Gắn linh kiện có sẵn","关联已有配件"],"btn.new_part":["Thêm linh kiện mới","新增配件"],"btn.edit_unlink":["Sửa/Gỡ liên kết","编辑或解除关联"],"btn.unlink":["Gỡ liên kết","解除关联"],"btn.schedule":["Lịch hẹn","预约"],"btn.month_calendar":["Lịch tháng","月历"],"btn.acknowledge":["Tiếp nhận","受理"],"wo_status.DRAFT":["Nháp","草稿","grey"],"wo_status.ASSIGNED":["Đã giao việc","已分配","navy"],"wo_status.IN_PROGRESS":["Đang làm","进行中","navy"],"wo_status.PENDING_ACCEPTANCE":["Chờ nghiệm thu","待验收","amber"],"wo_status.COMPLETED":["Hoàn thành","已完成","green"],"wo_status.CANCELLED":["Đã hủy","已取消","grey"],"repair_status.REPORTED":["Mới báo","新报告","amber"],"repair_status.ASSIGNED":["Đã phân công","已分配","navy"],"repair_status.IN_PROGRESS":["Đang xử lý","处理中","navy"],"repair_status.PENDING_ACCEPTANCE":["Chờ nghiệm thu","待验收","amber"],"repair_status.COMPLETED":["Hoàn thành","已完成","green"],"repair_status.CANCELLED":["Đã hủy","已取消","grey"],"mreq_status.DRAFT":["Nháp","草稿","grey"],"mreq_status.PENDING_APPROVAL":["Chờ duyệt","待审核","amber"],"mreq_status.APPROVED":["Đã duyệt","已批准","green"],"mreq_status.REJECTED":["Bị từ chối","已驳回","red"],"mreq_status.CANCELLED":["Đã hủy","已取消","grey"],"mreq_status.PENDING_WAREHOUSE":["Chờ chuyển kho","待转仓库","amber"],"mreq_status.SENT":["Đã gửi kho","已发送仓库","navy"],"mreq_status.PARTIALLY_ISSUED":["Đã xuất một phần","部分出库","amber"],"mreq_status.FULFILLED":["Đã xuất đủ","已全部出库","green"],"cert_status.DRAFT":["Nháp","草稿","grey"],"cert_status.PENDING_APPROVAL":["Chờ duyệt","待审核","amber"],"cert_status.APPROVED":["Đã duyệt","已批准","green"],"cert_status.REJECTED":["Bị từ chối","已驳回","red"],"cert_status.SUPERSEDED":["Đã thay thế","已被取代","grey"],"cert_status.REVOKED":["Đã thu hồi","已撤销","red"],"renewal_status.DRAFT":["Nháp","草稿","grey"],"renewal_status.PENDING_APPROVAL":["Chờ duyệt","待审核","amber"],"renewal_status.APPROVED":["Đã duyệt","已批准","green"],"renewal_status.REJECTED":["Bị từ chối","已驳回","red"],"stock_status.DRAFT":["Nháp","草稿","grey"],"stock_status.PENDING_APPROVAL":["Chờ duyệt","待审核","amber"],"stock_status.APPROVED":["Đã duyệt","已批准","green"],"stock_status.CANCELLED":["Đã hủy","已取消","grey"],"stock_status.POSTED":["Đã chốt","已过账","green"],"usage_status.DRAFT":["Nháp","草稿","grey"],"usage_status.PENDING_CONFIRMATION":["Chờ xác nhận","待确认","amber"],"usage_status.CONFIRMED":["Đã xác nhận","已确认","green"],"reset_status.PREVIEWED":["Đã xem trước","已预览","grey"],"reset_status.LOCKED":["Đã khóa vận hành","已锁定","amber"],"reset_status.BACKING_UP":["Đang sao lưu","正在备份","navy"],"reset_status.RESETTING":["Đang xóa","正在清除","navy"],"reset_status.VERIFYING":["Đang kiểm tra","正在校验","navy"],"reset_status.COMPLETED":["Hoàn tất","已完成","green"],"reset_status.FAILED_NEEDS_RECOVERY":["Lỗi, cần xử lý tiếp","失败，需恢复","red"],"import_status.VALIDATING":["Đang kiểm tra","校验中","navy"],"import_status.NEEDS_FIX":["Cần sửa lỗi","需修正","red"],"import_status.READY":["Sẵn sàng nhập","可导入","green"],"import_status.PENDING_APPROVAL":["Chờ duyệt","待审核","amber"],"import_status.COMMITTING":["Đang ghi","写入中","navy"],"import_status.COMMITTED":["Đã nhập","已导入","green"],"import_status.PARTIAL":["Nhập dở","部分导入","amber"],"import_status.FAILED":["Thất bại","失败","red"],"op_state.QUEUED":["Chờ gửi","待同步","amber"],"op_state.PREPARED":["Đang gửi","同步中","navy"],"op_state.SENDING":["Đang gửi","同步中","navy"],"op_state.COMMITTED":["Đã lưu máy chủ","已同步","green"],"op_state.FAILED":["Lỗi gửi","同步失败","red"],"op_state.REJECTED":["Bị từ chối","被拒","red"],"op_state.CONFLICT":["Xung đột","冲突","red"],"op_state.UNKNOWN":["Chưa rõ kết quả","结果未知","amber"],"op_state.UNKNOWN_RESULT":["Chưa rõ kết quả","结果未知","amber"],"email_status.QUEUED":["Chờ gửi","待发送","amber"],"email_status.SENDING":["Đang gửi","发送中","navy"],"email_status.SENT":["Đã gửi","已发送","green"],"email_status.FAILED":["Gửi lỗi","发送失败","red"],"email_status.UNKNOWN":["Chưa rõ kết quả","结果未知","amber"],"email_status.SKIPPED":["Bỏ qua","已跳过","grey"],"contract_lifecycle.ACTIVE":["Đang hiệu lực","生效中","green"],"contract_lifecycle.SUPERSEDED":["Đã thay thế","已被取代","grey"],"contract_lifecycle.ENDED":["Đã kết thúc","已终止","grey"],"contract_lifecycle.NOT_RENEWED":["Không gia hạn","不续约","grey"],"alert_state.OPEN":["Đang nhắc","提醒中","amber"],"alert_state.ACKNOWLEDGED":["Đã tiếp nhận","已受理","navy"],"alert_state.RESOLVED":["Đã đóng","已关闭","grey"],"user_status.ACTIVE":["Đang hoạt động","正常","green"],"user_status.LOCKED":["Tạm khóa","已锁定","red"],"user_status.MUST_CHANGE_PIN":["Phải đổi PIN","需修改PIN","amber"],"user_status.DISABLED":["Ngừng dùng","已停用","grey"],"backup_status.VERIFIED":["Đã kiểm chứng","已校验","green"],"backup_status.INCONSISTENT":["Không nhất quán","不一致","amber"],"backup_status.FAILED":["Thất bại","失败","red"],"backup_status.RUNNING":["Đang sao lưu","备份中","amber"],"doc_kind.PHOTO_EQUIPMENT":["Ảnh thiết bị","设备照片"],"doc_kind.PHOTO_MATERIAL":["Ảnh vật tư","物料照片"],"doc_kind.PHOTO_SITE":["Ảnh hiện trường","现场照片"],"doc_kind.PHOTO_METER":["Ảnh đồng hồ","表计照片"],"doc_kind.CERTIFICATE":["Chứng nhận, biên bản kiểm định","检验证书、报告"],"doc_kind.DRAWING":["Bản vẽ, sơ đồ","图纸、图表"],"doc_kind.MANUAL":["Hướng dẫn, datasheet","说明书、技术资料"],"doc_kind.IMPORT_FILE":["File Excel đã nhập","已导入文件"],"doc_kind.OTHER":["Khác","其他"],"doc_kind.CONTRACT":["Hợp đồng, phụ lục","合同、附件"],"doc_kind.INVOICE":["Hóa đơn, biên bản dịch vụ","发票、服务记录"],"doc_kind.REPORT_FILE":["File báo cáo đã tạo","已生成报表"],"doc_scope.LINK_VIEW":["Ai có link: xem","知道链接者可查看","grey"],"doc_scope.MODULE_VIEW":["Riêng tư","私有","navy"],"doc_scope.COST_VIEW":["Riêng tư, có giá","私有（含价格）","navy"],"sharing.NOT_SHARED":["Chưa chia sẻ","未共享","grey"],"sharing.LINK_SHARED":["Đã chia sẻ link","已共享链接","green"],"sharing.PENDING":["Đang chia sẻ","共享中","amber"],"sharing.FAILED":["Chia sẻ lỗi","共享失败","red"],"sharing.REVOKED":["Đã đưa về riêng tư","已设为私有","grey"],"due_state.NOT_DUE":["Còn hạn","未到期","green"],"due_state.DUE_SOON":["Sắp tới hạn — Còn {N} ngày","即将到期 — 剩余 {N} 天","amber"],"due_state.DUE_TODAY":["Đến hạn hôm nay","今日到期","red"],"due_state.OVERDUE":["Quá hạn {N} ngày","已逾期 {N} 天","red"],"due_state.MISSING":["Chưa đủ hồ sơ","资料不全","amber"],"due_filter.ALL":["Tất cả","全部"],"due_filter.DUE_SOON":["Sắp tới hạn","即将到期"],"due_filter.DUE_TODAY":["Đến hạn hôm nay","今日到期"],"due_filter.OVERDUE":["Quá hạn","已逾期"],"due_filter.MISSING":["Chưa đủ hồ sơ","资料不全"],"record_status.INCOMPLETE":["Chưa đủ hồ sơ","资料不全","amber"],"record_status.VALID":["Hợp lệ","有效","green"],"record_status.FAILED":["Không đạt","不合格","red"],"record_status.REVOKED":["Đã thu hồi","已撤销","red"],"record_status.SUSPENDED":["Tạm ngưng","暂停","grey"],"inspection_result.PASS":["Đạt","合格","green"],"inspection_result.FAIL":["Không đạt","不合格","red"],"inspection_result.CONDITIONAL_PASS":["Đạt có điều kiện","有条件合格","amber"],"equipment_status.RUNNING":["Đang hoạt động","运行中","green"],"equipment_status.STOPPED":["Dừng máy","停机","red"],"equipment_status.UNDER_REPAIR":["Đang sửa","维修中","amber"],"equipment_status.UNDER_MAINTENANCE":["Đang bảo trì","保养中","amber"],"equipment_status.STANDBY":["Dự phòng","备用","grey"],"equipment_status.RETIRED":["Ngừng sử dụng","停用","grey"],"criticality.HIGH":["Quan trọng cao","关键"],"criticality.MEDIUM":["Quan trọng","重要"],"criticality.LOW":["Thường","一般"],"severity.HIGH":["Cao","高","red"],"severity.MEDIUM":["Trung bình","中","amber"],"severity.LOW":["Thấp","低","grey"],"priority.URGENT":["Khẩn","紧急","red"],"priority.HIGH":["Cao","高","amber"],"priority.NORMAL":["Thường","普通","grey"],"priority.LOW":["Thấp","低","grey"],"priority_tag.URGENT":["Ưu tiên khẩn","紧急优先","red"],"priority_tag.HIGH":["Ưu tiên cao","高优先","amber"],"priority_tag.LOW":["Ưu tiên thấp","低优先","grey"],"check_result.PENDING":["Chưa có kết quả","未填写","grey"],"check_result.PASS":["Đạt","合格","green"],"check_result.FAIL":["Không đạt","不合格","red"],"check_result.NA":["Không áp dụng","不适用","grey"],"overall_result.PASS":["Đạt","合格","green"],"overall_result.FAIL":["Không đạt","不合格","red"],"result_type.PASS_FAIL":["Đạt/Không đạt","合格/不合格"],"result_type.NUMBER":["Số đo","测量值"],"result_type.TEXT":["Ghi nhận","记录"],"acceptance_result.PASS":["Nghiệm thu đạt","验收通过","green"],"acceptance_result.FAIL":["Nghiệm thu không đạt","验收不通过","red"],"material_group.EQUIPMENT_PART":["Linh kiện thiết bị","设备配件"],"material_group.ELECTRICAL":["Vật tư điện","电气物料"],"material_group.WATER":["Vật tư nước","给排水物料"],"material_group.CONSUMABLE":["Vật tư tiêu hao","耗材"],"material_group.TOOL":["Dụng cụ","工具"],"material_group.PPE":["Bảo hộ","劳保用品"],"item_kind.COMPONENT":["Linh kiện","配件"],"item_kind.CONSUMABLE":["Tiêu hao","消耗品"],"item_kind.REUSABLE_TOOL":["Dụng cụ dùng lại","可重复使用工具"],"equipment_component.TRUE":["Gắn máy được","可关联设备","navy"],"equipment_component.FALSE":["Không gắn máy","不关联设备","grey"],"material_active.TRUE":["Đang dùng","在用","green"],"material_active.FALSE":["Ngừng dùng","停用","grey"],"utility_type.ELECTRICITY":["Điện","电"],"utility_type.WATER":["Nước","水"],"cost_source.MANUAL_REFERENCE":["Tham khảo","参考"],"cost_source.WAREHOUSE_POSTED":["Kho đã chốt","仓库已过账"],"part.unconfirmed":["Chưa xác nhận","未确认","amber"],"part.confirmed":["Đã xác nhận","已确认","green"],"part_event.LINKED":["Gắn linh kiện","关联配件"],"part_event.EDITED":["Sửa liên kết","修改关联"],"part_event.UNLINKED":["Gỡ liên kết","解除关联"],"part_event.APPROVED":["Xác nhận liên kết","确认关联"],"part_event.REMOVED":["Tháo","拆下"],"part_event.INSTALLED":["Lắp","安装"],"part_event.REPLACED":["Thay","更换"],"sync.offline":["Ngoại tuyến","离线"],"sync.online":["Trực tuyến","在线"],"sync.maintenance":["Bảo trì","维护中"],"sync.local_saved":["Đã lưu trên máy","已保存在本机"],"sync.queued":["Chờ gửi","待同步"],"sync.queued_count":["{N} mục chờ gửi","待同步数据 {N} 条"],"sync.sending":["Đang gửi","同步中"],"sync.committed":["Đã lưu máy chủ","已同步"],"sync.committed_n":["Đã lưu máy chủ: {N} mục","已同步：{N} 条"],"sync.conflict":["Xung đột, cần xử lý","冲突，需处理"],"sync.failed":["Lỗi gửi","同步失败"],"sync.last":["Lần đồng bộ cuối","上次同步"],"sync.offline_data":["Dữ liệu ngoại tuyến, cập nhật lúc {T}","离线数据，更新于 {T}"],"sync.need_network":["Cần kết nối mạng","需要网络连接"],"sync.dataset_reset":["Dữ liệu đã được đặt lại, cần tải lại","数据已重置，需重新加载"],"sync.safari_tab":["Đang chạy trong Safari: nháp có thể bị xóa sau 7 ngày không mở","在Safari中运行：7天未打开草稿可能被清除"],"sync.syncing":["Đang đồng bộ…","正在同步…"],"sync.done":["Đã đồng bộ","同步完成"],"sync.never":["Chưa đồng bộ","尚未同步"],"draft.rejected":["Nháp bị từ chối","被拒草稿"],"draft.old_epoch":["Nháp thế hệ dữ liệu cũ","旧数据草稿"],"draft.other_user":["Máy còn {N} nháp của người dùng khác","本机有 {N} 份其他用户的草稿"],"draft.title":["Nháp chờ đồng bộ","待同步草稿"],"draft.empty":["Không có mục nào","没有项目"],"draft.auto_delete":["Tự xóa sau {N} ngày","{N} 天后自动删除"],"draft.delete_confirm":["Xóa hẳn nháp này? Không lấy lại được.","确定删除此草稿？删除后无法恢复。"],"draft.delete_all_confirm":["Xóa hẳn {N} nháp chưa gửi? Không lấy lại được.","确定删除 {N} 份未同步草稿？删除后无法恢复。"],"draft.photos":["{N} ảnh","{N} 张照片"],"draft.created":["Tạo lúc","创建时间"],"draft.error_code":["Mã lỗi","错误代码"],"draft.size":["Dung lượng","大小"],"draft.recent_sent":["Đã gửi lên máy chủ (7 ngày gần nhất)","已同步（最近7天）"],"draft.sent_at":["Gửi lúc","同步时间"],"action.inspection.submit":["Nộp chứng nhận kiểm định","提交检验证书"],"action.contract.service.record":["Ghi dịch vụ hợp đồng","记录合同服务"],"action.doc.upload":["Tải tài liệu lên","上传文件"],"action.equipment.edit":["Sửa thiết bị","编辑设备"],"action.material.edit":["Sửa vật tư","编辑物料"],"conflict.title":["Xử lý xung đột","处理冲突"],"conflict.mine":["Bản của tôi","我的版本"],"conflict.server":["Bản máy chủ","服务器版本"],"conflict.diff":["Khác nhau","不同"],"conflict.by":["Người sửa","修改人"],"conflict.at":["Lúc","时间"],"conflict.use_server_confirm":["Bỏ thay đổi của bạn và dùng bản máy chủ? Có thể xuất dự phòng trước.","放弃您的修改并采用服务器版本？可先导出备份。"],"conflict.help":["Có người đã sửa hồ sơ này trước bạn. Không có nút ghi đè: chọn dùng bản máy chủ hoặc sửa tiếp trên bản máy chủ.","此记录已被他人先行修改。不提供覆盖：请采用服务器版本，或基于服务器版本继续修改。"],"auth.offline_unlock":["Mở khóa ngoại tuyến","离线解锁"],"auth.failed":["Mã nhân viên hoặc PIN không đúng","工号或PIN错误"],"auth.locked":["Tạm khóa do nhập sai PIN nhiều lần, thử lại sau {N} phút","因多次输错PIN已暂时锁定，请 {N} 分钟后重试"],"auth.paused":["Đăng nhập đang tạm dừng, thử lại sau {N} phút","登录已暂停，请 {N} 分钟后重试"],"auth.attempts_left":["Còn {N} lần thử","还可尝试 {N} 次"],"auth.temp_pin":["Bạn đang dùng PIN tạm, hãy đặt PIN mới","您正在使用临时PIN，请设置新PIN"],"auth.reauth":["Nhập lại PIN để tiếp tục","请重新输入PIN以继续"],"auth.revoked":["Phiên đã bị thu hồi hoặc quyền đã thay đổi","会话已撤销或权限已变更"],"auth.server_changed":["App đã chuyển sang máy chủ khác — đăng nhập lại. Nháp chưa gửi của máy chủ cũ nằm ở mục Nháp thế hệ dữ liệu cũ","应用已切换到其他服务器——请重新登录。旧服务器未发送的草稿在“旧数据草稿”中"],"auth.temp_pin_stale":["PIN tạm này không còn dùng được (đã có PIN tạm mới hơn, hoặc quá hạn đổi PIN). Đăng nhập lại bằng PIN tạm mới nhất","此临时PIN已失效（已发放更新的临时PIN或超过修改时限）。请用最新的临时PIN重新登录"],"auth.session_warn":["Phiên sắp hết hạn — {D}","会话即将到期 — {D}"],"auth.shared_device":["Máy dùng chung","公用设备"],"auth.switch_user":["Đăng nhập người khác","切换用户"],"auth.open_with_pin":["Mở bằng PIN","用PIN打开"],"auth.expired_offline":["Phiên đã hết hạn: chỉ xem nháp và xuất dự phòng","会话已过期：只能查看草稿和导出备份"],"auth.server_slow":["Máy chủ đang phản hồi chậm…","服务器响应较慢…"],"auth.hello":["Xin chào","你好"],"auth.step_connect":["Kết nối máy chủ","连接服务器"],"auth.step_data":["Cập nhật dữ liệu","更新数据"],"auth.step_open":["Mở trang chủ","打开首页"],"auth.seconds":["{N} giây","{N} 秒"],"auth.pin_skip_wait":["Không chờ mạng — mở bằng dữ liệu trên máy","不等网络 — 使用本机数据打开"],"auth.checking_pin":["Đang kiểm tra PIN…","正在验证PIN…"],"auth.resending":["Mạng chập chờn, đang gửi lại…","网络不稳定，正在重发…"],"auth.loading_data":["Đang tải dữ liệu…","正在加载数据…"],"auth.loading_page":["Đang tải dữ liệu (phần {N})…","正在加载数据（第 {N} 部分）…"],"auth.need_online_login":["Cần đăng nhập trực tuyến","需在线登录"],"auth.others_relogin":["Các thiết bị khác phải đăng nhập lại","其他设备需重新登录"],"auth.logout_all_confirm":["Mọi phiên, kể cả máy đang dùng, sẽ hết hiệu lực. Dùng khi mất điện thoại.","所有会话（包括本机）将失效。用于手机丢失时。"],"auth.logout_has_drafts":["Còn {N} mục chưa gửi lên máy chủ. Chọn cách xử lý trước khi đăng xuất.","仍有 {N} 条未同步到服务器。退出前请选择处理方式。"],"level.1":["Tra cứu","查询"],"level.2":["Nhân viên","员工"],"level.3":["Trưởng bộ phận","部门主管"],"level.4":["Quản trị","管理员"],"level.owner":["Chủ hệ thống","系统所有者"],"subrole.KY_THUAT":["Kỹ thuật viên","技术员"],"subrole.DOC_DIEN_NUOC":["Đọc điện nước","抄表员"],"subrole.HD_KD":["Quản lý hợp đồng/kiểm định","合同/检验管理"],"subrole.THU_KHO":["Thủ kho","仓管员"],"subrole.BAO_SU_CO":["Báo sự cố","报修员"],"account.profile":["Hồ sơ","个人资料"],"account.display_name":["Tên hiển thị","显示名称"],"account.level":["Cấp","级别"],"account.subroles":["Vai trò","岗位"],"account.no_subrole":["Chưa được giao vai trò","未分配岗位"],"account.sync":["Đồng bộ","同步"],"account.security":["Bảo mật","安全"],"account.sessions":["Phiên đăng nhập","登录会话"],"account.this_device":["Máy này","本机"],"account.issued":["Đăng nhập lúc","登录时间"],"account.last_seen":["Hoạt động gần nhất","最近活动"],"account.expires":["Hết hạn","到期"],"account.guide":["Hướng dẫn","使用指南"],"account.add_home":["Thêm app vào Màn hình chính: trong Safari bấm Chia sẻ → Thêm vào MH chính","将应用添加到主屏幕：在Safari中点击分享→添加到主屏幕"],"account.info":["Thông tin","信息"],"account.app_version":["Phiên bản app","应用版本"],"account.api_version":["Phiên bản API","API版本"],"account.server_version":["Phiên bản máy chủ","服务器版本"],"account.admin":["Quản trị","管理"],"account.poc":["Bàn thử PoC","PoC测试台"],"admin.users":["Người dùng và PIN tạm","用户与临时PIN"],"admin.permissions":["Phân quyền","权限"],"admin.catalog":["Danh mục chung","基础数据"],"admin.gmail":["Người nhận Gmail và nhật ký gửi","邮件收件人与发送记录"],"admin.backup":["Sao lưu","备份"],"admin.audit":["Nhật ký thao tác","操作日志"],"admin.status":["Trạng thái hệ thống","系统状态"],"admin.system_data":["Dữ liệu hệ thống","系统数据"],"reset_status.CANCELLED":["Đã hủy","已取消","grey"],"reset.epoch":["Thế hệ dữ liệu hiện tại","当前数据版本"],"reset.epoch_since":["Bắt đầu từ","起始于"],"reset.epoch_since_setup":["Từ lúc cài đặt","自安装起"],"reset.data_title":["Dữ liệu hiện có","现有数据"],"reset.group.catalog":["Danh mục: khu vực, nhà cung cấp, vật tư, thiết bị, linh kiện","基础目录：区域、供应商、物料、设备、配件"],"reset.group.work":["Công việc: bảo trì, sửa chữa, vật tư trên phiếu","工作：保养、维修、工单物料"],"reset.group.utilities":["Điện nước, lộ điện","水电、电路"],"reset.group.contracts":["Hợp đồng, kiểm định","合同、检验"],"reset.group.reports":["Báo cáo, nhập Excel, nhật ký nghiệp vụ","报表、Excel导入、业务日志"],"reset.group.alerts":["Nhắc hạn, thư chờ gửi","到期提醒、待发邮件"],"reset.group.qr":["Tem QR","二维码标签"],"reset.group.documents":["Ảnh, tài liệu (thông tin trong app)","图片、文件（应用内信息）"],"reset.records":["{N} bản ghi","{N} 条记录"],"reset.files_line":["{N} file app quản lý ({S} đang chia sẻ bằng link) · {E} liên kết ngoài","{N} 个应用管理的文件（{S} 个通过链接共享）· {E} 个外部链接"],"reset.last_backup":["Lần sao lưu gần nhất","最近一次备份"],"reset.go_backup":["Mở Sao lưu","打开备份"],"reset.btn_reset":["Xóa sạch dữ liệu vận hành","清空业务数据"],"reset.restore_note":["Khôi phục bản sao lưu: làm thủ công theo hướng dẫn","恢复备份：按指南手动操作"],"reset.restore_link":["Hướng dẫn khôi phục thủ công (Phần E)","手动恢复指南（E部分）"],"reset.last_reset":["Lần xóa sạch gần nhất","最近一次清空"],"reset.never":["Chưa từng","从未"],"reset.open_run":["Có một đợt xóa sạch chưa xong","有未完成的清空任务"],"reset.view_progress":["Xem tiến độ","查看进度"],"reset.preview_title":["Xem trước và xác nhận","预览并确认"],"reset.will_delete":["Sẽ xóa (máy chủ đếm)","将删除（服务器统计）"],"reset.kept_title":["Được giữ","保留"],"reset.kept_list":["Tài khoản và PIN, phân quyền, cấu hình, người nhận Gmail, từ điển thuật ngữ, logo, ảnh nền, mẫu báo cáo chuẩn, bản sao lưu, nhật ký đăng nhập","账户与PIN、权限、配置、Gmail收件人、术语词典、标志、背景图、标准报表模板、备份、登录日志"],"reset.qr_warning":["Tất cả tem QR hiện có sẽ hết hiệu lực, cần in tem mới","现有二维码标签将全部失效，需重新打印"],"reset.scope_me":["Phạm vi: app M&E (chưa kết nối app Kho)","范围：M&E 应用（尚未连接仓库应用）"],"reset.backup_first":["Máy chủ sao lưu có kiểm chứng trước khi xóa; sao lưu lỗi thì dừng, không xóa gì","服务器在删除前进行经校验的备份；备份失败则停止，不删除任何数据"],"reset.files_title":["Ảnh và tài liệu","图片与文件"],"reset.mode.KEEP":["Giữ file, bỏ khỏi app","保留文件，从应用中移除"],"reset.mode_hint.KEEP":["File vẫn nằm trong Drive của tài khoản M&E, đã về riêng tư (link cũ hết hiệu lực)","文件仍保留在 M&E 账户的云端硬盘中，已改为私有（旧链接失效）"],"reset.mode.TRASH":["Đưa file app quản lý vào thùng rác","将应用管理的文件移入回收站"],"reset.mode_hint.TRASH":["Còn lấy lại được trong thùng rác Drive khoảng 30 ngày","约30天内可在云端硬盘回收站中找回"],"reset.mode.DELETE":["Xóa vĩnh viễn file app quản lý","永久删除应用管理的文件"],"reset.mode_hint.DELETE":["Không hoàn tác được trong Drive; bản sao lưu không chứa ảnh, tài liệu","云端硬盘中无法撤销；备份不包含图片和文件"],"reset.mode_off":["Cần bật dịch vụ Drive API trong Apps Script","需在 Apps Script 中启用 Drive API 服务"],"reset.countdown":["Bản xem trước còn hiệu lực {T}","预览剩余有效时间 {T}"],"reset.expired":["Bản xem trước đã hết hạn — xem lại để lấy số mới","预览已过期——请重新预览以获取最新数据"],"reset.preview_again":["Xem lại","重新预览"],"reset.type_label":["Gõ đúng XÓA TOÀN BỘ để xác nhận","请输入 XÓA TOÀN BỘ 以确认"],"reset.type_wrong":["Chưa đúng — gõ đủ dấu: XÓA TOÀN BỘ (gõ XOÁ cũng được)","不正确 — 请输入带声调的 XÓA TOÀN BỘ（XOÁ 也可以）"],"reset.pin_label":["PIN của bạn","您的PIN"],"reset.btn_confirm":["Xác nhận xóa sạch","确认清空"],"reset.progress_title":["Tiến độ xóa sạch","清空进度"],"reset.step.PREPARE":["Chuẩn bị","准备"],"reset.step.BACKUP":["Sao lưu","备份"],"reset.step.DELETE":["Xóa","清除"],"reset.step.VERIFY":["Kiểm tra","校验"],"reset.step.DONE":["Hoàn tất","已完成"],"reset.files_progress":["Ảnh, tài liệu: {A}/{B} file, lỗi {C}","图片、文件：{A}/{B} 个，失败 {C}"],"reset.running_note":["Máy chủ đang làm — để màn này mở để theo dõi; đóng app thì máy chủ vẫn làm tiếp","服务器正在处理——可保持此页面打开查看；关闭应用后服务器仍会继续"],"reset.failed":["Bị dừng ở bước {S} · mã lỗi {C}","在步骤 {S} 停止 · 错误代码 {C}"],"reset.failed_keep":["Hệ thống vẫn bảo trì cho tới khi tiếp tục xong hoặc hủy","在继续完成或取消之前，系统保持维护状态"],"reset.btn_continue":["Tiếp tục","继续"],"reset.btn_cancel_run":["Hủy đợt (chưa xóa gì)","取消（尚未删除任何数据）"],"reset.cancel_confirm":["Hủy đợt xóa sạch? Dữ liệu chưa bị xóa, app mở lại bình thường","取消清空？数据尚未删除，应用将恢复正常"],"reset.done_at":["Đã xóa sạch lúc {T}","已于 {T} 清空"],"reset.backup_ref":["Bản sao lưu trước khi xóa: {R}","清空前备份：{R}"],"reset.files_receipt":["File: giữ {K} · thùng rác {T} · xóa vĩnh viễn {D} · không tìm thấy {M} · không xử lý được {F}","文件：保留 {K} · 回收站 {T} · 永久删除 {D} · 未找到 {M} · 无法处理 {F}"],"reset.print_new_qr":["In tem QR mới cho hồ sơ nhập lại; tem cũ đã hết hiệu lực","请为重新导入的档案打印新二维码；旧标签已失效"],"reset.relogin_note":["Mọi người phải đăng nhập lại","所有人需重新登录"],"reset.btn_import":["Nhập dữ liệu mới","导入新数据"],"reset.import_order":["Thứ tự nhập: khu vực, nhà cung cấp, danh mục → vật tư → thiết bị → linh kiện theo máy → tủ, lộ, đồng hồ → kế hoạch, hợp đồng, kiểm định","导入顺序：区域、供应商、目录 → 物料 → 设备 → 设备配件 → 配电柜、回路、计量表 → 计划、合同、检验"],"reset.login_owner":["Hệ thống đang bảo trì (Xóa sạch dữ liệu). Chủ hệ thống đăng nhập để xem tiến độ","系统维护中（清空数据）。系统所有者请登录以查看进度"],"reset.recovery_expired":["Phiên xem tiến độ đã hết hạn — đăng nhập lại","进度查看会话已过期——请重新登录"],"reset.no_run":["Không có đợt xóa sạch nào đang chạy","没有正在运行的清空任务"],"reset.status_line":["Trạng thái","状态"],"reset.requested":["Yêu cầu lúc {T} · {U}","请求时间 {T} · {U}"],"home.week":["Lịch tuần này","本周日程"],"home.deadlines":["Thời hạn quan trọng","重要期限"],"home.due_soon":["Sắp tới hạn","即将到期"],"home.overdue":["Quá hạn","已逾期"],"home.none":["Không có","无"],"home.today_work":["Công việc hôm nay","今日工作"],"home.no_work_today":["Không có việc hôm nay","今天没有任务"],"home.wo_coming":["Phiếu bảo trì/sửa chữa","保养/维修工单"],"home.item_inspection":["Kiểm định","检验"],"home.item_contract":["Hợp đồng","合同"],"home.item_service":["Dịch vụ HĐ","合同服务"],"home.records":["{N} hồ sơ","{N} 条"],"col.type":["Loại","类型"],"col.code":["Mã","编号"],"col.content":["Nội dung","内容"],"col.equipment_location":["Thiết bị/Khu vực","设备/区域"],"col.due":["Hạn","期限"],"col.status":["Trạng thái","状态"],"col.cost":["Chi phí","费用"],"col.owner":["Phụ trách","负责人"],"col.name":["Tên","名称"],"col.actions":["Thao tác","操作"],"weekday.1":["T2","周一"],"weekday.2":["T3","周二"],"weekday.3":["T4","周三"],"weekday.4":["T5","周四"],"weekday.5":["T6","周五"],"weekday.6":["T7","周六"],"weekday.7":["CN","周日"],"screen.equipment_list":["Thiết bị","设备"],"screen.equipment":["Hồ sơ thiết bị","设备档案"],"screen.equipment_new":["Thêm thiết bị","新增设备"],"screen.equipment_edit":["Sửa thiết bị","编辑设备"],"screen.material":["Hồ sơ vật tư","物料档案"],"screen.material_new":["Thêm vật tư","新增物料"],"screen.material_edit":["Sửa vật tư","编辑物料"],"screen.spec_edit":["Thông số","参数"],"screen.part_link":["Gắn linh kiện","关联配件"],"screen.qr":["Mã QR","二维码"],"screen.labels":["In tem QR","打印二维码标签"],"field.valid_from":["Hiệu lực từ","有效期自"],"field.valid_to":["Hiệu lực đến","有效期至"],"field.end_date":["Ngày hết hạn","到期日"],"field.renewal_notice_date":["Hạn báo gia hạn","续约通知期限"],"field.not_set":["Chưa có","暂无"],"field.equipment_code":["Mã thiết bị","设备编号"],"field.code_auto":["Để trống để máy chủ tự cấp mã","留空则由服务器自动编号"],"field.date_from":["Từ ngày","开始日期"],"field.date_to":["Đến ngày","结束日期"],"list.showing":["Hiển thị {A}–{B} / {N}","显示第 {A}–{B} 条，共 {N} 条"],"field.name":["Tên","名称"],"field.name_vi":["Tên tiếng Việt","越南语名称"],"field.name_zh":["Tên tiếng Trung","中文名称"],"field.one_lang":["Chỉ cần nhập một thứ tiếng, máy chủ tự dịch bên kia","只需填写一种语言，服务器自动翻译另一种"],"field.category":["Loại thiết bị","设备类别"],"field.location":["Khu vực","区域"],"field.vendor":["Nhà cung cấp","供应商"],"field.manufacturer":["Hãng sản xuất","制造商"],"field.model":["Model","型号"],"field.serial":["Số serial","序列号"],"field.manufacture_year":["Năm sản xuất","制造年份"],"field.in_service_year":["Năm đưa vào sử dụng","投入使用年份"],"field.install_date":["Ngày lắp đặt","安装日期"],"field.warranty_end":["Hết bảo hành","保修到期"],"field.status":["Tình trạng","状态"],"field.criticality":["Mức quan trọng","重要程度"],"field.strict_safety":["Thiết bị nghiêm ngặt về an toàn","安全严格要求设备"],"field.strict_safety_on":["Có — thuộc danh mục máy, thiết bị có yêu cầu nghiêm ngặt về an toàn lao động","是 — 属于有严格安全要求的机器设备目录"],"field.registration_no":["Số đăng ký thiết bị","设备登记号"],"field.registration_hint":["Số đăng ký với cơ quan quản lý (thiết bị nghiêm ngặt)","在主管部门的登记号（严格要求设备）"],"field.power_from_spec":["Công suất (kW) trên báo cáo lấy từ thông số Công suất điện ở tab Thông số","报表的功率（kW）取自“参数”页的电功率"],"field.inspection_vendor":["Đơn vị kiểm định","检验单位"],"field.owner":["Người phụ trách","负责人"],"field.reason":["Lý do","原因"],"field.reason_required":["Bắt buộc nhập lý do","必须填写原因"],"field.choose":["— Chọn —","— 请选择 —"],"field.none":["— Không —","— 无 —"],"field.search_placeholder":["Tìm mã, tên, model, serial","搜索编号、名称、型号、序列号"],"field.include_retired":["Gồm thiết bị ngừng sử dụng","含停用设备"],"field.total":["Tổng {N}","共 {N} 条"],"field.new_status":["Tình trạng khi dùng lại","恢复后的状态"],"field.qr_key":["Mã tem","标签码"],"field.document_title":["Tên tài liệu","文件名称"],"field.document_kind":["Loại tài liệu","文件类型"],"field.document_date":["Ngày tài liệu","文件日期"],"field.file_version":["Phiên bản","版本"],"field.external_url":["Liên kết","链接"],"field.uploaded_by":["Người tải lên","上传人"],"field.material_code":["Mã vật tư","物料编号"],"field.part_number":["Part number","零件号"],"field.specification":["Thông số","规格"],"field.specification_vi":["Thông số tiếng Việt","越南语规格"],"field.specification_zh":["Thông số tiếng Trung","中文规格"],"field.base_unit":["Đơn vị cơ sở","基本单位"],"field.lead_time_days":["Thời gian đặt hàng (ngày)","订货周期（天）"],"field.group":["Nhóm","分组"],"field.item_kind":["Loại","类型"],"field.is_component":["Gắn máy được","可关联设备"],"field.installed_qty":["Lượng lắp","安装数量"],"field.unit":["Đơn vị","单位"],"field.function":["Chức năng","功能"],"field.function_vi":["Chức năng tiếng Việt","越南语功能"],"field.function_zh":["Chức năng tiếng Trung","中文功能"],"field.position":["Vị trí lắp","安装位置"],"field.position_vi":["Vị trí lắp tiếng Việt","越南语安装位置"],"field.position_zh":["Vị trí lắp tiếng Trung","中文安装位置"],"field.alternate":["Thay thế được duyệt","已批准替代件"],"field.compatibility_note":["Ghi chú tương thích","兼容性说明"],"field.effective_from":["Từ ngày","生效日期"],"field.material":["Vật tư","物料"],"field.spec_key":["Thông số","参数"],"field.spec_value":["Giá trị","数值"],"field.spec_text":["Giá trị dạng chữ","文字值"],"field.sort_order":["Thứ tự","排序"],"field.used_on":["Dùng cho thiết bị","适用设备"],"field.stock":["Tồn kho","库存"],"field.usage_history":["Lịch sử dùng","使用记录"],"field.photos":["Ảnh","照片"],"field.event":["Sự kiện","事件"],"field.date":["Ngày","日期"],"field.actor":["Người làm","执行人"],"field.note":["Ghi chú","备注"],"field.inspection_type":["Loại kiểm định","检验类型"],"field.certificate_number":["Số chứng nhận","证书编号"],"field.inspection_date":["Ngày kiểm định","检验日期"],"field.result":["Kết quả","结果"],"field.contract":["Hợp đồng","合同"],"field.service":["Dịch vụ","服务"],"field.required":["Bắt buộc nhập","必填"],"field.invalid":["Giá trị không hợp lệ","值无效"],"field.invalid_date":["Ngày không hợp lệ","日期无效"],"field.year_invalid":["Năm phải từ 1900 đến 2100","年份须在1900至2100之间"],"field.selected":["Đã chọn {N}","已选 {N} 项"],"field.custom_spec":["Thông số khác (danh mục)","其他参数（目录）"],"field.no_records":["Không có hồ sơ phù hợp","没有符合条件的记录"],"field.loading":["Đang tải…","加载中…"],"form.draft_restored":["Đã khôi phục nội dung chưa lưu trên máy","已恢复本机未保存的内容"],"form.discard_draft":["Bỏ nội dung chưa lưu","放弃未保存内容"],"form.saved":["Đã lưu máy chủ","已同步"],"form.my_value":["Bản của tôi","我的版本"],"form.server_loaded":["Đã nạp bản máy chủ. Chép lại thay đổi của bạn rồi Lưu","已载入服务器版本，请重新填写您的修改后保存"],"field.number_ambiguous":["Đã hiểu là {A}. Nếu là số hàng nghìn, gõ liền không dấu (vd 12350)","已识别为 {A}；如为千位数，请连续输入（如 12350）"],"field.number_bad_sep":["Không dùng dấu chấm/phẩy để tách hàng nghìn; gõ 1234567","请勿使用千位分隔符，请输入 1234567"],"field.unit_not_allowed":["Đơn vị không thuộc danh sách cho phép","单位不在允许范围内"],"spec.voltage":["Điện áp","电压"],"spec.rated_current":["Dòng điện định mức","额定电流"],"spec.electrical_power":["Công suất điện","电功率"],"spec.frequency":["Tần số","频率"],"spec.working_pressure":["Áp suất làm việc","工作压力"],"spec.flow_rate":["Lưu lượng","流量"],"spec.speed":["Tốc độ","转速"],"spec.dimensions":["Kích thước (D × R × C)","外形尺寸（长×宽×高）"],"spec.weight":["Trọng lượng","重量"],"spec.throughput":["Năng suất","产能"],"spec.rated_capacity_kva":["Dung lượng định mức (MBA)","额定容量"],"lookup_group.EQUIPMENT_CATEGORY":["Loại thiết bị","设备类别"],"lookup_group.UNIT":["Đơn vị tính","计量单位"],"lookup_group.SPEC_KEY":["Mẫu thông số","参数模板"],"lookup_group.CAUSE":["Nguyên nhân","原因"],"eq.summary":["Thông tin chung","基本信息"],"eq.archive_title":["Ngừng sử dụng thiết bị","停用设备"],"eq.archive_help":["Thiết bị chuyển sang Ngừng sử dụng và ẩn khỏi danh sách; tem QR báo hồ sơ đã ngừng; ảnh đang chia sẻ link được đưa về riêng tư","设备将标为停用并从列表隐藏；二维码提示记录已停用；已共享链接的照片将设为私有"],"eq.unarchive_title":["Dùng lại thiết bị","恢复使用设备"],"eq.no_specs":["Chưa có thông số","暂无参数"],"eq.add_spec":["Thêm thông số","新增参数"],"eq.remove_spec_confirm":["Bỏ dòng thông số này?","移除此参数？"],"eq.upload_photo":["Chụp/chọn ảnh thiết bị","拍摄/选择设备照片"],"eq.upload_file":["Tải tệp lên (PDF, ảnh)","上传文件（PDF、图片）"],"eq.archived_banner":["Thiết bị đã ngừng sử dụng","设备已停用"],"doc.archive_confirm":["Gỡ tài liệu này khỏi hồ sơ? Tệp trên Drive không bị xóa.","从档案中移除此文件？Drive中的文件不会被删除。"],"doc.set_private_confirm":["Đưa ảnh về riêng tư? Không có chiều ngược lại.","将照片设为私有？此操作不可撤销。"],"doc.link_open":["Mở liên kết","打开链接"],"doc.queued_offline":["Đã lưu trên máy, sẽ gửi khi có mạng","已保存在本机，联网后同步"],"mat.list":["Kho vật tư","物料库"],"mat.search_placeholder":["Tìm mã, tên, part number, model","搜索编号、名称、零件号、型号"],"mat.include_inactive":["Gồm vật tư ngừng dùng","含停用物料"],"mat.archive_title":["Ngừng dùng vật tư","停用物料"],"mat.archive_help":["Vật tư chuyển sang Ngừng dùng; máy đang gắn vẫn giữ liên kết và lịch sử","物料标为停用；已关联设备保留关联和历史"],"mat.reactivate":["Dùng lại vật tư","恢复使用物料"],"mat.no_parts":["Chưa gắn linh kiện","暂无配件"],"mat.pick":["Chọn vật tư gắn máy được","选择可关联设备的物料"],"mat.pick_empty":["Không có vật tư phù hợp. Chỉ vật tư đánh dấu \"Gắn máy được\" mới chọn được: sửa vật tư trong Kho vật tư và tick ô này, hoặc dùng nút Thêm linh kiện mới","没有符合的物料。只有标记为\"可关联设备\"的物料才能选择：请在物料库编辑该物料并勾选，或使用\"新增配件\"按钮"],"mat.unlink_title":["Gỡ liên kết linh kiện","解除配件关联"],"mat.unlink_help":["Kết thúc liên kết với máy này; vật tư vẫn còn trong danh mục","结束与此设备的关联；物料仍保留在目录中"],"mat.approve_title":["Xác nhận liên kết","确认关联"],"mat.not_used":["Chưa dùng cho thiết bị nào","尚未用于任何设备"],"mat.tab_hint":["Thêm danh mục hoặc gắn linh kiện không tự trừ tồn kho","新增目录或关联配件不会自动扣减库存"],"in.list":["Kiểm định","检验"],"in.requirement":["Hồ sơ yêu cầu kiểm định","检验要求档案"],"in.new_requirement":["Thêm yêu cầu kiểm định","新增检验要求"],"in.edit_requirement":["Sửa yêu cầu kiểm định","编辑检验要求"],"in.types":["Loại kiểm định","检验类型"],"in.type_new":["Thêm loại kiểm định","新增检验类型"],"in.submit":["Nộp chứng nhận mới","提交新证书"],"in.record":["Lần kiểm định","检验记录"],"in.current":["Chứng nhận hiện hành","现行证书"],"in.no_current":["Chưa có chứng nhận được duyệt","暂无已批准证书"],"in.pending":["Chờ duyệt","待审核"],"in.target":["Áp dụng cho","适用对象"],"in.by_equipment":["Theo thiết bị","按设备"],"in.by_location":["Theo khu vực","按区域"],"in.obligation":["Nghĩa vụ","义务"],"in.operational":["Vận hành","运行状态"],"in.revoke":["Thu hồi chứng nhận","撤销证书"],"in.suspend":["Tạm ngưng","暂停"],"in.resume":["Bỏ tạm ngưng","取消暂停"],"in.revoke_help":["Chứng nhận hiện hành chuyển sang Đã thu hồi; hạn hiện hành giữ nguyên","现行证书将标为已撤销；现行期限保持不变"],"in.approve_help":["Duyệt lần Đạt cập nhật hạn hiện hành; lần Không đạt giữ hạn cũ","批准合格记录将更新现行期限；不合格记录保留原期限"],"in.reject_reason":["Lý do từ chối","驳回原因"],"in.reference_basis":["Căn cứ","依据"],"in.interval":["Chu kỳ tham khảo (tháng)","参考周期（月）"],"in.required_docs":["Hồ sơ cần có","所需资料"],"in.no_mt":["Nội dung pháp lý: không dịch tự động, nhập thủ công thứ tiếng còn lại","法规内容：不自动翻译，请手动填写另一种语言"],"in.cert_photos":["Ảnh/tệp chứng nhận (riêng tư)","证书照片/文件（私有）"],"in.equipment_photo":["Ảnh thiết bị (xem bằng link)","设备照片（链接查看）"],"in.attachments":["Tệp đính kèm","附件"],"in.restriction":["Hạn chế","限制条件"],"in.cost":["Chi phí","费用"],"in.next_due":["Hạn tiếp theo (nếu có)","下次期限（如有）"],"in.month":["Tháng","月份"],"in.no_requirements":["Chưa có yêu cầu kiểm định","暂无检验要求"],"obligation.REQUIRED":["Bắt buộc","强制"],"obligation.VOLUNTARY":["Tự nguyện","自愿"],"operational.ACTIVE":["Đang áp dụng","执行中","green"],"operational.SUSPENDED":["Tạm ngưng","暂停","grey"],"due_filter.NOT_DUE":["Còn hạn","未到期"],"co.list":["Hợp đồng thuê ngoài","外包合同"],"co.detail":["Hồ sơ hợp đồng","合同档案"],"co.new":["Thêm hợp đồng","新增合同"],"co.edit":["Sửa hợp đồng","编辑合同"],"co.edit_terms":["Sửa hạn/giá trị","修改期限/金额"],"co.edit_terms_help":["Chỉ để chữa sai nhập liệu của phiên hiện hành; bắt nhập lý do, cần PIN","仅用于更正现行版本的录入错误；须填写原因并输入PIN"],"co.renewal":["Gia hạn","续约"],"co.renewal_new":["Tạo dự thảo gia hạn","创建续约草稿"],"co.renewal_draft":["Dự thảo gia hạn","续约草稿"],"co.renewal_help":["Dự thảo không đổi hạn hiện hành; chỉ sau khi duyệt mới thành phiên hiện hành","草稿不改变现行期限；批准后才成为现行版本"],"co.close":["Kết thúc hợp đồng","终止合同"],"co.close_help":["Dừng nhắc hạn và không gửi Gmail cho hợp đồng này","停止该合同的到期提醒和邮件"],"co.archive":["Lưu trữ hợp đồng","归档合同"],"co.number":["Số hợp đồng","合同编号"],"co.title":["Dịch vụ bảo dưỡng","保养服务"],"co.start_date":["Ngày bắt đầu","开始日期"],"co.value":["Giá trị","金额"],"co.currency":["Tiền tệ","币种"],"co.scope":["Phạm vi","范围"],"co.revision":["Phiên","版本"],"co.equipment":["Thiết bị trong phạm vi","合同范围内设备"],"co.services":["Dịch vụ","服务"],"co.add_equipment":["Thêm thiết bị","添加设备"],"co.interval":["Chu kỳ","周期"],"co.next_service":["Ngày dịch vụ tới","下次服务日期"],"co.service_due":["Ngày dịch vụ","服务日期"],"co.performed_at":["Ngày làm","执行日期"],"co.result":["Kết quả","结果"],"co.vendor_contact":["Người liên hệ bên cung cấp","供应商联系人"],"co.record_service":["Ghi dịch vụ","记录服务"],"co.accept_service":["Nghiệm thu dịch vụ","验收服务"],"co.add_service":["Thêm lịch dịch vụ","新增服务计划"],"co.days_left":["Còn lại","剩余"],"co.history":["Các phiên","历次版本"],"co.reference_marker":["đang nhắc","本次提醒"],"co.no_contracts":["Chưa có hợp đồng","暂无合同"],"co.lifecycle_filter":["Hiệu lực","效力"],"co.close_kind":["Hình thức","方式"],"co.no_approve_right":["Tài khoản này chưa có quyền Duyệt hợp đồng (Phân quyền: module Hợp đồng, ô A của cấp mình)","此账号没有合同审批权限（权限设置：合同模块中本级别的A项）"],"co.submit_other_warn":["Dự thảo này do người khác tạo. Nếu bạn gửi duyệt, cả bạn và người tạo đều không được duyệt; phải có một Trưởng bộ phận/Quản trị thứ ba. Thường người tạo tự gửi duyệt","此草稿由他人创建。若由您提交，您和创建人都不能审批，须由第三位主管/管理员审批。通常应由创建人自行提交"],"co.self_no_approve":["Bạn đã tạo hoặc gửi dự thảo này nên không tự duyệt được; cần Trưởng bộ phận/Quản trị khác duyệt","您创建或提交了此草稿，不能自行审批；需由其他主管/管理员审批"],"service_status.PLANNED":["Chờ thực hiện","待执行","amber"],"service_status.DONE":["Đã làm, chờ nghiệm thu","已执行，待验收","navy"],"service_status.ACCEPTED":["Đã nghiệm thu","已验收","green"],"interval.DAY":["ngày","天"],"interval.WEEK":["tuần","周"],"interval.MONTH":["tháng","月"],"interval.YEAR":["năm","年"],"history.part_events":["Linh kiện","配件"],"history.contracts":["Hợp đồng","合同"],"history.inspections":["Kiểm định","检验"],"history.created":["Tạo hồ sơ","创建档案"],"history.empty":["Chưa có lịch sử","暂无历史记录"],"tag.machine_translated":["dịch máy","机器翻译"],"tag.no_translation":["Chưa có bản dịch","暂无译文"],"tag.warehouse_not_connected":["Chưa kết nối kho","尚未连接仓库"],"tag.coming_soon":["Sắp có","即将推出"],"tag.coming_soon_hint":["Chức năng sẽ có ở đợt sau","该功能将在后续版本推出"],"tag.pending_code":["Chờ cấp mã","待分配编号"],"tag.sample_data":["Dữ liệu mẫu","示例数据"],"tag.env_test":["THỬ","测试"],"tag.archived":["Đã lưu trữ","已归档","grey"],"feature.not_enabled":["Chức năng chưa bật","功能尚未启用"],"sys.maintenance":["Hệ thống đang bảo trì","系统维护中"],"sys.maintenance_strip":["Hệ thống đang bảo trì — chỉ xem dữ liệu trên máy","系统维护中 — 仅可查看本机数据"],"sys.maintenance_unlock":["Hệ thống đang bảo trì (ví dụ đang Xóa sạch dữ liệu). Chỉ mở được dữ liệu đã có trên máy; bảo trì xong app tự kiểm tra lại.","系统维护中（例如正在清空数据）。仅可打开本机已有数据；维护结束后应用会自动重新检查。"],"sys.maintenance_over":["Hệ thống đã hết bảo trì","系统维护已结束"],"cost.hidden":["Không có quyền xem giá","无权查看价格"],"qr.foreign":["Mã này không thuộc M&E","此码不属于M&E"],"qr.unavailable":["Không tìm thấy hoặc không có quyền xem","未找到或无权查看"],"qr.inactive":["Hồ sơ đã ngừng sử dụng","记录已停用"],"qr.expired":["Tem đã hết hiệu lực","标签已失效"],"qr.not_in_restored":["Không có mã này trong dữ liệu hiện tại; dữ liệu đã khôi phục về bản sao lưu cũ, tem in sau thời điểm đó cần in lại","当前数据中无此码；数据已恢复至旧备份，此后打印的标签需重新打印"],"qr.scan_hint":["Dùng nút Quét trong app, không dùng app Camera","请使用应用内扫码，不要用相机应用"],"qr.label_small":["Nhỏ 70 × 37 mm (24 tem/A4)","小 70 × 37 mm（每张A4 24枚）"],"qr.label_large":["Lớn 105 × 74 mm (8 tem/A4)","大 105 × 74 mm（每张A4 8枚）"],"qr.offset":["Chỉnh lệch lề (mm)","边距微调（毫米）"],"qr.print_hint":["Dùng In của trình duyệt hoặc Lưu PDF; khổ A4, lề 0","请使用浏览器打印或另存为PDF；A4纸，边距0"],"qr.print_standalone":["Trên app Màn hình chính iPhone không in trực tiếp được: mở bằng Safari hoặc máy tính","iPhone主屏幕应用无法直接打印：请用Safari或电脑打开"],"misc.interim":["Màn đầy đủ đang được làm trong Đợt 1; tạm thời chỉ xem dữ liệu đã tải","完整页面正在第一阶段开发中，暂时只能查看已下载数据"],"qr.test_env_warning":["Môi trường THỬ: không in tem thật","测试环境：请勿打印正式标签"],"qr.entity.EQUIPMENT":["Thiết bị","设备"],"qr.entity.MATERIAL":["Vật tư","物料"],"qr.entity.INSPECTION_REQUIREMENT":["Yêu cầu kiểm định","检验要求"],"qr.entity.CONTRACT":["Hợp đồng thuê ngoài","外包合同"],"qr.entity.INSPECTION":["Lần kiểm định","检验记录"],"i18n.lang_vi":["Tiếng Việt","越南语"],"i18n.lang_zh":["Tiếng Trung","中文"],"i18n.checked":["Đã kiểm tra bản dịch","已核对译文"],"doc.too_large":["Tệp quá lớn để mở trong app","文件过大，无法在应用内打开"],"doc.photo_warning":["Không chụp hợp đồng/chứng nhận vào mục ảnh","请勿将合同或证书作为照片上传"],"doc.upload_too_large_mobile":["Tệp trên {N} MB: hãy tải lên từ máy tính","超过{N} MB的文件请在电脑上上传"],"doc.none":["Chưa có tài liệu","暂无文件"],"doc.uploading":["Đang tải lên…","正在上传…"],"doc.offline_saved":["Đã lưu để xem ngoại tuyến","已保存以便离线查看"],"doc.offline_stale":["Bản lưu đã cũ — tải lại khi có mạng","离线副本已过期——联网后重新下载"],"doc.offline_full":["Bộ nhớ ngoại tuyến đã đầy (tối đa {N} MB): bỏ lưu bớt tài liệu","离线存储已满（最多{N} MB）：请移除部分文件"],"err.network":["Không kết nối được máy chủ","无法连接服务器"],"err.unknown_result":["Chưa rõ kết quả, đang hỏi lại máy chủ","结果未知，正在向服务器确认"],"err.client":["Lỗi trên máy","本机错误"],"err.reload_new":["Tải lại bản mới","重新加载最新版本"],"err.reload_hint":["Nếu vừa có bản mới: bấm để tải lại toàn bộ app. Nháp chưa gửi vẫn giữ trên máy.","如刚更新版本：点击重新加载整个应用。未发送的草稿仍保留在本机。"],"err.not_found":["Không tìm thấy","未找到"],"err.forbidden":["Không có quyền","无权限"],"login":["Đăng nhập","登录"],"employee_code":["Mã nhân viên","员工编号"],"pin6":["PIN 6 số","六位数字密码"],"forgot_pin":["Quên PIN","忘记PIN"],"forgot_pin_help":["Liên hệ quản trị để đặt lại PIN","请联系管理员重置密码"],"same_account":["Dùng cùng tài khoản với iPhone","与iPhone使用同一账户"],"shared_device":["Máy dùng chung","公用设备"],"switch_user":["Đăng nhập người khác","切换用户"],"show_pin":["Hiện PIN","显示PIN"],"change_pin":["Đổi PIN","修改PIN"],"temp_pin":["Bạn đang dùng PIN tạm, hãy đặt PIN mới","您正在使用临时PIN，请设置新PIN"],"current_pin":["PIN hiện tại","当前PIN"],"new_pin":["PIN mới","新PIN"],"new_pin_again":["Nhập lại PIN mới","确认新PIN"],"pin_mismatch":["Hai lần nhập PIN mới không khớp","两次输入的新PIN不一致"],"no_reuse_pin":["Không dùng lại PIN của app khác","请勿重复使用其他应用的PIN"],"pin_weak":["PIN quá dễ đoán, hãy chọn PIN khác","PIN过于简单，请换一个"],"pin_format":["PIN phải gồm đúng 6 chữ số","PIN必须为6位数字"],"offline_unlock":["Mở khóa ngoại tuyến","离线解锁"],"open_with_pin":["Mở bằng PIN","用PIN打开"],"attempts_left":["Còn {N} lần thử","还可尝试 {N} 次"],"locked":["Tạm khóa do nhập sai PIN nhiều lần, thử lại sau {N} phút","因多次输错PIN已暂时锁定，请 {N} 分钟后重试"],"revoked":["Phiên đã bị thu hồi hoặc quyền đã thay đổi","会话已撤销或权限已变更"],"session_warn":["Phiên sắp hết hạn","会话即将到期"],"relogin":["Đăng nhập lại","重新登录"],"logout":["Đăng xuất","退出登录"],"offline":["Ngoại tuyến","离线"],"local_saved":["Đã lưu trên máy","已保存在本机"],"queued":["Chờ gửi","待同步"],"sending":["Đang gửi","同步中"],"committed":["Đã lưu máy chủ","已同步"],"conflict":["Xung đột, cần xử lý","冲突，需处理"],"failed":["Lỗi gửi","同步失败"],"last_sync":["Lần đồng bộ cuối","上次同步"],"sync_now":["Đồng bộ ngay","立即同步"],"need_network":["Cần kết nối mạng","需要网络连接"],"safari_tab":["Đang chạy trong Safari: nháp có thể bị xóa sau 7 ngày không mở","在Safari中运行：7天未打开草稿可能被清除"],"dataset_reset":["Dữ liệu đã được đặt lại, cần tải lại","数据已重置，需重新加载"],"maintenance":["Hệ thống đang bảo trì","系统维护中"],"network_error":["Không kết nối được máy chủ","无法连接服务器"],"unknown_result":["Chưa rõ kết quả, đang hỏi lại máy chủ","结果未知，正在向服务器确认"],"server_url":["Địa chỉ máy chủ (/exec)","服务器地址 (/exec)"],"server_url_missing":["Chưa có địa chỉ máy chủ","尚未设置服务器地址"],"server_url_bad":["Link phải có dạng https://script.google.com/macros/s/…/exec","链接格式应为 https://script.google.com/macros/s/…/exec"],"save":["Lưu","保存"],"cancel":["Hủy","取消"],"back":["Quay lại","返回"],"download":["Tải về","下载"],"open_save":["Mở / Lưu","打开/保存"],"set_private":["Đặt riêng tư","设为私有"],"export_backup":["Xuất dự phòng","导出备份"],"pending_code":["Chờ cấp mã","待分配编号"],"machine_translated":["dịch máy","机器翻译"],"no_translation":["Chưa có bản dịch","暂无译文"],"sample_data":["Dữ liệu mẫu","示例数据"],"scan":["Quét QR","扫码"],"scan_hint":["Dùng nút Quét trong app, không dùng app Camera","请使用应用内扫码，不要用相机应用"],"open_in_app":["Mở app M&E và dùng nút Quét","请打开M&E应用并使用扫码按钮"],"continue_here":["Tiếp tục trong Safari","在Safari中继续"],"manual_code":["Nhập mã","输入编号"],"qr_foreign":["Mã này không thuộc M&E","此码不属于M&E"],"qr_unavailable":["Không tìm thấy hoặc không có quyền xem","未找到或无权查看"],"qr_inactive":["Hồ sơ đã ngừng sử dụng","记录已停用"],"qr_expired":["Tem đã hết hiệu lực","标签已失效"],"qr_not_in_restored":["Không có mã này trong dữ liệu hiện tại","当前数据中无此码"],"doc_too_large":["Tệp quá lớn để mở trong app","文件过大，无法在应用内打开"],"upload_too_large_mobile":["Tệp trên {N} MB: hãy tải lên từ máy tính","超过{N} MB的文件请在电脑上上传"],"photo_warning":["Không chụp hợp đồng/chứng nhận vào mục ảnh","请勿将合同或证书作为照片上传"],"coming_soon":["Sắp có","即将推出"],"env_test":["THỬ","测试"],"poc_title":["Kiểm thử PoC","PoC测试"],"equipment":["Thiết bị","设备"],"inspections":["Kiểm định","检验"],"gmail.settings":["Cài đặt gửi","发送设置"],"gmail.enabled":["Bật gửi Gmail nhắc hạn","启用Gmail到期提醒"],"gmail.enabled_on":["Đang bật","已启用","green"],"gmail.enabled_off":["Đang tắt","已关闭","grey"],"gmail.hour":["Giờ gửi hằng ngày","每日发送时间"],"gmail.stages":["Mốc gửi cố định: còn 40, 30, 14, 7, 3, 1 ngày, đến hạn; quá hạn nhắc mỗi 7 ngày","固定提醒节点：剩余40、30、14、7、3、1天及到期当天；逾期每7天提醒一次"],"gmail.quota":["Hạn mức gửi còn lại hôm nay: {N} thư","今日剩余发送额度：{N}封"],"gmail.test_send":["Gửi thử","发送测试邮件"],"gmail.test_sent":["Đã gửi thử tới {N} người nhận đã xác nhận","已向{N}位已确认收件人发送测试邮件"],"gmail.recipients":["Người nhận","收件人"],"gmail.recipient":["Người nhận","收件人"],"gmail.email":["Địa chỉ email","邮箱地址"],"gmail.scope":["Nhận nhắc","接收提醒"],"gmail.scope.ALL":["Kiểm định và hợp đồng","检验和合同"],"gmail.scope.INSPECTION":["Chỉ kiểm định","仅检验"],"gmail.scope.CONTRACT":["Chỉ hợp đồng","仅合同"],"gmail.user":["Tài khoản gắn kèm (không bắt buộc)","关联账号（可选）"],"gmail.user_hint":["Gắn tài khoản thì chỉ nhận hồ sơ tài khoản đó được xem; tài khoản bị khóa thì ngừng nhận","关联账号后仅接收该账号可查看的记录；账号停用后停止接收"],"gmail.confirmed":["Đã xác nhận","已确认","green"],"gmail.unconfirmed":["Chưa xác nhận — chưa gửi","未确认——不发送","amber"],"gmail.confirm":["Xác nhận địa chỉ này đúng và được phép nhận thư","确认该地址正确且可以接收邮件"],"gmail.confirm_hint":["Đổi địa chỉ email thì phải xác nhận lại","更改邮箱地址后需重新确认"],"gmail.active":["Đang dùng","使用中"],"gmail.inactive":["Ngừng gửi","停止发送","grey"],"gmail.add_recipient":["Thêm người nhận","新增收件人"],"gmail.log":["Nhật ký gửi","发送记录"],"gmail.log_empty":["Chưa có thư nào","暂无邮件"],"gmail.stage":["Mốc","节点"],"gmail.resend_confirm":["Thư này có thể đã tới người nhận. Gửi lại một lần nữa?","该邮件可能已送达。确定再发送一次？"],"gmail.c3_masked":["Cấp 3 chỉ xem, địa chỉ email được che","三级仅可查看，邮箱地址已隐藏"],"gmail.error":["Lỗi","错误"],"gmail.turn_on":["Bật gửi Gmail","开启Gmail发送"],"gmail.turn_off":["Tắt gửi Gmail","关闭Gmail发送"],"adm.user.add":["Thêm người dùng","新增用户"],"adm.user.code":["Mã nhân viên","员工编号"],"adm.user.email":["Email (không bắt buộc)","邮箱（可选）"],"adm.user.last_login":["Đăng nhập cuối","最近登录"],"adm.user.sessions":["Phiên đang mở","在线会话"],"adm.user.temp_pin_title":["PIN tạm","临时PIN"],"adm.user.temp_pin_once":["PIN tạm chỉ hiện một lần. Ghi lại và đưa tận tay người dùng; hạn {H} giờ, đăng nhập xong phải đổi PIN","临时PIN只显示一次。请记下并当面交给用户；有效期{H}小时，登录后必须修改PIN"],"adm.user.temp_pin_until":["Hạn PIN tạm","临时PIN到期"],"adm.user.self_note":["Tài khoản của bạn: đổi PIN ở trang Tài khoản","这是您的账号：请在账户页修改PIN"],"adm.user.owner_note":["Chủ hệ thống: chỉ chủ hệ thống thao tác được","系统所有者：仅系统所有者可操作"],"adm.user.confirm_lock":["Khóa tài khoản này? Mọi phiên sẽ bị thu hồi","锁定该账号？所有会话将被撤销"],"adm.user.confirm_reset":["Cấp PIN tạm mới? PIN cũ hết dùng, mọi phiên bị thu hồi","发放新的临时PIN？旧PIN失效，所有会话将被撤销"],"adm.user.confirm_revoke":["Thu hồi mọi phiên của người này? Họ phải đăng nhập lại","撤销该用户的所有会话？该用户需重新登录"],"adm.user.pin_locked":["Đang khóa do nhập sai PIN","因输错PIN被锁定","amber"],"adm.user.role_note":["Đổi cấp hoặc vai trò làm mọi phiên của người này hết hiệu lực","修改级别或岗位后，该用户所有会话失效"],"adm.user.total":["{N} tài khoản","共{N}个账号"],"list.more":["Hiện thêm {N} (còn {R})","再显示{N}条（剩余{R}条）"],"adm.user.show_locked":["Hiện tài khoản đã khóa ({N})","显示已锁定的账号（{N}）"],"adm.user.hide_locked":["Ẩn tài khoản đã khóa","隐藏已锁定的账号"],"btn.reset_pin":["Cấp PIN tạm","发放临时PIN"],"btn.lock":["Khóa","锁定"],"btn.unlock":["Mở khóa","解锁"],"btn.set_role":["Đổi cấp/vai trò","修改级别/岗位"],"btn.revoke_sessions":["Thu hồi phiên","撤销会话"],"btn.copied":["Đã chép","已复制"],"btn.copy":["Chép","复制"],"perm_flag.V":["Xem","查看"],"perm_flag.C":["Tạo","新建"],"perm_flag.E":["Sửa","编辑"],"perm_flag.A":["Duyệt","审批"],"perm_flag.I":["Nhập Excel","导入"],"perm_flag.X":["Xuất","导出"],"perm_flag.$":["Xem giá","查看价格"],"perm_flag.R":["Xóa sạch","清空"],"perm_module.catalog":["Danh mục chung","基础数据"],"perm_module.users":["Người dùng","用户"],"perm_module.notifications":["Nhắc hạn, Gmail","提醒与邮件"],"perm_module.audit":["Nhật ký","日志"],"perm_module.backup":["Sao lưu","备份"],"perm_module.system":["Hệ thống","系统"],"adm.perm.review_note":["Duyệt bảng quyền này trước khi nhập dữ liệu thật","录入真实数据前请先审核本权限表"],"adm.perm.locked":["Ô khóa: không sửa trong app","锁定项：不能在应用中修改"],"adm.perm.ceiling":["Vượt trần quyền của cấp này","超出该级别的权限上限"],"adm.perm.unsaved":["Đã đổi {N} ô, chưa lưu","已修改{N}项，未保存"],"adm.perm.saved":["Đã lưu, có hiệu lực ngay","已保存，立即生效"],"adm.perm.subrole_map":["Vai trò cấp 2 → module chính (cố định trong mã, chỉ đọc)","二级岗位→主模块（代码固定，只读）"],"adm.perm.legend":["V Xem · C Tạo · E Sửa · A Duyệt · I Nhập Excel · X Xuất · $ Xem giá · R Xóa sạch","V查看 · C新建 · E编辑 · A审批 · I导入 · X导出 · $查看价格 · R清空"],"adm.cat.locations":["Khu vực","区域"],"adm.cat.vendors":["Nhà cung cấp","供应商"],"adm.cat.lookups":["Danh mục tra cứu","查找值"],"adm.cat.glossary":["Thuật ngữ","术语表"],"location_type.AREA":["Khu vực","区域"],"location_type.BUILDING":["Tòa nhà","楼栋"],"location_type.WORKSHOP":["Xưởng","车间"],"location_type.ROOM":["Phòng","房间"],"location_type.STATION":["Trạm","站"],"location_type.OTHER":["Khác","其他"],"field.location_code":["Mã khu vực","区域编号"],"field.parent_location":["Khu vực cha","上级区域"],"field.location_type":["Loại khu vực","区域类型"],"field.vendor_code":["Mã nhà cung cấp","供应商编号"],"field.vendor_name":["Tên nhà cung cấp","供应商名称"],"field.contact_name":["Người liên hệ","联系人"],"field.phone":["Điện thoại","电话"],"field.email":["Email","邮箱"],"field.address":["Địa chỉ","地址"],"field.services":["Dịch vụ","服务内容"],"field.lookup_group":["Nhóm","分组"],"field.lookup_code":["Mã","编码"],"field.lookup_code_hint":["Mẫu thông số: chữ thường, số, gạch dưới (vd belt_speed). Mã không đổi sau khi tạo","参数模板：小写字母、数字、下划线（如 belt_speed）。创建后编码不可修改"],"field.term_vi":["Thuật ngữ tiếng Việt","越南语术语"],"field.term_zh":["Thuật ngữ tiếng Trung","中文术语"],"field.in_use":["Đang dùng","使用中"],"catalog.active":["Đang dùng","使用中","green"],"catalog.inactive":["Ngừng dùng","停用","grey"],"glossary.approved":["Đã duyệt","已审核","green"],"glossary.unapproved":["Chưa duyệt — chưa dùng khi dịch","未审核——翻译时不使用","amber"],"glossary.approve":["Duyệt để dùng khi dịch máy","审核后用于机器翻译"],"glossary.help":["Chỉ thuật ngữ đã duyệt mới được dùng khi dịch máy; đổi thuật ngữ phải duyệt lại","只有已审核的术语才会用于机器翻译；修改术语后需重新审核"],"adm.backup.note":["Tự động hằng tuần ({D}, {H}:00), giữ {N} bản đã kiểm chứng. Khôi phục làm thủ công theo hướng dẫn","每周自动备份（{D} {H}:00），保留{N}份已校验备份。恢复需按指南手动操作"],"adm.backup.queued":["Đang chờ sao lưu, màn tự cập nhật…","等待备份中，页面自动刷新…"],"adm.backup.rows":["Số dòng","行数"],"adm.backup.docs":["Tài liệu","文件"],"adm.backup.time":["Thời điểm","时间"],"adm.backup.retry":["Chạy lại sau ghi đồng thời","因同时写入而重跑"],"adm.backup.last":["Lần sao lưu gần nhất","最近一次备份"],"adm.backup.restored":["Đã khôi phục lúc {T} từ bản {R}","已于{T}从备份{R}恢复"],"adm.backup.none":["Chưa có bản sao lưu","暂无备份"],"adm.backup.running":["Đang sao lưu (thường 1–3 phút), màn tự cập nhật…","正在备份（通常1–3分钟），页面自动刷新…"],"adm.backup.no_manifest":["Không có manifest.json: lần chạy bị dừng giữa chừng, xem Lần thực thi trong Apps Script","缺少manifest.json：运行中途停止，请查看Apps Script执行记录"],"adm.audit.tab_ops":["Thao tác","操作"],"adm.audit.tab_auth":["Đăng nhập","登录记录"],"adm.audit.before":["Trước","修改前"],"adm.audit.after":["Sau","修改后"],"adm.audit.user":["Người làm","操作人"],"adm.audit.time":["Thời gian","时间"],"adm.audit.action":["Thao tác","操作"],"adm.audit.entity":["Hồ sơ","记录"],"adm.audit.from":["Từ ngày","从"],"adm.audit.to":["Đến ngày","至"],"adm.audit.more":["Còn nữa — thu hẹp bộ lọc để xem thêm","还有更多——请缩小筛选范围"],"adm.audit.module_all":["Mọi module","全部模块"],"adm.audit.sessions":["Phiên đang hiệu lực","有效会话"],"adm.audit.attempts":["Lần đăng nhập gần đây","最近登录尝试"],"auth_outcome.SUCCESS":["Thành công","成功","green"],"auth_outcome.FAILED":["Sai PIN","PIN错误","red"],"auth_outcome.LOCKED":["Đang khóa","已锁定","red"],"auth_outcome.PAUSED":["Tạm dừng đăng nhập","暂停登录","amber"],"auth_outcome.DISABLED":["Tài khoản ngừng dùng","账号已停用","grey"],"auth_outcome.TEMP_PIN_EXPIRED":["PIN tạm hết hạn","临时PIN已过期","amber"],"auth_outcome.MUST_CHANGE_PIN":["Đăng nhập bằng PIN tạm","使用临时PIN登录","amber"],"auth_kind.LOGIN":["Đăng nhập","登录"],"auth_kind.REAUTH":["Nhập lại PIN","重新输入PIN"],"auth_kind.CHANGE_PIN":["Đổi PIN","修改PIN"],"auth_kind.RESET":["Xác nhận Xóa sạch","确认清空"],"adm.status.ok":["Đạt","正常","green"],"adm.status.warn":["Cảnh báo","警告","amber"],"adm.status.checked_at":["Kiểm lúc {T}","检查于{T}"],"adm.status.settings":["Cấu hình","系统设置"],"adm.status.readonly":["Chỉ đọc","只读","grey"],"adm.status.default":["Mặc định","默认"],"adm.status.maint_note":["Bật/tắt bảo trì chạy từ trình soạn Apps Script (adminMaintenanceOn/Off)","维护模式在Apps Script编辑器中开关（adminMaintenanceOn/Off）"],"adm.status.base_mismatch":["Khác địa chỉ app đang dùng ({U})","与当前应用地址不同（{U}）"],"adm.status.edit_setting":["Sửa cấu hình","修改设置"],"health.schema_version":["Phiên bản schema","架构版本"],"health.server_version":["Phiên bản máy chủ","服务器版本"],"health.dataset_epoch":["Thế hệ dữ liệu","数据批次"],"health.env":["Môi trường","环境"],"health.temp_props":["Khóa tạm còn sót trong Thuộc tính tập lệnh","脚本属性中残留的临时键"],"health.maintenance":["Bảo trì","维护模式"],"health.triggers":["Trigger đã cài","已安装触发器"],"health.reset_run":["Đợt xóa sạch còn dở","未完成的清空任务"],"health.trigger_minutes_24h":["Phút chạy trigger trong 24 giờ","24小时触发器运行分钟数"],"health.last_backup":["Sao lưu gần nhất","最近备份"],"health.mt_paused_until":["Tạm dừng dịch máy đến","机器翻译暂停至"],"health.login_paused_until":["Tạm dừng đăng nhập đến","登录暂停至"],"health.mail_quota":["Hạn mức Gmail còn lại hôm nay","今日Gmail剩余额度"],"health.last_mail_sent":["Thư nhắc hạn gửi gần nhất","最近发送的提醒邮件"],"health.app_base_url":["Địa chỉ app trong email","邮件中的应用地址"],"health.permissions_ceiling":["Ô quyền vượt trần hoặc thiếu","超出上限或缺失的权限项"],"health.documents_broken":["Tài liệu không mở được","无法打开的文件"],"health.spreadsheet_cells":["Số ô bảng tính (giới hạn 5 triệu)","表格单元格数（上限500万）"],"health.checksheet_feed":["Kết nối app Checksheet","点检表应用连接"],"adm.perm.module":["Module","模块"],"excel.title":["Nhập/xuất Excel","Excel导入导出"],"excel.tpl.glossary":["Thuật ngữ","术语表"],"excel.tpl.locations":["Khu vực","区域"],"excel.tpl.lookups":["Danh mục tra cứu","查找值"],"excel.tpl.vendors":["Nhà cung cấp","供应商"],"excel.tpl.materials":["Vật tư","物料"],"excel.tpl.equipment":["Thiết bị và thông số","设备及参数"],"excel.tpl.equipment_parts":["Linh kiện theo máy","设备配件"],"excel.tpl.inspection_types":["Loại kiểm định","检验类型"],"excel.tpl.inspection_requirements":["Yêu cầu kiểm định","检验要求"],"excel.tpl.inspections":["Chứng nhận kiểm định","检验证书"],"excel.tpl.contracts":["Hợp đồng và thiết bị","合同及设备"],"excel.tpl.alerts":["Nhắc hạn","到期提醒"],"excel.tpl.maintenance_plans":["Kế hoạch bảo trì và checklist","保养计划及检查表"],"excel.tpl.repairs_history":["Sự cố (lịch sử)","故障（历史）"],"excel.download_template":["Tải mẫu","下载模板"],"excel.choose_file":["Chọn tệp .xlsx để nhập","选择要导入的.xlsx文件"],"excel.reading":["Đang đọc tệp…","正在读取文件…"],"excel.sending":["Đang gửi kiểm tra {N}/{T} dòng…","正在提交校验 {N}/{T} 行…"],"excel.waiting_server":["Máy chủ còn đang ghi, chờ rồi ghi tiếp…","服务器仍在写入，稍候继续…"],"excel.committing":["Đang ghi {N}/{T} dòng…","正在写入 {N}/{T} 行…"],"excel.committing_wait":["Đang ghi dữ liệu lên máy chủ, có thể mất đến 1 phút. Không đóng trang.","正在写入服务器，可能需要1分钟，请勿关闭页面。"],"excel.summary":["Kết quả kiểm tra","校验结果"],"excel.add":["Thêm mới","新增"],"excel.update":["Cập nhật","更新"],"excel.errors":["Lỗi","错误"],"excel.unchanged":["Không đổi (bỏ qua)","无变化（跳过）"],"excel.mt_fields":["{N} trường sẽ được dịch máy sau khi nhập","导入后将机器翻译{N}个字段"],"excel.sensitive":["Lô nhạy cảm: người khác người nhập duyệt và ghi, có PIN; ghi là duyệt","敏感批次：须由导入人以外的人员审核写入（需PIN），写入即审核"],"excel.btn_commit":["Nhập dữ liệu","导入数据"],"excel.btn_submit":["Gửi duyệt","提交审核"],"excel.btn_cancel":["Hủy lô","取消批次"],"excel.btn_errors":["Tải danh sách lỗi","下载错误清单"],"excel.btn_open":["Mở lô","打开批次"],"excel.changes":["Trước – sau","修改前后"],"excel.sheet":["Sheet","工作表"],"excel.row":["Dòng","行"],"excel.field":["Cột","列"],"excel.batches":["Lô gần đây","最近批次"],"excel.committed":["Đã ghi {N} dòng","已写入{N}行"],"excel.failed_rows":["{N} dòng lỗi khi ghi","写入失败{N}行"],"excel.blocked":["Có lỗi: sửa tệp rồi chọn lại, nút Nhập dữ liệu bị khóa","有错误：请修改文件后重新选择，导入按钮已锁定"],"excel.wait_approval":["Đã gửi duyệt, chờ Trưởng bộ phận/Quản trị ghi","已提交审核，等待主管/管理员写入"],"excel.due":["Lọc hạn","期限筛选"],"excel.due.ALL":["Tất cả","全部"],"excel.due.DUE40":["Trong 40 ngày và quá hạn","40天内及已逾期"],"excel.due.OVERDUE":["Quá hạn","已逾期"],"excel.guide.title":["Hướng dẫn","使用说明"],"excel.guide.1":["Dòng 1 là khóa cột, không sửa; dòng 2 là nhãn; nhập dữ liệu từ dòng 3","第1行为列键，请勿修改；第2行为标签；从第3行开始填写"],"excel.guide.2":["Thêm mới: để trống cột ID. Sửa: giữ ID và record_version từ file xuất","新增：ID列留空。修改：保留导出文件中的ID和record_version"],"excel.guide.3":["Ngày ghi dd/mm/yyyy; mã là chữ (giữ số 0 đầu); không dùng công thức","日期格式dd/mm/yyyy；编号为文本（保留前导0）；不要使用公式"],"excel.guide.4":["Xóa một dòng trong file không xóa hồ sơ","在文件中删除行不会删除记录"],"excel.guide.5":["Chỉ cần nhập một thứ tiếng; máy chủ dịch sau khi nhập","只需填写一种语言；导入后服务器自动翻译"],"excel.guide.6":["Thứ tự nhập: thuật ngữ → khu vực → danh mục tra cứu → nhà cung cấp → vật tư → thiết bị → linh kiện → loại kiểm định → yêu cầu kiểm định → chứng nhận → hợp đồng → kế hoạch bảo trì và checklist → sự cố (lịch sử)","导入顺序：术语→区域→查找值→供应商→物料→设备→配件→检验类型→检验要求→证书→合同→保养计划及检查表→故障（历史）"],"excel.lists":["Danh mục mã","编码清单"],"excel.filters":["Điều kiện lọc","筛选条件"],"excel.generated_at":["Lúc tạo","生成时间"],"excel.generated_by":["Người tạo","生成人"],"excel.scope":["Phạm vi","范围"],"excel.required":["Bắt buộc","必填"],"excel.options":["Giá trị cho phép","允许值"],"excel.no_rows":["Tệp không có dòng dữ liệu (từ dòng 3)","文件没有数据行（从第3行起）"],"excel.bad_file":["Không đọc được tệp hoặc thiếu sheet {S}","无法读取文件或缺少工作表{S}"],"excel.exported":["Đã tạo tệp Excel","已生成Excel文件"],"mt.fail_repair_head":["Mục không đạt khi bảo trì","保养不合格项目"],"interval.OPERATING_HOURS":["giờ chạy","运行小时"],"i18n.suggest":["Gợi ý dịch","翻译建议"],"i18n.suggest_need_one":["Nhập một bên rồi bấm Gợi ý dịch","先填写一种语言再点翻译建议"],"i18n.check_required":["Tick \"Đã kiểm tra bản dịch\" trước khi lưu","保存前请勾选\"已核对译文\""],"i18n.retranslate":["Dịch lại","重新翻译"],"i18n.retranslated":["Đã dịch lại","已重新翻译"],"i18n.still_pending":["Dịch chưa được, thử lại sau","暂时无法翻译，请稍后再试"],"wk.mine":["Của tôi","我的"],"wk.all":["Trong phạm vi","全部范围"],"wk.next_go":["Tới nút","前往按钮"],"wk.pending_me":["Chờ bạn xử lý","待您处理"],"wk.pending.wo":["Phiếu bảo trì chờ nghiệm thu","保养工单待验收"],"wk.pending.repair":["Phiếu sửa chữa chờ nghiệm thu","维修单待验收"],"wk.pending.matreq":["Đề nghị vật tư chờ duyệt","物料申请待审核"],"wk.pending.drawing":["Bản vẽ chờ duyệt","图纸待审核"],"wk.pending_more":["Còn {N} việc khác — xem ở Bảo trì, Sửa chữa, Kho vật tư","另有 {N} 项 — 请在保养、维修、物料库中查看"],"wk.pending_banner":["Có {N} phiếu chờ bạn nghiệm thu","有 {N} 张单待您验收"],"wk.pending_count":["{N} việc chờ bạn xử lý","{N} 项待您处理"],"wk.kind.ALL":["Tất cả","全部"],"wk.kind.WO":["Bảo trì","保养"],"wk.kind.REPAIR":["Sửa chữa","维修"],"wk.group.OVERDUE":["Quá hạn","已逾期","red"],"wk.group.TODAY":["Hôm nay","今天","navy"],"wk.group.UPCOMING":["Sắp tới","即将进行","grey"],"wk.group.PENDING_ACCEPTANCE":["Chờ nghiệm thu","待验收","amber"],"wk.col.kind":["Loại","类型"],"wk.col.date":["Hạn / lúc báo","到期/报告时间"],"wk.col.assignee":["Người làm","执行人"],"wk.col.priority":["Ưu tiên","优先级"],"wk.col.severity":["Mức độ","严重程度"],"wk.empty":["Không có việc","暂无工作"],"wk.search_placeholder":["Tìm mã phiếu, thiết bị, nội dung","搜索单号、设备、内容"],"mt.wo":["Phiếu bảo trì","保养工单"],"mt.wo_new":["Lập phiếu bảo trì","新建保养工单"],"mt.wo_new_help":["Phiếu ngoài kế hoạch; trưởng ca/quản lý giao người làm","计划外工单；由班组长/主管分配执行人"],"mt.wo_new_help_lead":["Phiếu ngoài kế hoạch; chọn người làm để giao ngay, bỏ trống thì phiếu ở trạng thái Nháp","计划外工单；选择执行人即直接分配，不选则为草稿"],"mt.plan":["Kế hoạch bảo trì","保养计划"],"mt.plan_new":["Thêm kế hoạch","新增计划"],"mt.plan_edit":["Sửa kế hoạch","编辑计划"],"mt.plan_help":["Lịch cố định theo ngày mốc: kỳ sau tính từ ngày mốc, không dời theo ngày làm thực tế. Phiếu tự sinh trước hạn vài ngày (Cài đặt hệ thống)","按基准日固定周期：下次日期从基准日推算，不随实际完成日期顺延。工单在到期前数天自动生成（系统设置）"],"mt.plan_stop":["Ngừng kế hoạch","停用计划"],"mt.plan_resume":["Chạy lại kế hoạch","恢复计划"],"mt.no_plans":["Chưa có kế hoạch bảo trì","暂无保养计划"],"mt.title":["Nội dung công việc","工作内容"],"mt.source":["Nguồn","来源"],"mt.source_MANUAL":["Ngoài kế hoạch","计划外"],"mt.source_PLAN":["Theo kế hoạch","按计划"],"mt.due_date":["Hạn làm","到期日"],"mt.interval":["Chu kỳ","周期"],"mt.interval_type":["Kiểu chu kỳ","周期类型"],"mt.interval_type.DAY":["Theo ngày","按天"],"mt.interval_type.MONTH":["Theo tháng","按月"],"mt.interval_type.OPERATING_HOURS":["Theo giờ chạy","按运行小时"],"mt.interval_value":["Mỗi (số ngày/tháng/giờ)","间隔（天/月/小时数）"],"mt.every":["Mỗi","每"],"mt.anchor_date":["Ngày mốc","基准日"],"mt.anchor_hint":["Hạn đầu tiên: ngày mốc; ngày mốc đã qua thì là kỳ đầu tiên từ hôm nay","首次到期为基准日；基准日已过则为今天起的第一个周期"],"mt.next_due":["Hạn kế tiếp","下次到期"],"mt.hours_target":["Mốc giờ chạy làm tiếp","下次保养运行小时"],"mt.hours_target_hint":["Bỏ trống: lấy giờ chạy mới nhất + chu kỳ","留空：取最新运行小时 + 周期"],"mt.hours_left":["còn {N} h","还剩 {N} 小时"],"mt.hours_reached":["đã tới mốc","已到期"],"mt.hours_latest":["Giờ chạy mới nhất","最新运行小时"],"mt.hours":["Giờ chạy","运行小时"],"mt.hours_record":["Ghi giờ chạy","记录运行小时"],"mt.hours_last":["Lần ghi trước: {N} h · {D}","上次记录：{N} 小时 · {D}"],"mt.cumulative_hours":["Giờ chạy lũy kế (h)","累计运行小时（h）"],"mt.measured_at":["Thời điểm đọc","读数时间"],"mt.hours_reset":["Đồng hồ giờ chạy đã thay/đặt lại (ghi lý do vào Ghi chú)","运行小时表已更换/归零（请在备注中填写原因）"],"mt.hours_reset_tag":["Đặt lại đồng hồ","表计归零","amber"],"mt.hours_at_work":["Giờ chạy lúc làm (h)","保养时运行小时（h）"],"mt.checklist":["Checklist","检查表"],"mt.checklists":["Mẫu checklist","检查表模板"],"mt.checklist_new":["Thêm mẫu checklist","新增检查表模板"],"mt.checklist_edit":["Sửa mẫu checklist","编辑检查表模板"],"mt.checklist_name":["Tên mẫu checklist","检查表模板名称"],"mt.checklist_help":["Sửa mẫu tạo phiên bản mới; phiếu đã tạo giữ nguyên phiên bản cũ","修改模板会生成新版本；已生成的工单保留原版本"],"mt.checklist_stop":["Ngừng dùng mẫu","停用模板"],"mt.no_checklists":["Chưa có mẫu checklist","暂无检查表模板"],"mt.revision":["Phiên bản","版本"],"mt.revision_note":["Lưu sẽ tạo phiên bản {N}","保存后将生成第 {N} 版"],"mt.steps_n":["{N} bước","{N} 步"],"mt.used_by_plans":["{N} kế hoạch đang dùng","{N} 个计划在用"],"mt.step":["Bước","步骤"],"mt.step_add":["Thêm bước","添加步骤"],"mt.move_up":["Chuyển lên","上移"],"mt.result_type":["Kiểu kết quả","结果类型"],"mt.min":["Nhỏ nhất","最小值"],"mt.max":["Lớn nhất","最大值"],"mt.unit_required":["Số đo cần đơn vị","测量值需填写单位"],"mt.safety":["Lưu ý an toàn","安全注意事项"],"mt.safety_no_mt":["Lưu ý an toàn không dịch máy: nhập đủ hai thứ tiếng nếu cần","安全注意事项不使用机器翻译：如需请填写两种语言"],"mt.optional":["không bắt buộc","非必填"],"mt.default_assignee":["Người làm mặc định","默认执行人"],"mt.default_assignee_hint":["Phiếu sinh ra được giao ngay cho người này","生成的工单直接分配给此人"],"mt.estimated":["Thời gian dự kiến","预计用时"],"mt.last_done":["Lần làm gần nhất","最近完成"],"mt.filter.OPEN":["Đang mở","进行中"],"mt.filter.PENDING_ACCEPTANCE":["Chờ nghiệm thu","待验收"],"mt.filter.COMPLETED":["Hoàn thành","已完成"],"mt.filter.CANCELLED":["Đã hủy","已取消"],"mt.filter.ALL":["Tất cả","全部"],"mt.plan_filter.ACTIVE":["Đang chạy","启用中"],"mt.plan_filter.INACTIVE":["Đã ngừng","已停用"],"mt.plan_filter.ALL":["Tất cả","全部"],"plan_active.TRUE":["Đang chạy","启用中","green"],"plan_active.FALSE":["Đã ngừng","已停用","grey"],"mt.this_week":["Tuần này","本周"],"mt.prev_week":["Tuần trước","上周"],"mt.next_week":["Tuần sau","下周"],"mt.wo_generated":["Đã sinh phiếu {C}","已生成工单 {C}"],"mt.execution":["Thực hiện","执行情况"],"mt.start":["Bắt đầu làm","开始执行"],"mt.start_at":["Bắt đầu","开始时间"],"mt.end_at":["Kết thúc","结束时间"],"mt.now":["Bây giờ","现在"],"mt.downtime_start":["Dừng máy từ","停机开始"],"mt.downtime_end":["Chạy lại lúc","恢复运行"],"mt.downtime_note":["Ghi chú dừng máy","停机说明"],"mt.labor_minutes":["Thời gian công (phút)","工时（分钟）"],"mt.overall_result":["Kết quả chung","总体结果"],"mt.fail_forces_overall":["Có mục Không đạt nên kết quả chung là Không đạt","有不合格项，总体结果为不合格"],"mt.result_note":["Ghi chú kết quả","结果备注"],"mt.record_text":["Ghi nhận","记录内容"],"mt.measured_value":["Số đo","测量值"],"mt.allowed_range":["giới hạn","允许范围"],"mt.note_hint":["Ghi chú (nếu có)","备注（如有）"],"mt.out_of_range":["Ngoài giới hạn","超出范围","red"],"mt.items_left":["Còn {N} mục chưa xong","还有 {N} 项未完成"],"mt.unsaved":["Có thay đổi chưa lưu trên máy này","本机有未保存的修改"],"mt.unsaved_short":["Chưa lưu","未保存"],"mt.blocked":["Một thao tác trước của phiếu bị từ chối/xung đột nên các thay đổi sau đang chờ. Xử lý ở Nháp chờ đồng bộ","此工单之前的操作被拒绝/冲突，后续修改暂停发送。请在待同步草稿中处理"],"mt.has_rejected":["Có thao tác của phiếu bị từ chối hoặc xung đột","此工单有被拒绝或冲突的操作"],"mt.returned":["Bị trả lại","被退回"],"mt.return_reason":["Lý do không đạt","不通过原因"],"mt.accept_confirm":["Xác nhận phiếu đạt và hoàn thành. Kế hoạch tính kỳ sau theo lịch cố định","确认工单通过并完成。计划按固定周期计算下次日期"],"mt.accept_with_usage":["Xác nhận luôn {N} dòng vật tư thực dùng","同时确认 {N} 行实际用料"],"mt.self_no_accept":["Bạn đã làm/gửi/lập phiếu này nên không tự nghiệm thu","您执行/提交/创建了此工单，不能自行验收"],"mt.wait_accept":["Đang chờ trưởng ca/quản lý nghiệm thu","等待班组长/主管验收"],"mt.next.assign":["Bước tiếp: bấm Giao việc để chọn người làm","下一步：点击“分配”选择执行人"],"mt.next.wait_assign":["Đang chờ trưởng bộ phận giao việc","等待主管分配执行人"],"mt.next.start":["Bước tiếp: bấm Bắt đầu làm để mở checklist và khung Thực hiện","下一步：点击“开始执行”以填写检查表和执行情况"],"mt.next.wait_start":["Đang chờ {NAME} bấm Bắt đầu làm","等待 {NAME} 点击“开始执行”"],"mt.next.do":["Bước tiếp: ghi checklist, khung Thực hiện rồi bấm Gửi nghiệm thu","下一步：填写检查表和执行情况，然后点击“提交验收”"],"mt.next.wait_submit":["{NAME} đang làm, chờ gửi nghiệm thu","{NAME} 执行中，等待提交验收"],"mt.next.accept":["Bước tiếp: kiểm tra phiếu rồi bấm Nghiệm thu đạt hoặc Không đạt, trả lại","下一步：检查后点击“验收通过”或“验收不通过”"],"mt.next.wait_sync":["Đã lưu trên máy, tự gửi nghiệm thu khi có mạng","已保存在本机，联网后自动提交验收"],"mt.exec_locked":["Các ô bên dưới mở khi bấm Bắt đầu làm","点击“开始执行”后才能填写以下内容"],"mt.assign":["Giao việc","分配"],"mt.assign_help":["Người làm nhận phiếu ở Công việc · Của tôi","执行人在\"工单 · 我的\"中查看"],"mt.cancel":["Hủy phiếu","取消工单"],"mt.cancel_reason":["Lý do hủy","取消原因"],"mt.accepted":["Nghiệm thu","验收"],"mt.repair_created":["Đề nghị sửa chữa","维修申请"],"mt.repair_created_toast":["Đã tạo phiếu sửa chữa {C} cho mục không đạt","已为不合格项创建维修单 {C}"],"mt.fail_creates_repair":["Có mục Không đạt: khi gửi nghiệm thu, app tạo phiếu sửa chữa cho thiết bị này","有不合格项：提交验收时将为此设备创建维修单"],"mt.photos":["Ảnh, tài liệu","照片、文件"],"mt.photo_before":["Ảnh trước khi làm","保养前照片"],"mt.photo_after":["Ảnh sau khi làm","保养后照片"],"mt.photos_queued":["{N} ảnh/tệp chờ gửi","{N} 个照片/文件待发送"],"mt.timeline":["Mốc thời gian","时间节点"],"mt.tl.created":["Lập phiếu","创建工单"],"mt.tl.assigned":["Giao việc","分配"],"mt.tl.submitted":["Gửi nghiệm thu","提交验收"],"mt.tl.accepted":["Nghiệm thu","验收"],"mt.local_new_note":["Phiếu tạo trên máy, chưa gửi: ảnh, vật tư thêm được sau khi có mã phiếu","本机创建、尚未发送：获得单号后才能添加照片和物料"],"mt.offline_create":["Không có mạng: phiếu lưu trên máy và gửi khi có mạng; giao việc làm sau","无网络：工单保存在本机，联网后发送；之后再分配"],"mt.issue.item_missing":["Bước {N}: chưa có kết quả","第 {N} 步：未填写结果"],"mt.issue.range_note":["Bước {N}: ngoài giới hạn mà chọn Đạt, cần ghi chú","第 {N} 步：超出范围但选择合格，需填写备注"],"mt.issue.fail_note":["Bước {N}: Không đạt, cần ghi chú","第 {N} 步：不合格，需填写备注"],"mt.issue.overall":["Chưa chọn kết quả chung","未选择总体结果"],"mt.issue.overall_mismatch":["Có mục Không đạt: kết quả chung phải là Không đạt","有不合格项：总体结果须为不合格"],"mt.issue.start":["Chưa có giờ bắt đầu","未填写开始时间"],"mt.issue.end":["Chưa có giờ kết thúc","未填写结束时间"],"mt.issue.time_order":["Thời gian không hợp lệ (trước/sau, hoặc ở tương lai)","时间不合理（先后顺序或晚于当前时间）"],"mt.issue.downtime_note":["Máy còn dừng: cần ghi chú dừng máy","设备仍停机：需填写停机说明"],"mt.issue.usage":["Lượng vật tư không hợp lệ","物料用量无效"],"rp.title":["Phiếu sửa chữa","维修单"],"rp.new":["Báo sự cố","报告故障"],"rp.edit":["Sửa phiếu báo","编辑故障报告"],"rp.edit_closed":["Phiếu đã phân công/xử lý, không sửa phiếu báo được nữa","维修单已分配/处理中，不能再编辑报告"],"rp.send":["Gửi báo sự cố","提交故障报告"],"rp.sent":["Đã báo sự cố {C}","已报告故障 {C}"],"rp.saved_offline":["Đã lưu trên máy, sẽ gửi khi có mạng","已保存在本机，联网后发送"],"rp.offline_report":["Không có mạng: phiếu và ảnh lưu trên máy, tự gửi khi có mạng (không tạo trùng)","无网络：报告和照片保存在本机，联网后自动发送（不会重复）"],"rp.symptom":["Hiện tượng","故障现象"],"rp.symptom_hint":["Mô tả ngắn hiện tượng, vị trí","简要描述故障现象、位置"],"rp.severity":["Mức độ","严重程度"],"rp.severity_hint":["Bắt buộc chọn, không có mặc định","必须选择，无默认值"],"rp.severity_required":["Chọn mức độ","请选择严重程度"],"rp.machine_stopped":["Máy đang dừng","设备已停机"],"rp.stopped_at":["Dừng máy lúc","停机时间"],"rp.machine_down":["Đang dừng máy","停机中","red"],"rp.downtime":["Thời gian dừng","停机时长"],"rp.for_equipment":["Thiết bị {C} (từ mã QR/hồ sơ)","设备 {C}（来自二维码/档案）"],"rp.photos":["Ảnh hiện trường","现场照片"],"rp.add_photo":["Chụp ảnh hiện trường","拍摄现场照片"],"rp.photo_site":["Ảnh hiện trường","现场照片"],"rp.photo_help":["Tối đa {N} ảnh; ảnh được thu nhỏ trước khi gửi","最多 {N} 张；发送前自动压缩"],"rp.photos_failed":["Đã báo sự cố; {N} ảnh chưa gửi được, đã đưa vào hàng chờ","故障已报告；{N} 张照片未发送，已加入待同步"],"rp.reported_at":["Báo lúc","报告时间"],"rp.reported_by":["Người báo","报告人"],"rp.me":["Tôi","我"],"rp.assign":["Phân công","分配"],"rp.assign_help":["Người phụ trách nhận phiếu ở Công việc · Của tôi; thêm người làm bằng việc con","负责人在\"工单 · 我的\"中查看；可通过子任务增加执行人"],"rp.start":["Bắt đầu sửa","开始维修"],"rp.processing":["Xử lý","处理"],"rp.diagnosis":["Chẩn đoán","诊断"],"rp.root_cause":["Nguyên nhân gốc","根本原因"],"rp.no_causes":["Chưa có danh mục nguyên nhân (Danh mục chung → Nguyên nhân)","尚无原因目录（通用目录 → 原因）"],"rp.action":["Công việc đã làm","处理措施"],"rp.vendor":["Đơn vị ngoài","外部单位"],"rp.outside_service":["Dịch vụ thuê ngoài","外包服务"],"rp.test_run":["Chạy thử","试运行"],"rp.test_run_note":["Ghi chú chạy thử","试运行备注"],"rp.tasks":["Việc con","子任务"],"rp.task":["Việc cần làm","任务内容"],"rp.task_add":["Thêm việc con","添加子任务"],"rp.task_edit":["Sửa việc con","编辑子任务"],"rp.task_result":["Kết quả","结果"],"rp.milestones":["Sáu mốc thời gian","六个时间节点"],"rp.ms.reported_at":["Báo sự cố","报告故障"],"rp.ms.assigned_at":["Phân công","分配"],"rp.ms.repair_start_at":["Bắt đầu sửa","开始维修"],"rp.ms.repair_end_at":["Kết thúc sửa","结束维修"],"rp.ms.restored_at":["Hoạt động lại","恢复运行"],"rp.ms.not_stopped":["Không dừng máy","未停机"],"rp.ms.approved_at":["Nghiệm thu","验收"],"rp.ms.stopped_at":["Dừng máy","停机"],"rp.accept_confirm":["Xác nhận sửa xong, máy đạt yêu cầu","确认维修完成、设备合格"],"rp.self_no_accept":["Bạn đã báo/làm/gửi phiếu này nên không tự nghiệm thu","您报告/执行/提交了此维修单，不能自行验收"],"rp.next.assign":["Bước tiếp: bấm Phân công để chọn người sửa","下一步：点击“分配”选择维修人员"],"rp.next.wait_assign":["Đang chờ trưởng bộ phận phân công người sửa","等待主管分配维修人员"],"rp.next.start":["Bước tiếp: bấm Bắt đầu sửa để mở khung Xử lý","下一步：点击“开始维修”以填写处理信息"],"rp.next.wait_start":["Đang chờ {NAME} bấm Bắt đầu sửa","等待 {NAME} 点击“开始维修”"],"rp.next.do":["Bước tiếp: ghi khung Xử lý (kết thúc sửa, chạy thử) rồi bấm Gửi nghiệm thu","下一步：填写处理信息（结束维修、试运行），然后点击“提交验收”"],"rp.next.wait_submit":["{NAME} đang sửa, chờ gửi nghiệm thu","{NAME} 维修中，等待提交验收"],"rp.exec_locked":["Các ô bên dưới mở khi bấm Bắt đầu sửa","点击“开始维修”后才能填写以下内容"],"rp.cancel":["Hủy phiếu","取消维修单"],"rp.reopen":["Mở lại phiếu","重新打开"],"rp.reopened":["Đã mở lại","已重新打开"],"rp.local_new_note":["Phiếu báo trên máy, chưa gửi: có mã phiếu khi gửi xong","本机报告、尚未发送：发送后获得单号"],"rp.from_wo":["Từ phiếu bảo trì","来自保养工单"],"rp.sev_all":["Mọi mức độ","全部程度"],"rp.filter.OPEN":["Đang mở","处理中"],"rp.filter.PENDING_ACCEPTANCE":["Chờ nghiệm thu","待验收"],"rp.filter.COMPLETED":["Hoàn thành","已完成"],"rp.filter.CANCELLED":["Đã hủy","已取消"],"rp.filter.ALL":["Tất cả","全部"],"rp.issue.start":["Chưa có giờ bắt đầu sửa","未填写开始维修时间"],"rp.issue.end":["Chưa có giờ kết thúc sửa","未填写结束维修时间"],"rp.issue.test_run":["Chưa có kết quả chạy thử","未填写试运行结果"],"rp.issue.task_open":["Việc con “{T}” chưa xong: bấm Xong hoặc Bỏ","子任务“{T}”未完成：请点击“已完成”或“已取消”"],"task_status.PENDING":["Chưa làm","待处理","grey"],"task_status.IN_PROGRESS":["Đang làm","进行中","navy"],"task_status.DONE":["Xong","已完成","green"],"task_status.CANCELLED":["Bỏ","已取消","grey"],"mat.on_work":["Vật tư trên phiếu","工单物料"],"mat.material":["Vật tư","物料"],"mat.no_stock_note":["Đề nghị và lượng dùng không trừ tồn kho","申请和用量不扣减库存"],"mat.req_new":["Đề nghị vật tư","物料申请"],"mat.req_edit":["Sửa đề nghị","编辑申请"],"mat.req_help":["Lưu nháp rồi bấm Gửi duyệt; số lượng theo đơn vị cơ sở của vật tư","先保存草稿再提交审核；数量按物料基本单位"],"mat.req_qty":["SL đề nghị","申请数量"],"mat.appr_qty":["SL duyệt","批准数量"],"mat.needed_at":["Cần trước ngày","需要日期"],"mat.add_line":["Thêm dòng","添加行"],"mat.line_invalid":["Chọn vật tư và nhập số lượng lớn hơn 0","请选择物料并输入大于 0 的数量"],"mat.line_required":["Cần ít nhất một dòng vật tư","至少需要一行物料"],"mat.machine_parts":["Linh kiện của máy","本设备配件"],"mat.other_materials":["Vật tư khác","其他物料"],"mat.reject_reason":["Lý do từ chối","驳回原因"],"mat.approve_note":["duyệt xong không tự gửi kho","批准后不会自动发送仓库"],"mat.actual_use":["Thực dùng","实际用量"],"mat.use_record":["Ghi thực dùng","记录实际用量"],"mat.use_help":["Ghi lượng dùng và hao hụt theo đơn vị cơ sở; chờ trưởng ca/quản lý xác nhận","按基本单位记录用量和损耗；待班组长/主管确认"],"mat.used_qty":["SL dùng","用量"],"mat.scrap_qty":["Hao hụt","损耗"],"mat.unit_cost":["Đơn giá tham khảo","参考单价"],"mat.confirm_all":["Xác nhận lượng dùng","确认用量"],"mat.confirmed_n":["Đã xác nhận {N} dòng","已确认 {N} 行"],"mat.skipped_own":["bỏ qua {N} dòng do chính bạn ghi","跳过您本人记录的 {N} 行"],"mat.cost_ref":["Chi phí tham khảo","参考费用"],"mat.cost_help":["Nhập tay, ghi nguồn Tham khảo; chưa phải số kho đã chốt","手工录入，来源标记为\"参考\"；并非仓库过账数据"],"mat.labor_cost":["Chi phí công","人工费"],"mat.other_cost":["Chi phí khác","其他费用"],"mat.outside_cost":["Chi phí thuê ngoài","外包费用"],"mat.currency":["Tiền tệ","币种"],"mat.work":["Phiếu","工单"],"mat.requested_by":["Người đề nghị","申请人"],"mat.recorded_at":["Ngày ghi","记录日期"],"btn.cancel_request":["Hủy đề nghị","取消申请"],"part.replace":["Thay linh kiện","更换配件"],"part.replace_help":["Ghi tháo/lắp/thay trên phiếu đang làm; không trừ tồn kho","在当前工单上记录拆卸/安装/更换；不扣减库存"],"part.event_type":["Việc làm","操作"],"part.current":["Linh kiện đang gắn","当前配件"],"part.new_material":["Linh kiện mới","新配件"],"part.same_material":["Cùng loại (thay mới cùng mã)","同型号（同编号更换）"],"part.quantity":["Số lượng","数量"],"part.no_parts":["Máy chưa gắn linh kiện nào","设备尚未关联配件"],"part.no_stock":["Chưa kết nối kho: không trừ tồn","尚未连接仓库：不扣减库存"],"part.need_work":["Cần một phiếu bảo trì/sửa chữa đang mở của máy này","需要此设备有进行中的保养/维修工单"],"part.pick_work":["Ghi vào phiếu","记录到工单"],"eq.open_work":["Việc đang mở","进行中的工作"],"home.open_n":["{N} đang mở","{N} 进行中"],"home.item_wo":["Bảo trì","保养"],"home.item_repair":["Sửa chữa","维修"],"op_state.BLOCKED":["Chờ mục trước","等待前项","amber"],"draft.blocked_hint":["Mục trước của cùng phiếu bị từ chối/xung đột; xử lý mục đó trước","同一工单的前一项被拒绝/冲突，请先处理该项"],"sync.new_features":["Máy chủ đã bật chức năng mới — mở lại app để menu cập nhật","服务器已启用新功能——重新打开应用以更新菜单"],"conflict.rebased":["Đã gửi lại thay đổi của bạn trên bản máy chủ mới nhất","已在服务器最新版本上重新发送您的修改"],"qr.entity.MAINTENANCE_PLAN":["Kế hoạch bảo trì","保养计划"],"qr.entity.WORK_ORDER":["Phiếu bảo trì","保养工单"],"qr.entity.REPAIR":["Phiếu sửa chữa","维修单"],"action.maintenance.wo.create":["Lập phiếu bảo trì","新建保养工单"],"action.maintenance.execute":["Ghi kết quả bảo trì","记录保养结果"],"action.maintenance.submit":["Gửi nghiệm thu bảo trì","提交保养验收"],"action.maintenance.hours.record":["Ghi giờ chạy","记录运行小时"],"action.repair.report":["Báo sự cố","报告故障"],"action.repair.editReport":["Sửa phiếu báo sự cố","编辑故障报告"],"action.repair.process":["Ghi xử lý sửa chữa","记录维修处理"],"action.repair.submit":["Gửi nghiệm thu sửa chữa","提交维修验收"],"action.matreq.create":["Đề nghị vật tư","物料申请"],"action.matreq.submit":["Gửi duyệt đề nghị vật tư","提交物料申请审核"],"action.usage.record":["Ghi vật tư thực dùng","记录实际用料"],"action.part.replace":["Thay linh kiện","更换配件"],"rpt.RPT_EQUIPMENT":["Hồ sơ và linh kiện thiết bị","设备档案与配件"],"rpt.RPT_MAINTENANCE":["Lịch và kết quả bảo trì","保养计划与结果"],"rpt.RPT_REPAIRS":["Sự cố và sửa chữa","故障与维修"],"rpt.RPT_MATERIALS":["Vật tư theo công việc","工单物料"],"rpt.RPT_CIRCUITS":["Lộ điện và phụ tải","电路与负载"],"rpt.RPT_CONTRACTS":["Hợp đồng thuê ngoài","外包合同"],"rpt.RPT_INSPECTIONS":["Kiểm định","检验"],"rpt_dataset.EQUIPMENT":["Thiết bị","设备"],"rpt_dataset.MAINTENANCE":["Bảo trì","保养"],"rpt_dataset.REPAIRS":["Sửa chữa","维修"],"rpt_dataset.MATERIALS":["Vật tư","物料"],"rpt_dataset.UTILITIES":["Điện nước","水电"],"rpt_dataset.CIRCUITS":["Lộ điện","电路"],"rpt_dataset.CONTRACTS":["Hợp đồng","合同"],"rpt_dataset.INSPECTIONS":["Kiểm định","检验"],"rpt.note.manual_cost":["Chi phí nhập tay, chỉ để tham khảo (chưa phải giá vốn kho)","手工录入费用，仅供参考（非仓库成本）"],"rpt.note.warehouse":["Báo cáo tồn kho: Chưa kết nối kho","库存报表：尚未连接仓库"],"rpt.note.utility_rule":["Tiêu thụ tính từ hai lần đọc thực tế ở hai mốc kỳ; không nội suy, không chia đều","用量按两个结算时点的实际读数计算；不插值、不平均分摊"],"rpt.period":["Kỳ","期间"],"rpt.generated_at":["Thời gian tạo","生成时间"],"rpt.number":["Số báo cáo","报告编号"],"rpt.prepared_by":["Người lập","填报人"],"rpt.approved_by":["Người duyệt","批准人"],"rpt.summary":["Tóm tắt","汇总"],"rpt.detail":["Chi tiết","明细"],"rpt.filters":["Điều kiện lọc","筛选条件"],"rpt.truncated":["Báo cáo có {N} dòng; bản này chỉ gồm 2 000 dòng đầu","报表共 {N} 行；本文件仅含前 2 000 行"],"rpt.time":["Thời gian","时间范围"],"rpt.area":["Khu vực","区域"],"rpt.create":["Tạo báo cáo","生成报表"],"rpt.import_template":["Nhập mẫu Excel","导入Excel模板"],"rpt.export_template":["Xuất mẫu","导出模板"],"rpt.save_template":["Lưu mẫu","保存模板"],"rpt.templates":["Danh sách mẫu báo cáo","报表模板"],"rpt.template":["Mẫu báo cáo","报表模板"],"rpt.saved":["Báo cáo đã lưu","已保存报表"],"rpt.preview":["Xem trước","预览"],"rpt.kind":["Loại báo cáo","报表类型"],"rpt.source":["Nguồn dữ liệu","数据来源"],"rpt.columns":["Cột hiển thị","显示列"],"rpt.file_name":["Tên file mẫu","模板文件名"],"rpt.group":["Nhóm báo cáo","报表类别"],"rpt.format":["Định dạng","格式"],"rpt.updated":["Cập nhật","更新日期"],"rpt.code_col":["Mã báo cáo","报表编号"],"rpt.name_col":["Tên báo cáo","报表名称"],"rpt.by":["Người tạo","创建人"],"rpt.at":["Tạo lúc","创建时间"],"rpt.save":["Lưu báo cáo","保存报表"],"rpt.saved_toast":["Đã lưu báo cáo {C}","已保存报表 {C}"],"rpt.no_saved":["Chưa có báo cáo đã lưu","暂无已保存报表"],"rpt.live_note":["Báo cáo xem trực tiếp; bấm Lưu báo cáo để có bản chụp và QR","实时报表；点击“保存报表”生成快照和二维码"],"rpt.snapshot_note":["Bản chụp lúc {T} — không đổi khi dữ liệu nguồn đổi","{T} 的快照——源数据变化后不变"],"rpt.chart":["Biểu đồ","图表"],"rpt.custom":["Mẫu tự lập","自定义模板"],"rpt.builtin":["Mẫu tích hợp","内置模板"],"rpt.allowed_roles":["Cấp được xem","可查看级别"],"rpt.new_template":["Mẫu mới","新模板"],"rpt.code":["Mã mẫu","模板编码"],"rpt.code_hint":["Chữ hoa, số, gạch dưới (vd RPT_DIEN_XUONG_A); không đổi sau khi lưu","大写字母、数字、下划线（如 RPT_DIEN_XUONG_A）；保存后不可更改"],"rpt.need_network":["Báo cáo cần mạng","报表需要联网"],"rpt.import_bad":["Tệp không đúng mẫu báo cáo","文件不是报表模板"],"rpt.import_read":["Đã đọc mẫu từ tệp — kiểm tra rồi bấm Lưu mẫu","已从文件读取模板——检查后点击“保存模板”"],"rpt.no_rows":["Không có dữ liệu trong điều kiện lọc","筛选条件下无数据"],"rpt.rows_n":["{N} dòng","{N} 行"],"rpt.builtin_fixed":["Mẫu tích hợp: chỉ đổi cột hiển thị, cấp được xem, biểu đồ","内置模板：只能修改显示列、可查看级别、图表"],"rpt.template_saved":["Đã lưu mẫu báo cáo","已保存报表模板"],"rpt.sign_hint":["Ký, ghi rõ họ tên","签名并注明姓名"],"rpt.info":["Thông tin chung","基本信息"],"rpt.month":["Tháng","月份"],"rpt.month_label":["Tháng {M}/{Y}","{Y}年{M}月"],"rpt.month_prev":["Tháng trước","上个月"],"rpt.month_next":["Tháng sau","下个月"],"rpt.chart_daily_elec":["Điện tiêu thụ theo ngày","每日用电量"],"rpt.chart_daily_water":["Nước tiêu thụ theo ngày","每日用水量"],"chart.avg":["TB ngày","日均"],"chart.peak":["Cao nhất","最高"],"chart.future":["Chưa tới","未到"],"chart.key_hollow":["Thiếu một phần","部分缺失"],"chart.key_none":["Chưa đủ số liệu","数据不足"],"chart.hollow":["Cột rỗng: kỳ thiếu số đo hoặc chưa kết thúc","空心柱：读数缺失或本期未结束"],"admin.report_logo":["Logo trên báo cáo","报表标志"],"logo.where":["Logo công ty hiện ở đầu mỗi trang PDF (báo cáo, hồ sơ thiết bị, phiếu bảo trì, phiếu sửa chữa), trên bản xem trước báo cáo và trang Tóm tắt của Excel báo cáo","公司标志显示在PDF每页页眉（报表、设备档案、保养工单、维修单）、报表预览及报表Excel汇总页"],"logo.none":["Chưa có logo — báo cáo in ra không có logo","尚未设置标志——报表不显示标志"],"logo.current":["Logo đang dùng","当前标志"],"logo.upload":["Chọn ảnh logo","选择标志图片"],"logo.replace":["Đổi logo","更换标志"],"logo.remove":["Gỡ logo","移除标志"],"logo.remove_confirm":["Gỡ logo khỏi báo cáo? Báo cáo in sau đó sẽ không có logo.","从报表移除标志？之后打印的报表将不显示标志。"],"logo.saved":["Đã lưu logo — báo cáo in từ giờ có logo mới","标志已保存——此后打印的报表使用新标志"],"logo.removed":["Đã gỡ logo","已移除标志"],"logo.bad_type":["Chỉ nhận ảnh PNG hoặc JPEG","仅支持PNG或JPEG图片"],"logo.hint":["Nên dùng ảnh PNG nền trong suốt; app tự thu nhỏ còn tối đa 800 px trước khi gửi","建议使用透明背景PNG；应用发送前自动缩小至最长800像素"],"logo.preview_note":["Xem trước ở cỡ đầu trang PDF","按PDF页眉大小预览"],"rpt.pick_template":["Chọn mẫu ở danh sách để xem trước","从列表中选择模板以预览"],"rpt.move_up":["Lên","上移"],"rpt.move_down":["Xuống","下移"],"rpt.preview_paper":["Bản xem trước khi in","打印预览"],"rpt.export_done":["Đã tạo tệp {F}","已生成文件 {F}"],"rpt.only_editor":["Chỉ quản trị lập/sửa mẫu báo cáo","仅管理员可新建/修改报表模板"],"rpt.qr_saved_only":["QR có khi đã lưu báo cáo","保存报表后才有二维码"],"report_status.SAVED":["Đã lưu","已保存"],"report_status.FAILED":["Lỗi","失败"],"chart_type.AUTO":["Theo mẫu","按模板"],"chart_type.NONE":["Không biểu đồ","无图表"],"chart_type.BAR":["Biểu đồ cột","柱状图"],"chart_type.LINE":["Biểu đồ đường","折线图"],"on_time.YES":["Đúng hạn","按期","green"],"on_time.NO":["Trễ hạn","逾期","red"],"yes_no.YES":["Có","是"],"yes_no.NO":["Không","否"],"cost.labor":["Chi phí nhân công","人工费"],"cost.other":["Chi phí khác","其他费用"],"cost.outside":["Dịch vụ ngoài","外部服务费"],"period.DAY_1":["1 ngày","1天"],"period.DAY_5":["5 ngày","5天"],"period.DAY_10":["10 ngày","10天"],"period.MONTH":["1 tháng","1个月"],"period.CUSTOM":["Tùy chọn","自定义"],"meter_kind.ELECTRICITY":["Đồng hồ điện","电表"],"meter_kind.WATER":["Đồng hồ nước","水表"],"utility_status.OK":["Đủ dữ liệu","数据完整","green"],"utility_status.MISSING_READING":["Thiếu số đo","缺少读数","red"],"utility_status.BASELINE":["Mốc gốc","基准读数","amber"],"utility_status.NEEDS_REVIEW":["Cần kiểm tra","需核查","amber"],"utility_status.OPEN_PERIOD":["Kỳ chưa kết thúc","本期未结束","navy"],"utility_status.NO_READING":["Chưa có chỉ số","暂无读数","grey"],"missing_side.OPENING":["thiếu số đầu kỳ","缺期初读数"],"missing_side.CLOSING":["thiếu số cuối kỳ","缺期末读数"],"missing_side.BOTH":["thiếu cả hai số","缺期初和期末读数"],"reading_status.VALID":["Hợp lệ","有效","green"],"reading_status.NEEDS_REVIEW":["Cần kiểm tra","需核查","amber"],"reading_status.VOID":["Đã hủy","已作废","grey"],"reading_kind.REGULAR":["Đọc thường","常规读数"],"reading_kind.SEGMENT_OPENING":["Số mở giai đoạn","阶段起始读数"],"reading_kind.SEGMENT_CLOSING":["Số chốt giai đoạn","阶段结束读数"],"meter_event.REPLACE":["Thay đồng hồ","更换表计"],"meter_event.RESET":["Reset đồng hồ","表计归零"],"meter_event.MULTIPLIER_CHANGE":["Đổi hệ số","变更倍率"],"event_status.PENDING_APPROVAL":["Chờ duyệt","待审批","amber"],"event_status.APPROVED":["Đã duyệt","已批准","green"],"event_status.REJECTED":["Bị từ chối","已驳回","red"],"segment_status.ACTIVE":["Đang dùng","使用中","green"],"segment_status.CLOSED":["Đã chốt","已结束","grey"],"tariff_status.DRAFT":["Nháp chờ duyệt","草稿待审批","amber"],"tariff_status.APPROVED":["Đã duyệt","已批准","green"],"tariff_status.REJECTED":["Bị từ chối","已驳回","red"],"pricing.FLAT":["Đơn giá cố định","固定单价"],"ut.meters":["Đồng hồ","计量表"],"ut.meter":["Chi tiết đồng hồ","计量表详情"],"ut.meter_new":["Thêm đồng hồ","新增计量表"],"ut.meter_edit":["Sửa đồng hồ","编辑计量表"],"ut.read":["Nhập chỉ số","录入读数"],"ut.event_new":["Ghi sự kiện đồng hồ","记录表计事件"],"ut.event_btn":["Thay/reset/đổi hệ số","换表/归零/变更倍率"],"ut.tariffs":["Biểu giá","价格表"],"ut.tariff_new":["Thêm biểu giá","新增价格"],"ut.tariff_edit":["Sửa biểu giá","编辑价格"],"ut.cycle_input":["Chu kỳ nhập","抄表周期"],"ut.cycle_read":["Chu kỳ đọc chỉ số","读数周期"],"ut.period_view":["Kỳ xem báo cáo","报表周期"],"ut.elec_total":["Điện","电量"],"ut.water_total":["Nước","水量"],"ut.missing_n":["{N} đồng hồ thiếu số đo","{N} 只表计缺少读数"],"ut.partial":["Thiếu dữ liệu một phần","部分数据缺失","amber"],"ut.open_n":["{N} đồng hồ chưa tới hạn chốt kỳ","{N} 只表计未到结算时间"],"ut.chart":["Biểu đồ tiêu thụ","用量图表"],"ut.chart_elec":["Biểu đồ điện","电量图表"],"ut.chart_water":["Biểu đồ nước","水量图表"],"ut.chart_by_location":["So sánh khu vực","区域对比"],"ut.chart_note":["Biểu đồ lấy từ chỉ số đã kiểm tra; kỳ thiếu dữ liệu đánh dấu rỗng","图表采用核验后的读数；数据缺失的期间以空心标记"],"ut.col.code":["Mã","编号"],"ut.col.meter":["Đồng hồ","仪表"],"ut.col.interval":["Khoảng đọc","抄表区间"],"ut.col.prev":["Chỉ số trước","前次读数"],"ut.col.new":["Chỉ số mới","本次读数"],"ut.col.mult":["Hệ số","倍率"],"ut.col.use":["Tiêu thụ","消耗量"],"ut.prev_reading":["Chỉ số trước","上次读数"],"ut.new_reading":["Chỉ số mới","本次读数"],"ut.multiplier":["Hệ số nhân","倍率"],"ut.use_period":["Tiêu thụ kỳ đo","本次用量"],"ut.measured_at":["Ngày giờ đọc","读数时间"],"ut.photo":["Ảnh chụp đồng hồ","表计照片"],"ut.note_ph":["Nhập ghi chú (nếu có)","输入备注（如有）"],"ut.send":["Gửi chỉ số","提交读数"],"ut.reading_use":["Chỉ số và tiêu thụ","读数及用量"],"ut.meter_code":["Mã đồng hồ","表号"],"ut.actual_interval":["Khoảng đọc thực tế","实际抄表区间"],"ut.baseline_note":["Lần đọc đầu là mốc gốc, chưa có tiêu thụ","首次读数为基准，暂无用量"],"ut.decreased_warn":["Chỉ số nhỏ hơn lần trước: sẽ lưu ở trạng thái Cần kiểm tra, không dùng để tính. Nếu đã thay/reset đồng hồ, ghi sự kiện","读数小于上次：将保存为“需核查”，不参与计算。如已换表/归零，请记录事件"],"ut.saved_offline":["Đã lưu chỉ số trên máy, gửi khi có mạng","读数已保存在本机，联网后发送"],"ut.saved":["Đã lưu chỉ số","读数已保存"],"ut.need_review_saved":["Đã lưu — chỉ số giảm, chờ kiểm tra","已保存——读数下降，待核查"],"ut.due_read":["Cần đọc","待抄表","amber"],"ut.due_until":["Đọc trong khoảng {A} – {B}","请在 {A} – {B} 内抄表"],"ut.read_missed":["Đã qua mốc chưa đọc","已过时点未抄表","red"],"ut.read_done":["Đã đọc mốc này","本时点已抄","green"],"ut.next_boundary":["Mốc kế tiếp","下一时点"],"ut.readings":["Lịch sử chỉ số","读数记录"],"ut.segments":["Giai đoạn đồng hồ","表计阶段"],"ut.events":["Sự kiện đồng hồ","表计事件"],"ut.event_type":["Loại sự kiện","事件类型"],"ut.event_at":["Thời điểm","发生时间"],"ut.closing_value":["Số chốt đồng hồ cũ","旧表结束读数"],"ut.closing_value_mult":["Chỉ số lúc đổi hệ số","变更倍率时读数"],"ut.opening_value":["Số mở đồng hồ mới","新表起始读数"],"ut.new_serial":["Serial mới","新序列号"],"ut.new_multiplier":["Hệ số mới","新倍率"],"ut.event_help":["Sự kiện chờ duyệt; duyệt xong mới tạo giai đoạn mới. Chỉ số ghi sau lúc sự kiện tự chuyển sang giai đoạn mới","事件待审批，批准后才生成新阶段。事件时间之后的读数自动归入新阶段"],"ut.event_pending":["Có sự kiện chờ duyệt","有待审批事件"],"ut.event_self":["Bạn đã lập sự kiện này nên không tự duyệt","您创建了此事件，不能自行审批"],"ut.opening_create":["Chỉ số ban đầu","初始读数"],"ut.opening_reading":["Chỉ số trên đồng hồ","表上读数"],"ut.opening_at":["Đọc lúc","读取时间"],"ut.opening_hint":["Bỏ trống: lần đọc đầu tiên là mốc gốc","留空：首次读数即为基准"],"ut.parent_meter":["Đồng hồ tổng","总表"],"ut.parent_hint":["Tổng hợp không cộng đồng hồ nhánh trùng với đồng hồ tổng","汇总时分表不与总表重复相加"],"ut.assigned":["Người đọc","抄表人"],"ut.position":["Vị trí đặt","安装位置"],"ut.cycle_value":["Mỗi (ngày)","每（天）"],"ut.anchor":["Ngày bắt đầu đếm","起算日期"],"ut.multiplier_event_hint":["Đã có chỉ số: đổi hệ số bằng sự kiện Đổi hệ số","已有读数：请通过“变更倍率”事件修改倍率"],"ut.edit_reading":["Sửa chỉ số","修改读数"],"ut.void_reading":["Hủy chỉ số","作废读数"],"ut.recheck":["Kiểm tra lại","重新核查"],"ut.edit_window":["Người đọc sửa được trong {N} giờ sau khi ghi","抄表人记录后 {N} 小时内可修改"],"ut.no_meters":["Chưa có đồng hồ","暂无计量表"],"ut.summary_offline":["Tổng hợp kỳ cần mạng; đang xem bản lúc {T}","期间汇总需联网；当前为 {T} 的数据"],"ut.await_opening":["chưa đọc số đầu kỳ · hạn {T}","尚未抄录期初读数 · 截止 {T}"],"ut.pv.title":["Kỳ đang xem {A} – {B}","当前查看期间 {A} – {B}"],"ut.pv.opening":["Số đầu kỳ","期初读数"],"ut.pv.closing":["Số cuối kỳ","期末读数"],"ut.pv.need":["Chưa đọc — cần một lần đọc từ {A} đến trước {B}","尚未抄表 — 需在 {A} 至 {B} 前抄表一次"],"ut.pv.missed":["Thiếu — không có lần đọc nào từ {A} đến trước {B}","缺失 — {A} 至 {B} 前无抄表记录"],"ut.pv.not_yet":["Kỳ chưa kết thúc — sẽ lấy lần đọc đầu tiên từ {A} đến trước {B}","本期未结束 — 将取 {A} 至 {B} 前的首次读数"],"ut.pv.last_before":["Lần đọc gần nhất trước kỳ","本期前最近一次读数"],"ut.pv.use":["Tiêu thụ trong kỳ","本期用量"],"ut.pv.baseline":["Đồng hồ bắt đầu đọc trong kỳ này nên chưa có số đầu kỳ (mốc gốc)","该表本期才开始抄表，无期初读数（基准）"],"ut.window_note":["Số chốt kỳ: lần đọc hợp lệ đầu tiên trong {W} giờ sau mốc 00:00","结算读数：00:00 时点后 {W} 小时内的首次有效读数"],"ut.prev_period":["Kỳ trước","上一期"],"ut.next_period":["Kỳ sau","下一期"],"ut.inactive":["Ngừng dùng","停用","grey"],"ut.cost":["Chi phí","费用"],"ut.cost_missing":["Chưa đủ căn cứ tính chi phí","计费依据不足"],"ut.stop_meter":["Ngừng dùng đồng hồ","停用计量表"],"ut.from":["Từ ngày","开始日期"],"ut.to":["Đến ngày","结束日期"],"ut.last_reading":["Lần đọc gần nhất","最近读数"],"ut.reader":["Người đọc","抄表人"],"ut.reason_edit":["Lý do sửa/hủy","修改/作废原因"],"ut.offline_reading":["Không có mạng: chỉ số lưu trên máy và tự gửi khi có mạng","无网络：读数保存在本机，联网后自动发送"],"ut.qr_open_read":["Quét tem đồng hồ mở thẳng màn nhập chỉ số","扫描表计标签直接打开录入读数"],"tariff.utility":["Loại","类型"],"tariff.location":["Khu vực áp dụng","适用区域"],"tariff.all_plant":["Toàn nhà máy","全厂"],"tariff.from":["Hiệu lực từ","生效日期"],"tariff.to":["Hiệu lực đến","失效日期"],"tariff.price":["Đơn giá","单价"],"tariff.tax":["Thuế (%)","税率（%）"],"tariff.currency":["Tiền tệ","币种"],"tariff.pricing":["Cách tính","计价方式"],"tariff.name":["Tên biểu giá","价格名称"],"tariff.help":["Biểu giá đã duyệt không sửa; đổi giá thì thêm biểu giá mới từ ngày hiệu lực mới (biểu giá cũ tự đóng)","已批准价格不可修改；调价请从新生效日期新增价格（旧价格自动截止）"],"tariff.self":["Bạn đã lập/sửa biểu giá này nên không tự duyệt","您创建/修改了此价格，不能自行审批"],"tariff.none":["Chưa có biểu giá","暂无价格"],"panel_type.SOURCE_GRID":["Điểm nhận lưới","电网进线"],"panel_type.SOURCE_TRANSFORMER":["Máy biến áp (MBA)","变压器"],"panel_type.SOURCE_GENERATOR":["Máy phát","发电机"],"panel_type.MAIN_SWITCHBOARD":["Tủ tổng (MSB)","总配电柜"],"panel_type.DISTRIBUTION_BOARD":["Tủ phân phối","分配电柜"],"panel_type.CONTROL_PANEL":["Tủ điều khiển/MCC","控制柜"],"circuit_status.IN_USE":["Đang sử dụng","使用中","green"],"circuit_status.STANDBY":["Dự phòng","备用","grey"],"circuit_status.OUT_OF_SERVICE":["Ngừng sử dụng","停用","red"],"supply_role.PRIMARY":["Nguồn chính","主供电"],"supply_role.BACKUP":["Nguồn dự phòng","备用电源"],"trace_status.OK":["Tới nguồn","已到电源","green"],"trace_status.ROOT_NOT_SOURCE":["Đường cấp chưa tới nguồn","供电路径未到电源","amber"],"trace_status.CYCLE_DETECTED":["Phát hiện vòng lặp","发现循环","red"],"trace_status.DEPTH_LIMIT":["Quá 50 nút","超过50个节点","red"],"drawing_status.DRAFT":["Chờ duyệt","待审批","amber"],"drawing_status.APPROVED":["Phiên bản đã duyệt","已审核版本","green"],"drawing_status.SUPERSEDED":["Bản cũ","旧版本","grey"],"drawing_status.REJECTED":["Bị từ chối","已驳回","red"],"ci.search_ph":["Tìm tủ, lộ hoặc thiết bị…","搜索配电柜、回路或设备…"],"ci.list_title":["Danh sách tủ và lộ điện","配电柜和回路列表"],"ci.total_circuits":["Tổng {N} lộ","共 {N} 回路"],"ci.panel_list":["Danh sách tủ điện","配电柜列表"],"ci.total_panels":["Tổng {N} tủ","共 {N} 个配电柜"],"ci.panel":["Tủ điện","配电柜"],"ci.circuit":["Lộ điện","回路"],"ci.panel_detail":["Chi tiết tủ điện","配电柜详情"],"ci.circuit_detail":["Chi tiết lộ điện","回路详情"],"ci.trace":["Đường cấp điện","供电路径"],"ci.add_circuit":["Thêm lộ","新增回路"],"ci.add_panel":["Thêm tủ","新增配电柜"],"ci.edit_panel":["Sửa tủ","编辑配电柜"],"ci.edit_circuit":["Sửa lộ","编辑回路"],"ci.add_load":["Thêm phụ tải","新增负载"],"ci.edit_load":["Sửa phụ tải","编辑负载"],"ci.remove_load":["Gỡ phụ tải","移除负载"],"ci.source_panel":["Tủ nguồn","源配电柜"],"ci.parent_panel":["Tủ cha","所属配电柜"],"ci.load_equipment":["Thiết bị phụ tải","负载设备"],"ci.loads":["Phụ tải","负载"],"ci.upstream":["Lộ cấp trên","上级回路"],"ci.upstream_none":["— Không (cấp từ tủ cha) —","— 无（由所属配电柜供电）—"],"ci.supply_role":["Vai trò nguồn","供电角色"],"ci.voltage":["Điện áp (V)","电压（V）"],"ci.phases":["Số pha","相数"],"ci.phase_n":["{N} pha","{N} 相"],"ci.breaker":["Aptomat","断路器"],"ci.breaker_model":["Model aptomat","断路器型号"],"ci.breaker_rating":["Dòng định mức aptomat (A)","断路器额定电流（A）"],"ci.protection":["Chỉnh định bảo vệ","保护整定"],"ci.cable":["Cáp cấp","供电电缆"],"ci.cable_type":["Loại cáp","电缆类型"],"ci.cable_section":["Tiết diện (mm², vd 4×6)","截面（mm²，如 4×6）"],"ci.length":["Chiều dài (m)","长度（m）"],"ci.route":["Tuyến cáp","电缆路由"],"ci.protection_col":["Bảo vệ","保护"],"ci.cable_col":["Cáp","电缆"],"ci.circuit_code":["Mã lộ","回路编号"],"ci.panel_code":["Mã tủ","配电柜编号"],"ci.panel_type":["Loại tủ","配电柜类型"],"ci.equipment_link":["Hồ sơ thiết bị","设备档案"],"ci.circuits_link":["Lộ điện","电路"],"ci.equipment_of_panel":["Thiết bị của tủ","配电柜对应设备"],"ci.equipment_none":["— Không nối thiết bị —","— 不关联设备 —"],"ci.panel_eq_hint":["Tủ nối thiết bị: bảo trì, sửa chữa, kiểm định, tài liệu ghi trên hồ sơ thiết bị đó; tem dán tủ dùng QR thiết bị","配电柜关联设备：保养、维修、检验、文件记录在该设备档案；柜体标签使用设备二维码"],"ci.supply_voltage":["Điện áp nguồn (V)","供电电压（V）"],"ci.rated_current":["Dòng định mức (A)","额定电流（A）"],"ci.load_kind":["Phụ tải là","负载类型"],"ci.load_eq":["Thiết bị","设备"],"ci.load_panel":["Tủ nhận nguồn","受电配电柜"],"ci.rated_kw":["Công suất điện phụ tải (kW)","负载电功率（kW）"],"ci.verified":["Đã xác minh","已核实","green"],"ci.unverified":["Chưa xác minh","未核实","amber"],"ci.verify":["Xác minh","核实"],"ci.verify_help":["Xác minh dữ liệu hồ sơ (không phải xác nhận an toàn hay đã cô lập điện)","核实档案数据（不代表安全确认或已电气隔离）"],"ci.verify_self":["Bạn sửa lần cuối nên không tự xác minh","您最后修改了此记录，不能自行核实"],"ci.not_isolation":["Tra cứu không xác nhận đã cô lập điện","查询不代表已完成电气隔离"],"ci.drawings":["Bản vẽ","图纸"],"ci.drawing_upload":["Tải bản vẽ mới","上传新图纸"],"ci.drawing_link":["Thêm liên kết bản vẽ","添加图纸链接"],"ci.open_drawing":["Mở bản vẽ","打开图纸"],"ci.export_profile":["Xuất hồ sơ","导出资料"],"ci.view_trace":["Xem đường cấp","查看供电路径"],"ci.related_docs":["Tài liệu liên quan","相关文件"],"ci.version_n":["Phiên bản {N}","版本 {N}"],"ci.drawing_self":["Bạn tải bản vẽ này lên nên không tự duyệt","您上传了此图纸，不能自行审批"],"ci.drawing_note":["Bản vẽ mới chờ duyệt; duyệt xong bản cũ chuyển Bản cũ","新图纸待审批；批准后旧图纸转为旧版本"],"ci.trace_role":["Lọc nguồn","电源筛选"],"ci.node.source":["Nguồn","电源"],"ci.node.panel":["Tủ","配电柜"],"ci.node.circuit":["Lộ","回路"],"ci.node.load":["Phụ tải","负载"],"ci.no_data":["Chưa có tủ, lộ","暂无配电柜、回路"],"ci.no_loads":["Chưa có phụ tải","暂无负载"],"ci.no_paths":["Chưa có đường cấp","暂无供电路径"],"ci.work_of_panel":["Phiếu của thiết bị nối tủ","关联设备的工单"],"ci.backup_tag":["Dự phòng","备用"],"ci.via_panel":["qua tủ","经配电柜"],"ci.loop_hint":["Không lưu được: tạo vòng cấp điện","无法保存：形成供电循环"],"qr.entity.METER":["Đồng hồ","计量表"],"qr.entity.PANEL":["Tủ điện","配电柜"],"qr.entity.CIRCUIT":["Lộ điện","回路"],"qr.entity.REPORT_RUN":["Báo cáo đã lưu","已保存报表"],"action.reading.create":["Ghi chỉ số","录入读数"],"excel.tpl.meters":["Đồng hồ và chỉ số","计量表与读数"],"excel.tpl.utility_tariffs":["Biểu giá điện nước","水电价格"],"excel.tpl.circuits":["Tủ, lộ, phụ tải, bản vẽ","配电柜、回路、负载、图纸"],"home.meters_due":["{N} cần đọc","{N} 待抄表"],"cal.item_plan":["Kế hoạch BT","保养计划"],"cal.done":["Đã xong","已完成"],"cal.more":["+{N} việc","+{N}项"],"cal.day_title":["Việc ngày {D}","{D} 事项"],"cal.all_month":["Cả tháng","全月"],"cal.month_list":["Việc trong tháng","本月事项"],"cal.today":["Hôm nay","今天"],"cal.month_title":["Tháng {M}/{Y}","{Y}年{M}月"],"cal.month_count":["{N} việc trong tháng","本月 {N} 项"],"cal.over_count":["{N} quá hạn","{N} 项逾期"],"cal.empty_month":["Tháng này không có việc nào đến hạn","本月无到期事项"],"cal.no_items_day":["Ngày này không có việc","当天无事项"],"cal.no_items_filter":["Không có việc theo bộ lọc này","此筛选下无事项"],"home.circuits_n":["{N} lộ","{N} 回路"],"home.reports_n":["{N} mẫu","{N} 个模板"],"hl.days_left":["Còn {N} ngày","剩余 {N} 天"],"hl.days_over":["Quá {N} ngày","逾期 {N} 天"],"hl.all_clear":["Không có việc quá hạn hay sắp tới hạn","没有逾期或即将到期的事项"],"hl.week_empty":["Tuần này chưa có việc nào","本周暂无事项"],"hl.agenda":["Việc cần làm","待办事项"],"hl.later":["Sắp tới hạn sau tuần này","本周之后即将到期"],"hl.tomorrow":["Ngày mai","明天"],"hl.this_week":["Việc tuần này","本周事项"],"home.item_reading":["Chỉ số","抄表"],"btn.export_pdf":["Xuất PDF","导出PDF"],"chart.table_view":["Bảng số liệu","数据表"],"ci.archive_loads":["Phụ tải của lộ cũng được gỡ","该回路的负载也将移除"],"ci.feeders":["Lộ cấp vào tủ","进线回路"],"ci.is_source":["Tủ thuộc nhóm Nguồn, không có lộ cấp vào","电源类配电柜，无进线回路"],"ci.load_eq_hint":["Thiết bị đã nối với một tủ không làm phụ tải trực tiếp: chọn tủ đó ở mục Tủ nhận nguồn","已关联配电柜的设备不能直接作为负载：请在“受电配电柜”中选择该配电柜"],"ci.location_hint":["Tủ nối thiết bị thì khu vực lấy theo thiết bị","关联设备时区域以设备为准"],"ci.outgoing":["Lộ ra của tủ","出线回路"],"ci.path_n":["Đường {N}","路径 {N}"],"ci.version":["Phiên bản","版本"],"field.created_at":["Tạo lúc","创建时间"],"field.updated_at":["Sửa lần cuối","最后修改"],"rpt.active":["Đang dùng","使用中","green"],"rpt.inactive":["Ngừng dùng","停用","grey"],"rpt.screen_first":["Màn hình hiện {N} dòng đầu; tệp Excel có đủ các dòng","屏幕仅显示前 {N} 行；Excel 文件包含全部行"],"ut.active":["Đang dùng","使用中"],"ut.chart_hollow":["Cột rỗng: kỳ thiếu số đo hoặc chưa kết thúc","空心柱：读数缺失或本期未结束"],"ut.code_hint":["Để trống: máy chủ tự cấp mã","留空：系统自动分配编号"],"ut.draft_saved":["Đã lưu nháp trên máy","草稿已保存在本机"],"ut.duplicate_time":["Đã có chỉ số cùng lúc đọc này","该读数时间已有读数"],"ut.event_saved":["Đã ghi sự kiện, chờ duyệt","事件已记录，待审批"],"ut.local_history":["Không có mạng: lịch sử chỉ số 45 ngày gần đây trên máy","无网络：显示本机近 45 天读数"],"ut.missing_list":["Đồng hồ thiếu số đo","缺少读数的计量表"],"ut.pick_meter":["Chọn đồng hồ để nhập chỉ số (hoặc quét tem QR trên đồng hồ)","选择计量表录入读数（或扫描表上二维码）"],"ut.prev_total":["Kỳ trước: {V}","上一期：{V}"],"ut.saved_use":["Đã lưu chỉ số — tiêu thụ {V}","读数已保存——用量 {V}"],"ut.search_ph":["Tìm mã, tên đồng hồ, serial","搜索表号、名称、序列号"],"ut.showing":["Hiển thị {A}–{B} / {N}","显示第 {A}–{B} 条，共 {N} 条"],"ut_retired.title":["Điện nước không còn dùng trong M&E","水电功能已不在 M&E 中使用"],"ut_retired.hint":["Đồng hồ và chỉ số điện nước nay quản lý ở app Checksheet.","水电表及读数现改在点检表应用中管理。"],"ut_retired.qr":["Tem đồng hồ này không còn dùng trong M&E.","此水电表标签已不在 M&E 中使用。"],"ut_retired.draft":["Không còn dùng: điện nước đã gỡ khỏi M&E, có thể xóa nháp này.","已不再使用：水电功能已从 M&E 移除，可删除此草稿。"],"ut.summary_offline_period":["Tổng hợp kỳ cần mạng; đang xem bản lúc {T} (kỳ {A} – {B})","期间汇总需联网；当前为 {T} 的数据（{A} – {B}）"],"ut.take_photo":["Chụp ảnh","拍照"],"ut.type_fixed":["Loại đồng hồ không đổi sau khi thêm","新增后不可更改表计类型"],"chart.no_data":["Dấu tròn: kỳ chưa đủ số liệu để tính","圆点：该期数据不足，无法计算"],"ut.no_valid":["Chưa đủ số liệu để tính","数据不足，无法计算"],"ut.loading":["Đang lấy số liệu kỳ từ máy chủ…","正在从服务器获取本期数据…"],"ci.no_circuits_hint":["Chưa có lộ điện. Tủ đã lưu xem ở nút Tủ điện (bên phải); mở tủ rồi bấm Thêm lộ","暂无回路。已保存的配电柜请点右侧“配电柜”查看；打开配电柜后点“新增回路”"],"tab.year":["Kế hoạch năm","年度计划"],"yr.title":["Kế hoạch bảo trì năm {Y}","{Y}年度维护计划"],"yr.open_all":["Mở hết","全部展开"],"yr.close_all":["Thu gọn hết","全部收起"],"yr.export":["Xuất Excel","导出Excel"],"yr.export_failed":["Không tạo được tệp Excel, thử lại","无法生成Excel文件，请重试"],"yr.note":["Tính từ kế hoạch bảo trì, kiểm định và dịch vụ hợp đồng trên máy; tháng đã qua so với phiếu thực tế. Kế hoạch theo giờ chạy chỉ là ước tính từ tốc độ chạy 90 ngày gần nhất.","根据本机的维护计划、检验和合同服务计算；已过月份与实际工单对比。按运行小时的计划仅按近90天运行速度估算。"],"yr.legend":["Chú giải","图例"],"yr.st.planned":["Dự kiến","计划"],"yr.st.done":["Xong đúng hạn","按期完成"],"yr.st.late":["Xong trễ hạn","延期完成"],"yr.st.open":["Đang làm","进行中"],"yr.st.overdue":["Quá hạn, phiếu chưa xong","逾期，工单未完成"],"yr.st.missed":["Quá hạn, chưa làm","逾期未做"],"yr.st.cancelled":["Đã huỷ","已取消"],"yr.est":["Ước tính theo giờ chạy","按运行小时估算"],"yr.extra":["Phiếu ngoài lịch","计划外工单"],"yr.kpi.planned":["Dự kiến cả năm","全年计划"],"yr.kpi.due":["Đã tới hạn","已到期"],"yr.kpi.done":["Hoàn thành","完成率"],"yr.kpi.on_time":["Đúng hạn","按期率"],"yr.kpi.missed":["Quá hạn / bỏ sót","逾期/漏做"],"yr.kpi.est":["Ước tính","估算"],"yr.kpi.extra":["Ngoài lịch","计划外"],"yr.machines":["{N} máy","{N}台"],"yr.uncategorized":["Chưa phân loại","未分类"],"yr.hours_per_day":["giờ/ngày","小时/天"],"yr.hours_no_data":["chưa đủ số giờ chạy để ước tính","运行小时数据不足，无法估算"],"yr.plan_stopped":["đã ngừng","已停用"],"yr.col.category":["Loại thiết bị","设备类别"],"yr.col.equipment":["Thiết bị","设备"],"yr.col.cat_eq":["Loại thiết bị / Thiết bị","设备类别 / 设备"],"yr.col.work":["Công việc","工作内容"],"yr.col.cycle":["Mã · chu kỳ","编号·周期"],"yr.col.year_sum":["Cả năm","全年"],"yr.col.planned":["Số lần dự kiến","计划次数"],"yr.col.done":["% hoàn thành","完成率"],"yr.col.on_time":["% đúng hạn","按期率"],"yr.row.done_pct":["% hoàn thành","完成率"],"yr.row.on_time_pct":["% đúng hạn","按期率"],"yr.empty":["Năm {Y} chưa có kế hoạch bảo trì, kiểm định hay dịch vụ hợp đồng nào","{Y}年暂无维护计划、检验或合同服务"],"ap.year":["Năm","年度"],"ap.revision":["Lần ban hành","版次"],"ap.number":["Số kế hoạch","计划编号"],"ap.form_code":["Mã biểu mẫu","表单编号"],"ap.change_reason":["Lý do điều chỉnh","调整原因"],"ap.date":["Ngày","日期"],"ap.total":["Tổng cộng","合计"],"ap.machines":["Số máy","设备数"],"ap.summary":["Tổng hợp theo loại thiết bị","按设备类别汇总"],"ap.not_approved":["BẢN CHƯA DUYỆT — không dùng làm kế hoạch chính thức","未审批版本——不作为正式计划"],"ap.pdf_legend":["● bảo trì · ◆ kiểm định · ■ dịch vụ nhà thầu · ◌ ước tính theo giờ chạy (không tính vào số lần); số cạnh ký hiệu = ngày trong tháng; ×n = n lần trong tháng. Dòng loại thiết bị: số việc mỗi tháng.","● 保养 · ◆ 检验 · ■ 承包商服务 · ◌ 按运行小时估算（不计入次数）；符号旁数字=当月日期；×n=当月n次。设备类别行：每月工作数。"],"ap.status.DRAFT":["Nháp","草稿"],"ap.status.SUBMITTED":["Chờ duyệt","待审批"],"ap.status.APPROVED":["Đã duyệt","已审批"],"ap.status.RETURNED":["Bị trả lại","已退回"],"ap.status.SUPERSEDED":["Đã được thay","已被替代"],"ap.status.CANCELLED":["Đã hủy","已取消"],"pg.new":["Kế hoạch cho cả loại","按类别批量建计划"],"pg.title":["Nhóm kế hoạch","计划组"],"pg.category":["Loại thiết bị","设备类别"],"pg.machines":["Máy trong loại","该类别设备"],"pg.select_all":["Chọn hết","全选"],"pg.select_none":["Bỏ chọn hết","全不选"],"pg.selected_n":["Đã chọn {N}/{T} máy","已选{N}/{T}台"],"pg.has_plans":["đang có {N} kế hoạch","已有{N}个计划"],"pg.no_machines":["Loại này chưa có máy nào","该类别暂无设备"],"pg.start_date":["Ngày bắt đầu (máy đầu tiên)","开始日期（第一台）"],"pg.spread_days":["Rải lịch: các máy cách nhau (ngày)","错开排期：设备间隔（天）"],"pg.spread_hint":["0 = cùng ngày; ví dụ 2 → máy 1 ngày 01, máy 2 ngày 03, máy 3 ngày 05…","0=同一天；例如2→第1台1日、第2台3日、第3台5日…"],"pg.hours_hint":["Mốc giờ chạy mặc định = giờ chạy mới nhất + chu kỳ. Máy chưa ghi giờ chạy: nhập mốc ở dòng của máy đó","默认运行小时节点=最新运行小时+周期。未记录运行小时的设备：请在该设备行填写节点"],"pg.target_ph":["Mốc giờ chạy","运行小时节点"],"pg.no_reading":["chưa ghi giờ chạy","未记录运行小时"],"pg.create_n":["Tạo {N} kế hoạch","创建{N}个计划"],"pg.created":["Đã tạo {N} kế hoạch","已创建{N}个计划"],"pg.wo_generated":["{N} phiếu bảo trì đã sinh vì sắp tới hạn","已生成{N}张即将到期的保养工单"],"pg.need_machine":["Chọn ít nhất một máy","请至少选择一台设备"],"pg.need_target":["Nhập mốc giờ chạy cho máy chưa ghi giờ chạy","请为未记录运行小时的设备填写节点"],"pg.form_help":["Mỗi máy được chọn có một kế hoạch riêng (phiếu, mã QR, lịch sử theo máy), chung một nhóm để sau này sửa cả nhóm một lần.","每台所选设备各有独立计划（工单、二维码、记录按设备），同属一个计划组，以后可整组一次修改。"],"pg.group_of":["Thuộc nhóm kế hoạch {N} máy","属于{N}台设备的计划组"],"pg.open_group":["Mở nhóm","打开计划组"],"pg.members":["Các máy trong nhóm","组内设备"],"pg.active_n":["{N} đang chạy","{N}个运行中"],"pg.edit_group":["Sửa cả nhóm","整组修改"],"pg.edit_hint":["Chỉ các ô bạn đổi được áp cho các máy đang tick ở danh sách bên dưới; ngày mốc và kiểu chu kỳ của từng máy giữ nguyên. Muốn sửa riêng một máy: mở kế hoạch của máy đó → Sửa.","仅将您修改的项目应用到下方已勾选的设备；各设备的基准日期和周期类型保持不变。如需单独修改某台设备：打开该设备的计划→修改。"],"pg.apply_n":["Áp cho {N} máy","应用到{N}台"],"pg.no_change":["Chưa đổi ô nào","未修改任何项目"],"pg.updated":["Đã sửa {N} kế hoạch","已修改{N}个计划"],"pg.stop_all":["Ngừng các máy đang chọn","停用所选设备的计划"],"pg.resume_all":["Chạy lại các máy đang chọn","恢复所选设备的计划"],"pg.add_title":["Máy cùng loại chưa có trong nhóm","同类别未入组的设备"],"pg.add_btn":["Thêm {N} máy vào nhóm","将{N}台加入计划组"],"pg.added":["Đã thêm {N} máy vào nhóm","已将{N}台加入计划组"],"pg.missing_plans":["{N} máy chưa có kế hoạch bảo trì","{N}台设备尚无保养计划"],"pg.make_for_cat":["Lập kế hoạch cho loại này","为该类别建计划"],"ap.box_title":["Kế hoạch năm {Y} — bản chốt và duyệt","{Y}年度计划——定稿与审批"],"ap.none":["Chưa chốt: bảng dưới là lịch tính từ các kế hoạch hiện có","尚未定稿：下表为按现有计划计算的日程"],"ap.new":["Chốt kế hoạch năm {Y}","定稿{Y}年度计划"],"ap.new_rev":["Lập lần điều chỉnh {R}","编制第{R}版调整"],"ap.resave":["Cập nhật theo lịch hiện tại","按当前日程更新"],"ap.submit":["Gửi duyệt","提交审批"],"ap.approve":["Duyệt kế hoạch","审批通过"],"ap.return":["Trả lại","退回"],"ap.cancel":["Hủy bản này","取消此版"],"ap.pdf":["Xuất PDF","导出PDF"],"ap.rev_n":["Lần {R}","第{R}版"],"ap.prepared":["Lập","编制"],"ap.submitted":["Gửi duyệt","提交"],"ap.approved_by":["Duyệt","审批"],"ap.count":["{N} lần dự kiến · {R} dòng","计划{N}次 · {R}行"],"ap.returned":["Lý do trả lại","退回原因"],"ap.self_wait":["Bạn đã lập hoặc gửi bản này nên không tự duyệt — cần một Trưởng bộ phận/Quản trị khác duyệt","您编制或提交了此版，不能自行审批——需由其他部门主管/管理员审批"],"ap.wait":["Đang chờ Trưởng bộ phận/Quản trị duyệt","等待部门主管/管理员审批"],"ap.base_title":["So với bản đã duyệt {C}","对比已审批版本{C}"],"ap.live_title":["Theo lịch hiện tại","按当前日程"],"ap.kpi.base":["Kế hoạch (bản duyệt)","计划（审批版）"],"ap.kpi.added":["Lịch thêm sau khi duyệt","审批后新增日程"],"ap.kpi.extra":["Làm ngoài kế hoạch","计划外执行"],"ap.base_loading":["Đang tải bản đã duyệt…","正在加载已审批版本…"],"ap.base_offline":["Cần mạng để tải bản đã duyệt (chỉ lần đầu)","首次加载已审批版本需要网络"],"ap.saved":["Đã lưu bản chốt (nháp)","已保存定稿（草稿）"],"ap.submitted_ok":["Đã gửi duyệt","已提交审批"],"ap.approved_ok":["Đã duyệt {C}","已审批 {C}"],"ap.returned_ok":["Đã trả lại cho người lập","已退回编制人"],"ap.cancelled_ok":["Đã hủy bản này","已取消此版"],"ap.reason_change":["Lý do điều chỉnh (bắt buộc từ lần 02)","调整原因（第02版起必填）"],"ap.return_reason":["Lý do trả lại","退回原因"],"ap.cancel_reason":["Lý do hủy","取消原因"],"ap.empty":["Năm này chưa có việc nào để chốt","该年度没有可定稿的工作"],"ap.help_title":["Cách chốt và duyệt","定稿与审批说明"],"ap.help":["1) Chốt: lưu lịch đang thấy thành bản nháp (bấm lại để cập nhật). 2) Gửi duyệt. 3) Trưởng bộ phận/Quản trị khác người lập bấm Duyệt (nhập PIN) hoặc Trả lại kèm lý do. Đã duyệt: có mã KHN-năm-lần, PDF có khối ký; % thực hiện tính theo bản đã duyệt. Muốn thay đổi giữa năm: Lập lần điều chỉnh (ghi lý do), duyệt xong bản cũ thành \"đã được thay\".","1）定稿：将当前日程保存为草稿（可再次点击更新）。2）提交审批。3）由编制人以外的部门主管/管理员点“审批通过”（输入PIN）或填写原因“退回”。审批后：编号KHN-年度-版次，PDF含签名栏；完成率按审批版计算。年中如需变更：编制调整版（填写原因），审批后旧版变为“已被替代”。"],"ap.missing_title":["Máy chưa có kế hoạch bảo trì","尚无保养计划的设备"],"ap.exec_title":["Tình hình thực hiện","执行情况"],"ap.exec_live":["Chưa có bản duyệt: tính theo lịch hiện tại","尚无审批版：按当前日程计算"],"ap.exec_period":["Kỳ","期间"],"ap.exec_done":["Đã xong","已完成"],"ap.exec_on_time":["Xong đúng hạn","按期完成"],"ap.quarter":["Quý {Q}","第{Q}季度"],"ap.exec_note":["Đã tới hạn = hạn đã qua hoặc đã làm xong; % chỉ tính lần đã tới hạn (chưa có thì để trống). Ước tính theo giờ chạy không tính.","已到期=已过期限或已完成；百分比只按已到期次数计算（无则留空）。按运行小时的估算不计入。"],"wk.pending.annual":["Kế hoạch năm chờ duyệt","年度计划待审批"],"wk.pending.annual_returned":["Kế hoạch năm bị trả lại","年度计划被退回"],"wk.pending.annual_todo":["Lập kế hoạch bảo trì năm sau","编制下一年度保养计划"],"ap.overview":["Tổng quan năm","年度总览"],"ap.col.work_cycle":["Công việc · mã · chu kỳ","工作内容·编号·周期"],"ap.month_doc_title":["Việc bảo trì tháng {M}/{Y}","{Y}年{M}月保养工作"],"ap.month_title":["Tháng {M}/{Y}","{Y}年{M}月"],"ap.month_count":["{N} việc","{N}项"],"ap.no_work_month":["Tháng này không có việc theo kế hoạch","本月无计划工作"],"ap.more_steps":["+{N} bước nữa (xem trên phiếu)","另有{N}步（见工单）"],"ap.minutes":["{N} phút","{N}分钟"],"ap.col.content":["Nội dung chính","主要内容"],"ap.col.time":["Thời gian","用时"],"ap.col.sign":["Đã làm / Ký","完成/签名"],"ap.month_note":["Nội dung chính lấy từ mẫu checklist của kế hoạch; khi làm, ghi kết quả trên phiếu bảo trì trong app. ≈ = ngày ước tính theo giờ chạy.","主要内容取自计划的检查表模板；执行时请在应用的保养工单中记录结果。≈=按运行小时估算的日期。"],"ap.pdf_choose":["In kế hoạch năm","打印年度计划"],"ap.pdf_all":["Cả năm: tổng quan + việc từng tháng","全年：总览+每月工作"],"ap.pdf_overview":["Chỉ tổng quan năm (1–2 trang)","仅年度总览（1–2页）"],"ap.pdf_month":["Một tháng (để giao việc)","单月（用于派工）"],"ap.pdf_make":["Tạo PDF","生成PDF"],"ap.month_view":["Xem việc từng tháng","查看每月工作"],"ap.month_list_title":["Việc tháng {M}/{Y}","{Y}年{M}月工作"],"ap.close":["Đóng","关闭"],"ap.same_above":["Như dòng trên","同上"],"ap.col.who":["Người làm","执行人"],"rpt.RPT_CONTRACT_SERVICES":["Nhật ký dịch vụ nhà thầu","承包商服务记录"],"rpt_dataset.CONTRACT_SERVICES":["Dịch vụ nhà thầu","承包商服务"],"rec.downtime":["Dừng máy (từ → đến)","停机（起 → 止）"],"rec.col.limit":["Giới hạn","限值"],"rec.materials":["Vật tư – phụ tùng sử dụng","使用的物料与备件"],"rec.no_materials":["Chưa ghi vật tư","未记录物料"],"rec.col.used":["Thực dùng","实际用量"],"rec.col.scrap":["Hỏng/hao hụt","损耗"],"rec.parts_changed":["Thay, lắp, tháo linh kiện","配件更换、安装、拆除"],"rec.col.time":["Thời điểm","时间"],"rec.col.part":["Linh kiện","配件"],"rec.col.qty":["Số lượng","数量"],"rec.sign.worker":["Người thực hiện","执行人"],"rec.sign.acceptor":["Người nghiệm thu","验收人"],"rec.sign.production":["Sản xuất xác nhận","生产确认"],"rec.sign.repairer":["Người sửa chữa","维修人"],"rec.dur.downtime":["Thời gian dừng máy","停机时长"],"rec.dur.response":["Từ báo đến bắt đầu sửa","报修至开始维修"],"rec.dur.repair":["Thời gian sửa","维修时长"],"rec.inspections":["Kiểm định – hiệu chuẩn","检验与校准"],"rec.col.interval":["Chu kỳ (tháng)","周期（月）"],"rec.col.days_left":["Còn (ngày)","剩余天数"],"rec.parts_installed":["Linh kiện gắn máy","设备配件"],"rec.kind.pm":["Bảo trì định kỳ","定期保养"],"rec.kind.wo":["Bảo trì ngoài kế hoạch","计划外保养"],"rec.kind.repair":["Sửa chữa","维修"],"rec.kind.inspection":["Kiểm định","检验"],"rec.kind.service":["Dịch vụ nhà thầu","承包商服务"],"rec.kind.part":["Thay linh kiện","更换配件"],"rec.part_a":["A. Thông tin chung","A. 基本信息"],"rec.history":["B. Lịch sử bảo trì, sửa chữa, kiểm định, thay linh kiện","B. 保养、维修、检验、配件更换记录"],"rec.no_history":["Chưa có lần can thiệp nào","暂无记录"],"rec.col.kind":["Loại","类型"],"rec.col.ref":["Số phiếu","单号"],"rec.col.work":["Nội dung công việc","工作内容"],"rec.col.parts":["Phụ tùng thay","更换备件"],"rec.col.down_h":["Dừng máy (h)","停机（h）"],"rec.col.run_h":["Giờ chạy (h)","运行小时（h）"],"rec.col.doer":["Người thực hiện","执行人"],"rec.col.confirmer":["Người xác nhận","确认人"],"rec.history_truncated":["Chỉ in {N} lần gần nhất trong tổng {T} lần; xem đủ trên app","仅打印最近{N}次（共{T}次）；完整记录请在应用中查看"],"rec.history_note":["Lịch sử gồm phiếu bảo trì, sửa chữa đã hoàn thành, kiểm định đã duyệt, dịch vụ nhà thầu đã thực hiện và thay linh kiện ghi trong app.","记录包括应用中已完成的保养单和维修单、已审核的检验、已执行的承包商服务及配件更换。"],"rec.tile.pm":["Số lần bảo trì","保养次数"],"rec.tile.last_pm":["Bảo trì gần nhất","最近一次保养"],"rec.tile.repairs":["Số lần sửa chữa","维修次数"],"rec.tile.downtime":["Tổng giờ dừng máy do sửa chữa","维修停机总时长"],"ap.col.parts":["Phụ tùng – vật tư chuẩn bị","备件与物料准备"],"ap.col.downtime":["Dừng máy (từ–đến)","停机（起–止）"],"ap.col.wo_sign":["Số phiếu – Đã làm / Ký","工单号–完成/签名"],"ap.col.prod_confirm":["SX xác nhận","生产确认"],"ap.col.moved":["Dời sang ngày, lý do","改期至、原因"],"ap.month_note_wo":["Khi phiếu bảo trì đã sinh: phụ tùng lấy từ đề nghị vật tư của phiếu, giờ dừng máy và ngày xong lấy từ phiếu, phiếu đổi hạn ghi \"→ ngày mới\" (lý do ghi tay). Ô trống, ☐: ghi tay khi thống nhất lịch với sản xuất.","已生成保养工单时：备件取自工单的物料申请，停机时间和完成日期取自工单，改期的工单显示“→ 新日期”（原因手写）。空白、☐：与生产协调时手写。"],"admin.form_codes":["Mã biểu mẫu trên PDF","PDF表单编号"],"fc.help":["Mã biểu mẫu ISO (vd BM-CĐ-03-03) in ở đầu và chân trang PDF, bản xem trước và Excel báo cáo. Để trống thì không in. Mỗi loại PDF một mã.","ISO表单编号（如 BM-CĐ-03-03）打印在PDF页眉页脚、报表预览和Excel中。留空则不打印。每类PDF一个编号。"],"fc.server_old":["Máy chủ chưa cập nhật bản có mã biểu mẫu theo loại PDF: dán Code.gs mới rồi Triển khai phiên bản mới.","服务器尚未更新到支持按PDF类型设置表单编号的版本：请粘贴新的Code.gs并部署新版本。"],"fc.col.kind":["Loại PDF","PDF类型"],"fc.annual_plan":["Kế hoạch bảo trì năm (cả năm, tổng quan)","年度保养计划（全年、总览）"],"fc.annual_month":["Lịch bảo trì tháng (PDF một tháng)","月度保养计划（单月PDF）"],"fc.work_order":["Phiếu bảo trì","保养工单"],"fc.repair":["Phiếu sửa chữa","维修单"],"fc.equipment":["Lý lịch thiết bị","设备履历"],"arc.title":["Lưu trữ theo năm","按年归档"],"arc.intro":["Chuyển dữ liệu phát sinh hằng ngày của năm đã kết thúc sang một tệp lưu trữ trên Drive để app không chậm dần theo thời gian. Dữ liệu được chép sang tệp lưu trữ trước, rồi mới xóa khỏi bảng chính.","将已结束年份的日常数据转移到云端硬盘上的归档文件，避免应用随时间变慢。先复制到归档文件，再从主表中删除。"],"arc.moves":["Chuyển sang tệp lưu trữ","转入归档文件"],"arc.m2":["Nhật ký thao tác, thao tác đã xong","操作日志、已完成的操作"],"arc.m3":["Dòng dữ liệu tạm của các lô nhập Excel đã xong","已完成的Excel导入批次的临时数据行"],"arc.keeps":["Giữ nguyên trong app","保留在应用中"],"arc.k1":["Thiết bị, tủ/lộ điện, tem QR, danh mục","设备、配电柜/回路、二维码标签、目录"],"arc.k2":["Kế hoạch, checklist, hợp đồng, kiểm định","计划、检查表、合同、检验"],"arc.k3":["Phiếu bảo trì, sửa chữa (lý lịch thiết bị), báo cáo đã lưu","保养、维修工单（设备履历）、已保存的报表"],"arc.when":["Lưu trữ được năm đã kết thúc, từ ngày 01/02 năm sau. Nên chạy ngoài giờ ghi phiếu; mất vài phút; máy chủ tự sao lưu trước khi chuyển.","已结束的年份自次年2月1日起可归档。建议在非录入时间运行；需要几分钟；服务器在转移前自动备份。"],"arc.years":["Năm có thể lưu trữ","可归档的年份"],"arc.year_n":["Năm {Y}","{Y}年"],"arc.start":["Lưu trữ năm {Y}","归档{Y}年"],"arc.from":["Lưu trữ được từ {D}","自{D}起可归档"],"arc.none":["Chưa có năm nào để lưu trữ. Năm {Y} lưu trữ được từ {D}.","暂无可归档的年份。{Y}年自{D}起可归档。"],"arc.archived":["Đã lưu trữ","已归档"],"arc.archived_none":["Chưa lưu trữ năm nào.","尚未归档任何年份。"],"arc.open_file":["Mở tệp lưu trữ","打开归档文件"],"arc.file_hint":["Tệp lưu trữ nằm trong thư mục Backups/LuuTru, mở bằng tài khoản Google của M&E (tải Excel: Tệp → Tải xuống).","归档文件位于 Backups/LuuTru 文件夹，请使用M&E的Google账号打开（下载Excel：文件 → 下载）。"],"arc.t.audit":["Nhật ký thao tác","操作日志"],"arc.t.ops":["Thao tác đã xong","已完成的操作"],"arc.t.import":["Dòng nhập Excel đã xong","已完成的Excel导入行"],"arc.confirm_title":["Lưu trữ năm {Y}?","归档{Y}年？"],"arc.confirm_body":["Máy chủ sẽ sao lưu, tạo tệp lưu trữ năm {Y}, chép dữ liệu sang rồi xóa khỏi bảng chính. Không làm lại được trong app (khôi phục bằng bản sao lưu). Giữ trang này mở tới khi xong.","服务器将备份、创建{Y}年归档文件、复制数据后从主表删除。应用内无法撤销（可用备份恢复）。请保持本页面打开直至完成。"],"arc.run_title":["Đang lưu trữ năm {Y}","正在归档{Y}年"],"arc.phase.BACKUP":["Sao lưu toàn bộ dữ liệu","备份全部数据"],"arc.phase.AUDIT":["Chuyển nhật ký thao tác","转移操作日志"],"arc.phase.OPERATIONS":["Chuyển thao tác đã xong","转移已完成的操作"],"arc.phase.IMPORT_ROWS":["Chuyển dòng nhập Excel","转移Excel导入行"],"arc.running_hint":["Đang chạy — giữ trang này mở. Đóng trang thì mở lại và bấm Chạy tiếp.","正在运行——请保持本页面打开。关闭后重新打开并点击“继续运行”。"],"arc.continue":["Chạy tiếp","继续运行"],"arc.retry":["Chạy lại","重新运行"],"arc.done":["Đã lưu trữ xong năm {Y}","{Y}年归档完成"],"arc.failed":["Lưu trữ bị dừng do lỗi. Dữ liệu đã chép không mất; bấm Chạy lại để làm tiếp.","归档因错误停止。已复制的数据不会丢失；点击“重新运行”继续。"],"health.iso_feed":["Kết nối app ISO","ISO应用连接"],"iso.title":["Kết nối app ISO","ISO应用连接"],"iso.help":["App ISO đọc từ M&E \"mã biểu nào có hồ sơ vào ngày nào\" (chỉ đọc, mỗi giờ) để biểu in từ M&E tự có dấu ✓ bên ISO, không ai phải nộp lại. App ISO không thấy tên thiết bị, giá, người hay ảnh.","ISO应用每小时从M&E读取“哪个表单编号在哪天有记录”（只读），使M&E打印的表单在ISO中自动打✓，无需重复提交。ISO应用看不到设备名称、价格、人员或照片。"],"iso.key_on":["Đã tạo mã kết nối cho app ISO. Mã chỉ xem trong trình soạn Apps Script (chạy lại adminCreateFeedKeyIso để in ra).","已创建ISO应用连接码。连接码只能在Apps Script编辑器中查看（再次运行 adminCreateFeedKeyIso 即可显示）。"],"iso.key_off":["Chưa có mã kết nối: trong trình soạn Apps Script của máy chủ M&E chạy hàm adminCreateFeedKeyIso, chép mã trong Nhật ký thực thi sang app ISO.","尚无连接码：请在M&E服务器的Apps Script编辑器中运行 adminCreateFeedKeyIso，并将执行日志中的连接码复制到ISO应用。"],"iso.map":["Mã biểu ISO và nguồn ngày có hồ sơ","ISO表单编号与记录日期来源"],"iso.map_help":["Mỗi dòng: mã biểu đúng như danh mục ISO → loại hồ sơ trong M&E. Mã con (vd BM-CĐ-03-03a) được: app ISO tự gộp về mã cha nếu danh mục không có mã con. Hồ sơ đã hủy, đã lưu trữ không tính.","每行：与ISO清单一致的表单编号 → M&E中的记录类型。可用子编号（如 BM-CĐ-03-03a）：ISO清单没有子编号时自动归入父编号。已取消、已归档的记录不计。"],"iso.col.code":["Mã biểu ISO","ISO表单编号"],"iso.col.src":["Lấy ngày có hồ sơ từ","记录日期来源"],"iso.col.arg":["Lọc","筛选"],"iso.col.stat":["400 ngày gần nhất","最近400天"],"iso.stat":["{N} ngày","{N}天"],"iso.stat_last":["Gần nhất","最近"],"iso.stat_count":["{N} hồ sơ","{N}条记录"],"iso.stat_none":["Chưa có hồ sơ","暂无记录"],"iso.preview_note":["Số ngày đang tính theo bảng trên màn (chưa lưu). Bấm Lưu để app ISO dùng bảng này.","天数按屏幕上的表格（尚未保存）计算。点击“保存”后ISO应用才使用此表。"],"iso.add_row":["Thêm dòng","添加行"],"iso.reset_default":["Đặt lại mặc định","恢复默认"],"iso.reset_confirm":["Thay bảng trên màn bằng bảng mặc định (theo hướng dẫn app ISO)? Chưa lưu cho tới khi bấm Lưu.","用默认表（按ISO应用说明）替换屏幕上的表格？点击“保存”前不会生效。"],"iso.preview":["Xem trước","预览"],"iso.window":["Tính từ {A} tới {B} (giờ Việt Nam) — đúng khoảng app ISO đọc.","统计期间 {A} 至 {B}（越南时间）——与ISO应用读取的期间一致。"],"iso.checklists":["Mã biểu từ mẫu checklist","来自检查表模板的表单编号"],"iso.checklists_help":["Phiếu bảo trì nghiệm thu được tính theo mã biểu của mẫu checklist (Bảo trì → Mẫu checklist → ô Mã biểu mẫu ISO), vd 9 checklist BM-CĐ-03-03a…i, BM-CĐ-07-08. Checklist không có mã thì tính cho dòng \"Phiếu bảo trì nghiệm thu\" ở bảng trên.","已验收的保养工单按检查表模板的表单编号统计（保养 → 检查表模板 → ISO表单编号），如9个检查表 BM-CĐ-03-03a…i、BM-CĐ-07-08。未设编号的检查表计入上表“已验收保养工单”行。"],"iso.checklists_old":["Máy chủ chưa chạy migrateSchema bản 1.5.6 nên chưa có mã biểu cho mẫu checklist: mọi phiếu bảo trì tính cho dòng \"Phiếu bảo trì nghiệm thu\".","服务器尚未运行1.5.6版 migrateSchema，检查表模板还没有表单编号：所有保养工单计入“已验收保养工单”行。"],"iso.checklists_none":["Chưa có phiếu bảo trì nào mang mã của checklist (hoặc mã đó đã có dòng ở bảng trên).","尚无带检查表编号的保养工单（或该编号已在上表中）。"],"iso.err.code":["Mã biểu trống hoặc dài quá 40 ký tự.","表单编号为空或超过40个字符。"],"iso.err.dup":["Mã biểu bị trùng: {C}","表单编号重复：{C}"],"iso.src_off":["chưa bật","未启用"],"iso.retired":["Dòng có nguồn không còn dùng (chỉ số điện nước — điện nước đã chuyển sang app Checksheet): {L}. Bấm Lưu để bỏ các dòng này khỏi bảng.","以下行的来源已停用（水电读数——水电已转至点检表应用）：{L}。点击“保存”即从表中删除这些行。"],"iso.arg.types":["Tên hoặc mã loại kiểm định, cách nhau dấu phẩy (trống = mọi loại)","检验类型名称或代码，用逗号分隔（留空=全部）"],"iso.arg.reports":["Mã mẫu báo cáo, cách nhau dấu phẩy (trống = mọi mẫu)","报表模板代码，用逗号分隔（留空=全部）"],"iso.src.EQUIPMENT_EDIT":["Thiết bị: ngày tạo, ngày sửa hồ sơ","设备：档案创建、修改日期"],"iso.src.PLAN_EDIT":["Kế hoạch bảo trì: ngày tạo, ngày sửa","保养计划：创建、修改日期"],"iso.src.ANNUAL_PLAN":["Kế hoạch bảo trì năm: ngày duyệt","年度保养计划：审批日期"],"iso.src.WO_ACCEPTED":["Phiếu bảo trì nghiệm thu (checklist không có mã)","已验收保养工单（检查表无编号）"],"iso.src.REPAIR_REPORTED":["Sự cố: ngày báo","故障：报修日期"],"iso.src.REPAIR_COMPLETED":["Sửa chữa: ngày hoàn thành (nghiệm thu)","维修：完成（验收）日期"],"iso.src.REPAIR_DOWNTIME":["Sự cố có dừng máy: ngày máy dừng","停机故障：停机日期"],"iso.src.CONTRACT_SERVICE":["Dịch vụ hợp đồng: ngày làm","合同服务：执行日期"],"iso.src.INSPECTION":["Kiểm định: ngày kiểm định (đã duyệt)","检验：检验日期（已审批）"],"iso.src.MATERIAL_EDIT":["Vật tư: ngày tạo, ngày sửa","物料：创建、修改日期"],"iso.src.METER_READING":["Chỉ số điện nước: ngày đọc","水电读数：抄表日期"],"iso.src.REPORT_SAVED":["Báo cáo đã lưu: ngày lưu","已保存报表：保存日期"],"mt.form_code":["Mã biểu mẫu ISO","ISO表单编号"],"mt.form_code_help":["Ví dụ BM-CĐ-03-03a. Phiếu bảo trì dùng mẫu này in mã này trên PDF và được tính cho biểu này ở app ISO. Để trống nếu không có.","例如 BM-CĐ-03-03a。使用此模板的保养工单PDF打印此编号，并在ISO应用中计入此表单。没有则留空。"],"admin.bg":["Ảnh nền đăng nhập, trang chủ","登录页、首页背景图片"],"bg.intro":["Thay ảnh nền màn đăng nhập (cả màn chờ lúc mở app) và trang chủ cho mọi người dùng. Ảnh lưu riêng tư trên Drive của máy chủ M&E, không đưa lên trang công khai. Bấm Dùng ảnh mặc định để quay lại ảnh cũ.","为所有用户更换登录页（含打开应用时的等待页）和首页的背景图片。图片私密保存在M&E服务器的云端硬盘，不上传公开网页。点击“使用默认图片”可恢复原图。"],"bg.slot.LOGIN":["Màn đăng nhập","登录页"],"bg.slot.HOME":["Trang chủ","首页"],"bg.where.LOGIN":["Ảnh ở đầu màn đăng nhập và màn chờ lúc mở app.","登录页顶部及打开应用时等待页的图片。"],"bg.where.HOME":["Ảnh ở đầu trang chủ, sau lưng logo, tên và ngày.","首页顶部、标志、姓名和日期背后的图片。"],"bg.custom":["Ảnh riêng","自定义图片"],"bg.default":["Ảnh mặc định","默认图片"],"bg.upload":["Chọn ảnh","选择图片"],"bg.replace":["Thay ảnh khác","更换图片"],"bg.reset":["Dùng ảnh mặc định","使用默认图片"],"bg.reset_confirm.LOGIN":["Bỏ ảnh riêng, màn đăng nhập dùng lại ảnh mặc định của app?","删除自定义图片，登录页恢复使用应用默认图片？"],"bg.reset_confirm.HOME":["Bỏ ảnh riêng, trang chủ dùng lại ảnh mặc định của app?","删除自定义图片，首页恢复使用应用默认图片？"],"bg.reset_ok":["Đã dùng lại ảnh mặc định","已恢复默认图片"],"bg.preview_note":["Xem trước phần ảnh hiện trên iPhone (máy tính hiện rộng hơn). Nên dùng ảnh ngang, chủ thể ở giữa.","预览iPhone上显示的图片部分（电脑上显示更宽）。建议使用横向图片，主体居中。"],"bg.size":["Ảnh sau khi thu nhỏ: {W}×{H} px, {K} KB","压缩后图片：{W}×{H}像素，{K} KB"],"bg.use":["Dùng ảnh này","使用此图片"],"bg.saved":["Đã thay ảnh nền. Máy khác nhận ảnh mới ở lần đồng bộ kế tiếp.","已更换背景图片。其他设备在下次同步时获取新图片。"],"bg.bad_image":["Không đọc được ảnh này — chọn ảnh JPG / PNG khác","无法读取该图片——请选择其他JPG/PNG图片"],"bg.hint":["Ảnh chụp bằng iPhone dùng được ngay (app tự thu nhỏ còn khoảng 1600 px). Mỗi máy nhận ảnh mới ở lần đồng bộ kế tiếp; màn đăng nhập của một máy chỉ đổi khi máy đó đã đăng nhập ít nhất một lần.","iPhone拍摄的照片可直接使用（应用自动压缩至约1600像素）。各设备在下次同步时获取新图片；某设备的登录页须该设备至少登录过一次才会更换。"],"bg.server_old":["Máy chủ chưa lên bản có Ảnh nền (1.0.0-d4.36). Quản trị dán Code.gs mới → Phiên bản mới.","服务器尚未升级到含背景图片的版本（1.0.0-d4.36）。管理员粘贴新的Code.gs→新版本。"],"health.bg":["Ảnh nền đăng nhập, trang chủ","登录页、首页背景图片"],"ut.bulk.start":["Sửa nhiều chỉ số","批量修改读数"],"ut.bulk.help":["Tick các chỉ số cần sửa rồi bấm Dời ngày hoặc Hủy ở thanh bên dưới. Chỉ số đã hủy hoặc chưa gửi lên máy chủ không chọn được.","勾选要修改的读数，然后点击下方栏中的“调整日期”或“作废”。已作废或尚未上传的读数不可选择。"],"ut.bulk.all":["Chọn hết / bỏ chọn","全选 / 取消全选"],"ut.bulk.pick":["Chọn chỉ số này","选择此读数"],"ut.bulk.selected":["Đã chọn","已选"],"ut.bulk.shift_btn":["Dời ngày…","调整日期…"],"ut.bulk.void_btn":["Hủy các số đã chọn","作废所选"],"ut.bulk.exit":["Thôi","退出"],"ut.bulk.back":["Quay lại","返回"],"ut.bulk.shift":["Dời ngày các chỉ số đã chọn","调整所选读数的日期"],"ut.bulk.shift_help":["Dời {N} chỉ số. Dùng khi chép sổ giấy bị lệch ngày: số đọc sáng ngày X+1 là số chốt của ngày X, nên phải nhập với ngày X+1.","调整{N}条读数。用于抄录纸质记录时日期错位：X+1日早上读的数是X日的结算数，应录入为X+1日。"],"ut.bulk.days":["Dời","调整"],"ut.bulk.later":["+{N} ngày (sang ngày sau)","+{N}天（往后）"],"ut.bulk.earlier":["−{N} ngày (về ngày trước)","−{N}天（往前）"],"ut.bulk.time":["Giờ đọc","读表时间"],"ut.bulk.time_hint":["Để trống = giữ giờ cũ","留空 = 保持原时间"],"ut.bulk.value":["Chỉ số","读数"],"ut.bulk.old":["Lúc đọc hiện tại","当前读表时间"],"ut.bulk.new":["Sau khi dời","调整后"],"ut.bulk.shift_ok":["Dời ngày","调整日期"],"ut.bulk.void":["Hủy các chỉ số đã chọn","作废所选读数"],"ut.bulk.void_help":["Hủy {N} chỉ số (vd số nhập thử). Chỉ số đã hủy không dùng để tính, vẫn hiện gạch ngang trong danh sách.","作废{N}条读数（如测试录入）。作废的读数不参与计算，仍以删除线显示在列表中。"],"ut.bulk.void_ok":["Hủy chỉ số","作废读数"],"ut.bulk.done":["Đã sửa {N} chỉ số","已修改{N}条读数"],"ut.bulk.errors":["Chưa sửa được — chưa chỉ số nào bị đổi","未能修改——尚无读数被更改"],"ut.bulk.changed":["Có chỉ số vừa được sửa ở máy khác — trang đã tải lại, hãy chọn lại","有读数刚在其他设备上被修改——页面已重新加载，请重新选择"],"form.no_change":["Không có thay đổi nào để lưu","没有需要保存的更改"],"conflict.kept":["Đã tải bản máy chủ mới nhất và giữ các ô bạn đã sửa — kiểm tra lại rồi bấm Lưu","已载入服务器最新版本并保留您修改的栏位——请检查后点击保存"],"conflict.reloaded":["Hồ sơ vừa được người khác cập nhật — app đã tải bản mới, hãy xem lại rồi thao tác lại","记录刚被他人更新——已载入新版本，请查看后重新操作"],"conflict.reopen":["Hồ sơ vừa được người khác cập nhật — đóng hộp này rồi mở lại để sửa trên bản mới","记录刚被他人更新——请关闭此窗口后重新打开，在新版本上修改"]};
+var LABELS = {"nav.home":["Trang chủ","首页"],"nav.work":["Công việc","工单"],"nav.scan":["Quét QR","扫码"],"nav.alerts":["Nhắc hạn","到期提醒"],"nav.account":["Tài khoản","账户"],"menu.title":["Danh mục","功能菜单"],"module.equipment":["Thiết bị","设备"],"module.maintenance":["Bảo trì","保养"],"module.repairs":["Sửa chữa","维修"],"module.warehouse":["Kho vật tư","物料库"],"module.utilities":["Điện nước","水电"],"module.reports":["Báo cáo","报表"],"module.circuits":["Tra cứu lộ điện","电路查询"],"module.contracts":["Hợp đồng thuê ngoài","外包合同"],"module.inspections":["Kiểm định","检验"],"tab.specs":["Thông số","参数"],"tab.parts":["Linh kiện","配件"],"tab.documents":["Tài liệu","文件"],"tab.history":["Lịch sử","历史记录"],"tab.plans":["Kế hoạch","计划"],"tab.work_orders":["Phiếu thực hiện","执行工单"],"tab.calendar":["Lịch","日程"],"tab.catalog":["Danh mục","物料目录"],"tab.parts_by_equipment":["Vật tư theo máy","设备用料"],"tab.requests":["Đề nghị","物料申请"],"tab.usage":["Lượng dùng","物料用量"],"btn.import_excel":["Nhập Excel","导入Excel"],"btn.export_excel":["Xuất Excel","导出Excel"],"btn.report":["Báo cáo","报表"],"btn.qr":["QR","二维码"],"btn.view_qr":["Xem QR","查看二维码"],"btn.print_qr":["In QR","打印二维码"],"btn.save_draft":["Lưu nháp","保存草稿"],"btn.submit_review":["Gửi duyệt","提交审核"],"btn.submit_acceptance":["Gửi nghiệm thu","提交验收"],"btn.approve":["Duyệt","批准"],"btn.reject":["Từ chối","驳回"],"btn.accept_pass":["Nghiệm thu đạt","验收通过"],"btn.accept_fail":["Không đạt, trả lại","验收不通过"],"btn.add":["Thêm","新增"],"btn.edit":["Sửa","编辑"],"btn.save":["Lưu","保存"],"btn.cancel":["Hủy","取消"],"btn.back":["Quay lại","返回"],"btn.close":["Đóng","关闭"],"btn.ok":["Đồng ý","确定"],"btn.confirm":["Đúng","确认"],"btn.retry":["Thử lại","重试"],"btn.more":["Thêm thao tác","更多操作"],"btn.search":["Tìm","搜索"],"btn.filter":["Lọc","筛选"],"btn.clear_filter":["Bỏ lọc","清除筛选"],"btn.sync_now":["Đồng bộ ngay","立即同步"],"btn.export_backup":["Xuất dự phòng","导出备份"],"btn.keep_drafts":["Giữ nháp trên máy","保留本机草稿"],"btn.delete_drafts":["Xóa nháp","删除草稿"],"btn.delete_draft":["Xóa nháp","删除草稿"],"btn.change_pin":["Đổi PIN","修改PIN"],"btn.logout":["Đăng xuất","退出登录"],"btn.logout_all":["Đăng xuất mọi thiết bị","退出所有设备"],"btn.relogin":["Đăng nhập lại","重新登录"],"btn.download":["Tải về","下载"],"btn.open_save":["Mở / Lưu","打开/保存"],"btn.download_offline":["Tải để xem ngoại tuyến","下载以离线查看"],"btn.remove_offline":["Bỏ lưu ngoại tuyến","取消离线保存"],"btn.set_private":["Đặt riêng tư","设为私有"],"btn.suggest_translation":["Gợi ý dịch","翻译建议"],"btn.retranslate":["Dịch lại","重新翻译"],"btn.backup_now":["Sao lưu ngay","立即备份"],"btn.resend":["Gửi lại","重新发送"],"btn.archive":["Ngừng sử dụng","停用"],"btn.unarchive":["Dùng lại","恢复使用"],"btn.upload":["Tải lên","上传"],"btn.add_link":["Thêm liên kết","添加链接"],"btn.take_photo":["Chụp ảnh","拍照"],"btn.choose_file":["Chọn tệp","选择文件"],"btn.remove":["Bỏ","移除"],"btn.use_server":["Dùng bản máy chủ","采用服务器版本"],"btn.edit_on_server":["Sửa tiếp trên bản máy chủ","基于服务器版本修改"],"btn.copy_to_draft":["Chép thành nháp mới","复制为新草稿"],"btn.view":["Xem","查看"],"btn.open":["Mở","打开"],"btn.revoke":["Thu hồi","撤销"],"btn.replace_part":["Thay linh kiện","更换配件"],"btn.link_part":["Gắn linh kiện có sẵn","关联已有配件"],"btn.new_part":["Thêm linh kiện mới","新增配件"],"btn.edit_unlink":["Sửa/Gỡ liên kết","编辑或解除关联"],"btn.unlink":["Gỡ liên kết","解除关联"],"btn.schedule":["Lịch hẹn","预约"],"btn.month_calendar":["Lịch tháng","月历"],"btn.acknowledge":["Tiếp nhận","受理"],"wo_status.DRAFT":["Nháp","草稿","grey"],"wo_status.ASSIGNED":["Đã giao việc","已分配","navy"],"wo_status.IN_PROGRESS":["Đang làm","进行中","navy"],"wo_status.PENDING_ACCEPTANCE":["Chờ nghiệm thu","待验收","amber"],"wo_status.COMPLETED":["Hoàn thành","已完成","green"],"wo_status.CANCELLED":["Đã hủy","已取消","grey"],"repair_status.REPORTED":["Mới báo","新报告","amber"],"repair_status.ASSIGNED":["Đã phân công","已分配","navy"],"repair_status.IN_PROGRESS":["Đang xử lý","处理中","navy"],"repair_status.PENDING_ACCEPTANCE":["Chờ nghiệm thu","待验收","amber"],"repair_status.COMPLETED":["Hoàn thành","已完成","green"],"repair_status.CANCELLED":["Đã hủy","已取消","grey"],"mreq_status.DRAFT":["Nháp","草稿","grey"],"mreq_status.PENDING_APPROVAL":["Chờ duyệt","待审核","amber"],"mreq_status.APPROVED":["Đã duyệt","已批准","green"],"mreq_status.REJECTED":["Bị từ chối","已驳回","red"],"mreq_status.CANCELLED":["Đã hủy","已取消","grey"],"mreq_status.PENDING_WAREHOUSE":["Chờ chuyển kho","待转仓库","amber"],"mreq_status.SENT":["Đã gửi kho","已发送仓库","navy"],"mreq_status.PARTIALLY_ISSUED":["Đã xuất một phần","部分出库","amber"],"mreq_status.FULFILLED":["Đã xuất đủ","已全部出库","green"],"cert_status.DRAFT":["Nháp","草稿","grey"],"cert_status.PENDING_APPROVAL":["Chờ duyệt","待审核","amber"],"cert_status.APPROVED":["Đã duyệt","已批准","green"],"cert_status.REJECTED":["Bị từ chối","已驳回","red"],"cert_status.SUPERSEDED":["Đã thay thế","已被取代","grey"],"cert_status.REVOKED":["Đã thu hồi","已撤销","red"],"renewal_status.DRAFT":["Nháp","草稿","grey"],"renewal_status.PENDING_APPROVAL":["Chờ duyệt","待审核","amber"],"renewal_status.APPROVED":["Đã duyệt","已批准","green"],"renewal_status.REJECTED":["Bị từ chối","已驳回","red"],"stock_status.DRAFT":["Nháp","草稿","grey"],"stock_status.PENDING_APPROVAL":["Chờ duyệt","待审核","amber"],"stock_status.APPROVED":["Đã duyệt","已批准","green"],"stock_status.CANCELLED":["Đã hủy","已取消","grey"],"stock_status.POSTED":["Đã chốt","已过账","green"],"usage_status.DRAFT":["Nháp","草稿","grey"],"usage_status.PENDING_CONFIRMATION":["Chờ xác nhận","待确认","amber"],"usage_status.CONFIRMED":["Đã xác nhận","已确认","green"],"reset_status.PREVIEWED":["Đã xem trước","已预览","grey"],"reset_status.LOCKED":["Đã khóa vận hành","已锁定","amber"],"reset_status.BACKING_UP":["Đang sao lưu","正在备份","navy"],"reset_status.RESETTING":["Đang xóa","正在清除","navy"],"reset_status.VERIFYING":["Đang kiểm tra","正在校验","navy"],"reset_status.COMPLETED":["Hoàn tất","已完成","green"],"reset_status.FAILED_NEEDS_RECOVERY":["Lỗi, cần xử lý tiếp","失败，需恢复","red"],"import_status.VALIDATING":["Đang kiểm tra","校验中","navy"],"import_status.NEEDS_FIX":["Cần sửa lỗi","需修正","red"],"import_status.READY":["Sẵn sàng nhập","可导入","green"],"import_status.PENDING_APPROVAL":["Chờ duyệt","待审核","amber"],"import_status.COMMITTING":["Đang ghi","写入中","navy"],"import_status.COMMITTED":["Đã nhập","已导入","green"],"import_status.PARTIAL":["Nhập dở","部分导入","amber"],"import_status.FAILED":["Thất bại","失败","red"],"op_state.QUEUED":["Chờ gửi","待同步","amber"],"op_state.PREPARED":["Đang gửi","同步中","navy"],"op_state.SENDING":["Đang gửi","同步中","navy"],"op_state.COMMITTED":["Đã lưu máy chủ","已同步","green"],"op_state.FAILED":["Lỗi gửi","同步失败","red"],"op_state.REJECTED":["Bị từ chối","被拒","red"],"op_state.CONFLICT":["Xung đột","冲突","red"],"op_state.UNKNOWN":["Chưa rõ kết quả","结果未知","amber"],"op_state.UNKNOWN_RESULT":["Chưa rõ kết quả","结果未知","amber"],"email_status.QUEUED":["Chờ gửi","待发送","amber"],"email_status.SENDING":["Đang gửi","发送中","navy"],"email_status.SENT":["Đã gửi","已发送","green"],"email_status.FAILED":["Gửi lỗi","发送失败","red"],"email_status.UNKNOWN":["Chưa rõ kết quả","结果未知","amber"],"email_status.SKIPPED":["Bỏ qua","已跳过","grey"],"contract_lifecycle.ACTIVE":["Đang hiệu lực","生效中","green"],"contract_lifecycle.SUPERSEDED":["Đã thay thế","已被取代","grey"],"contract_lifecycle.ENDED":["Đã kết thúc","已终止","grey"],"contract_lifecycle.NOT_RENEWED":["Không gia hạn","不续约","grey"],"alert_state.OPEN":["Đang nhắc","提醒中","amber"],"alert_state.ACKNOWLEDGED":["Đã tiếp nhận","已受理","navy"],"alert_state.RESOLVED":["Đã đóng","已关闭","grey"],"user_status.ACTIVE":["Đang hoạt động","正常","green"],"user_status.LOCKED":["Tạm khóa","已锁定","red"],"user_status.MUST_CHANGE_PIN":["Phải đổi PIN","需修改PIN","amber"],"user_status.DISABLED":["Ngừng dùng","已停用","grey"],"backup_status.VERIFIED":["Đã kiểm chứng","已校验","green"],"backup_status.INCONSISTENT":["Không nhất quán","不一致","amber"],"backup_status.FAILED":["Thất bại","失败","red"],"backup_status.RUNNING":["Đang sao lưu","备份中","amber"],"doc_kind.PHOTO_EQUIPMENT":["Ảnh thiết bị","设备照片"],"doc_kind.PHOTO_MATERIAL":["Ảnh vật tư","物料照片"],"doc_kind.PHOTO_SITE":["Ảnh hiện trường","现场照片"],"doc_kind.PHOTO_METER":["Ảnh đồng hồ","表计照片"],"doc_kind.CERTIFICATE":["Chứng nhận, biên bản kiểm định","检验证书、报告"],"doc_kind.DRAWING":["Bản vẽ, sơ đồ","图纸、图表"],"doc_kind.MANUAL":["Hướng dẫn, datasheet","说明书、技术资料"],"doc_kind.IMPORT_FILE":["File Excel đã nhập","已导入文件"],"doc_kind.OTHER":["Khác","其他"],"doc_kind.CONTRACT":["Hợp đồng, phụ lục","合同、附件"],"doc_kind.INVOICE":["Hóa đơn, biên bản dịch vụ","发票、服务记录"],"doc_kind.REPORT_FILE":["File báo cáo đã tạo","已生成报表"],"doc_scope.LINK_VIEW":["Ai có link: xem","知道链接者可查看","grey"],"doc_scope.MODULE_VIEW":["Riêng tư","私有","navy"],"doc_scope.COST_VIEW":["Riêng tư, có giá","私有（含价格）","navy"],"sharing.NOT_SHARED":["Chưa chia sẻ","未共享","grey"],"sharing.LINK_SHARED":["Đã chia sẻ link","已共享链接","green"],"sharing.PENDING":["Đang chia sẻ","共享中","amber"],"sharing.FAILED":["Chia sẻ lỗi","共享失败","red"],"sharing.REVOKED":["Đã đưa về riêng tư","已设为私有","grey"],"due_state.NOT_DUE":["Còn hạn","未到期","green"],"due_state.DUE_SOON":["Sắp tới hạn — Còn {N} ngày","即将到期 — 剩余 {N} 天","amber"],"due_state.DUE_TODAY":["Đến hạn hôm nay","今日到期","red"],"due_state.OVERDUE":["Quá hạn {N} ngày","已逾期 {N} 天","red"],"due_state.MISSING":["Chưa đủ hồ sơ","资料不全","amber"],"due_filter.ALL":["Tất cả","全部"],"due_filter.DUE_SOON":["Sắp tới hạn","即将到期"],"due_filter.DUE_TODAY":["Đến hạn hôm nay","今日到期"],"due_filter.OVERDUE":["Quá hạn","已逾期"],"due_filter.MISSING":["Chưa đủ hồ sơ","资料不全"],"record_status.INCOMPLETE":["Chưa đủ hồ sơ","资料不全","amber"],"record_status.VALID":["Hợp lệ","有效","green"],"record_status.FAILED":["Không đạt","不合格","red"],"record_status.REVOKED":["Đã thu hồi","已撤销","red"],"record_status.SUSPENDED":["Tạm ngưng","暂停","grey"],"inspection_result.PASS":["Đạt","合格","green"],"inspection_result.FAIL":["Không đạt","不合格","red"],"inspection_result.CONDITIONAL_PASS":["Đạt có điều kiện","有条件合格","amber"],"equipment_status.RUNNING":["Đang hoạt động","运行中","green"],"equipment_status.STOPPED":["Dừng máy","停机","red"],"equipment_status.UNDER_REPAIR":["Đang sửa","维修中","amber"],"equipment_status.UNDER_MAINTENANCE":["Đang bảo trì","保养中","amber"],"equipment_status.STANDBY":["Dự phòng","备用","grey"],"equipment_status.RETIRED":["Ngừng sử dụng","停用","grey"],"criticality.HIGH":["Quan trọng cao","关键"],"criticality.MEDIUM":["Quan trọng","重要"],"criticality.LOW":["Thường","一般"],"severity.HIGH":["Cao","高","red"],"severity.MEDIUM":["Trung bình","中","amber"],"severity.LOW":["Thấp","低","grey"],"priority.URGENT":["Khẩn","紧急","red"],"priority.HIGH":["Cao","高","amber"],"priority.NORMAL":["Thường","普通","grey"],"priority.LOW":["Thấp","低","grey"],"priority_tag.URGENT":["Ưu tiên khẩn","紧急优先","red"],"priority_tag.HIGH":["Ưu tiên cao","高优先","amber"],"priority_tag.LOW":["Ưu tiên thấp","低优先","grey"],"check_result.PENDING":["Chưa có kết quả","未填写","grey"],"check_result.PASS":["Đạt","合格","green"],"check_result.FAIL":["Không đạt","不合格","red"],"check_result.NA":["Không áp dụng","不适用","grey"],"overall_result.PASS":["Đạt","合格","green"],"overall_result.FAIL":["Không đạt","不合格","red"],"result_type.PASS_FAIL":["Đạt/Không đạt","合格/不合格"],"result_type.NUMBER":["Số đo","测量值"],"result_type.TEXT":["Ghi nhận","记录"],"acceptance_result.PASS":["Nghiệm thu đạt","验收通过","green"],"acceptance_result.FAIL":["Nghiệm thu không đạt","验收不通过","red"],"material_group.EQUIPMENT_PART":["Linh kiện thiết bị","设备配件"],"material_group.ELECTRICAL":["Vật tư điện","电气物料"],"material_group.WATER":["Vật tư nước","给排水物料"],"material_group.CONSUMABLE":["Vật tư tiêu hao","耗材"],"material_group.TOOL":["Dụng cụ","工具"],"material_group.PPE":["Bảo hộ","劳保用品"],"item_kind.COMPONENT":["Linh kiện","配件"],"item_kind.CONSUMABLE":["Tiêu hao","消耗品"],"item_kind.REUSABLE_TOOL":["Dụng cụ dùng lại","可重复使用工具"],"equipment_component.TRUE":["Gắn máy được","可关联设备","navy"],"equipment_component.FALSE":["Không gắn máy","不关联设备","grey"],"material_active.TRUE":["Đang dùng","在用","green"],"material_active.FALSE":["Ngừng dùng","停用","grey"],"utility_type.ELECTRICITY":["Điện","电"],"utility_type.WATER":["Nước","水"],"cost_source.MANUAL_REFERENCE":["Tham khảo","参考"],"cost_source.WAREHOUSE_POSTED":["Kho đã chốt","仓库已过账"],"part.unconfirmed":["Chưa xác nhận","未确认","amber"],"part.confirmed":["Đã xác nhận","已确认","green"],"part_event.LINKED":["Gắn linh kiện","关联配件"],"part_event.EDITED":["Sửa liên kết","修改关联"],"part_event.UNLINKED":["Gỡ liên kết","解除关联"],"part_event.APPROVED":["Xác nhận liên kết","确认关联"],"part_event.REMOVED":["Tháo","拆下"],"part_event.INSTALLED":["Lắp","安装"],"part_event.REPLACED":["Thay","更换"],"sync.offline":["Ngoại tuyến","离线"],"sync.online":["Trực tuyến","在线"],"sync.maintenance":["Bảo trì","维护中"],"sync.local_saved":["Đã lưu trên máy","已保存在本机"],"sync.queued":["Chờ gửi","待同步"],"sync.queued_count":["{N} mục chờ gửi","待同步数据 {N} 条"],"sync.sending":["Đang gửi","同步中"],"sync.committed":["Đã lưu máy chủ","已同步"],"sync.committed_n":["Đã lưu máy chủ: {N} mục","已同步：{N} 条"],"sync.conflict":["Xung đột, cần xử lý","冲突，需处理"],"sync.failed":["Lỗi gửi","同步失败"],"sync.last":["Lần đồng bộ cuối","上次同步"],"sync.offline_data":["Dữ liệu ngoại tuyến, cập nhật lúc {T}","离线数据，更新于 {T}"],"sync.need_network":["Cần kết nối mạng","需要网络连接"],"sync.dataset_reset":["Dữ liệu đã được đặt lại, cần tải lại","数据已重置，需重新加载"],"sync.safari_tab":["Đang chạy trong Safari: nháp có thể bị xóa sau 7 ngày không mở","在Safari中运行：7天未打开草稿可能被清除"],"sync.syncing":["Đang đồng bộ…","正在同步…"],"sync.done":["Đã đồng bộ","同步完成"],"sync.never":["Chưa đồng bộ","尚未同步"],"draft.rejected":["Nháp bị từ chối","被拒草稿"],"draft.old_epoch":["Nháp thế hệ dữ liệu cũ","旧数据草稿"],"draft.other_user":["Máy còn {N} nháp của người dùng khác","本机有 {N} 份其他用户的草稿"],"draft.title":["Nháp chờ đồng bộ","待同步草稿"],"draft.empty":["Không có mục nào","没有项目"],"draft.auto_delete":["Tự xóa sau {N} ngày","{N} 天后自动删除"],"draft.delete_confirm":["Xóa hẳn nháp này? Không lấy lại được.","确定删除此草稿？删除后无法恢复。"],"draft.delete_all_confirm":["Xóa hẳn {N} nháp chưa gửi? Không lấy lại được.","确定删除 {N} 份未同步草稿？删除后无法恢复。"],"draft.photos":["{N} ảnh","{N} 张照片"],"draft.created":["Tạo lúc","创建时间"],"draft.error_code":["Mã lỗi","错误代码"],"draft.size":["Dung lượng","大小"],"draft.recent_sent":["Đã gửi lên máy chủ (7 ngày gần nhất)","已同步（最近7天）"],"draft.sent_at":["Gửi lúc","同步时间"],"action.inspection.submit":["Nộp chứng nhận kiểm định","提交检验证书"],"action.contract.service.record":["Ghi dịch vụ hợp đồng","记录合同服务"],"action.doc.upload":["Tải tài liệu lên","上传文件"],"action.equipment.edit":["Sửa thiết bị","编辑设备"],"action.material.edit":["Sửa vật tư","编辑物料"],"conflict.title":["Xử lý xung đột","处理冲突"],"conflict.mine":["Bản của tôi","我的版本"],"conflict.server":["Bản máy chủ","服务器版本"],"conflict.diff":["Khác nhau","不同"],"conflict.by":["Người sửa","修改人"],"conflict.at":["Lúc","时间"],"conflict.use_server_confirm":["Bỏ thay đổi của bạn và dùng bản máy chủ? Có thể xuất dự phòng trước.","放弃您的修改并采用服务器版本？可先导出备份。"],"conflict.help":["Có người đã sửa hồ sơ này trước bạn. Không có nút ghi đè: chọn dùng bản máy chủ hoặc sửa tiếp trên bản máy chủ.","此记录已被他人先行修改。不提供覆盖：请采用服务器版本，或基于服务器版本继续修改。"],"auth.offline_unlock":["Mở khóa ngoại tuyến","离线解锁"],"auth.failed":["Mã nhân viên hoặc PIN không đúng","工号或PIN错误"],"auth.locked":["Tạm khóa do nhập sai PIN nhiều lần, thử lại sau {N} phút","因多次输错PIN已暂时锁定，请 {N} 分钟后重试"],"auth.paused":["Đăng nhập đang tạm dừng, thử lại sau {N} phút","登录已暂停，请 {N} 分钟后重试"],"auth.attempts_left":["Còn {N} lần thử","还可尝试 {N} 次"],"auth.temp_pin":["Bạn đang dùng PIN tạm, hãy đặt PIN mới","您正在使用临时PIN，请设置新PIN"],"auth.reauth":["Nhập lại PIN để tiếp tục","请重新输入PIN以继续"],"auth.revoked":["Phiên đã bị thu hồi hoặc quyền đã thay đổi","会话已撤销或权限已变更"],"auth.server_changed":["App đã chuyển sang máy chủ khác — đăng nhập lại. Nháp chưa gửi của máy chủ cũ nằm ở mục Nháp thế hệ dữ liệu cũ","应用已切换到其他服务器——请重新登录。旧服务器未发送的草稿在“旧数据草稿”中"],"auth.temp_pin_stale":["PIN tạm này không còn dùng được (đã có PIN tạm mới hơn, hoặc quá hạn đổi PIN). Đăng nhập lại bằng PIN tạm mới nhất","此临时PIN已失效（已发放更新的临时PIN或超过修改时限）。请用最新的临时PIN重新登录"],"auth.session_warn":["Phiên sắp hết hạn — {D}","会话即将到期 — {D}"],"auth.shared_device":["Máy dùng chung","公用设备"],"auth.switch_user":["Đăng nhập người khác","切换用户"],"auth.open_with_pin":["Mở bằng PIN","用PIN打开"],"auth.expired_offline":["Phiên đã hết hạn: chỉ xem nháp và xuất dự phòng","会话已过期：只能查看草稿和导出备份"],"auth.server_slow":["Máy chủ đang phản hồi chậm…","服务器响应较慢…"],"auth.hello":["Xin chào","你好"],"auth.step_connect":["Kết nối máy chủ","连接服务器"],"auth.step_data":["Cập nhật dữ liệu","更新数据"],"auth.step_open":["Mở trang chủ","打开首页"],"auth.seconds":["{N} giây","{N} 秒"],"auth.pin_skip_wait":["Không chờ mạng — mở bằng dữ liệu trên máy","不等网络 — 使用本机数据打开"],"auth.checking_pin":["Đang kiểm tra PIN…","正在验证PIN…"],"auth.resending":["Mạng chập chờn, đang gửi lại…","网络不稳定，正在重发…"],"auth.loading_data":["Đang tải dữ liệu…","正在加载数据…"],"auth.loading_page":["Đang tải dữ liệu (phần {N})…","正在加载数据（第 {N} 部分）…"],"auth.need_online_login":["Cần đăng nhập trực tuyến","需在线登录"],"auth.others_relogin":["Các thiết bị khác phải đăng nhập lại","其他设备需重新登录"],"auth.logout_all_confirm":["Mọi phiên, kể cả máy đang dùng, sẽ hết hiệu lực. Dùng khi mất điện thoại.","所有会话（包括本机）将失效。用于手机丢失时。"],"auth.logout_has_drafts":["Còn {N} mục chưa gửi lên máy chủ. Chọn cách xử lý trước khi đăng xuất.","仍有 {N} 条未同步到服务器。退出前请选择处理方式。"],"level.1":["Tra cứu","查询"],"level.2":["Nhân viên","员工"],"level.3":["Trưởng bộ phận","部门主管"],"level.4":["Quản trị","管理员"],"level.owner":["Chủ hệ thống","系统所有者"],"subrole.KY_THUAT":["Kỹ thuật viên","技术员"],"subrole.DOC_DIEN_NUOC":["Đọc điện nước","抄表员"],"subrole.HD_KD":["Quản lý hợp đồng/kiểm định","合同/检验管理"],"subrole.THU_KHO":["Thủ kho","仓管员"],"subrole.BAO_SU_CO":["Báo sự cố","报修员"],"subrole_retired.DOC_DIEN_NUOC":["Đọc điện nước (không còn dùng)","抄表员（已停用）"],"account.profile":["Hồ sơ","个人资料"],"account.display_name":["Tên hiển thị","显示名称"],"account.level":["Cấp","级别"],"account.subroles":["Vai trò","岗位"],"account.no_subrole":["Chưa được giao vai trò","未分配岗位"],"account.sync":["Đồng bộ","同步"],"account.security":["Bảo mật","安全"],"account.sessions":["Phiên đăng nhập","登录会话"],"account.this_device":["Máy này","本机"],"account.issued":["Đăng nhập lúc","登录时间"],"account.last_seen":["Hoạt động gần nhất","最近活动"],"account.expires":["Hết hạn","到期"],"account.guide":["Hướng dẫn","使用指南"],"account.add_home":["Thêm app vào Màn hình chính: trong Safari bấm Chia sẻ → Thêm vào MH chính","将应用添加到主屏幕：在Safari中点击分享→添加到主屏幕"],"account.info":["Thông tin","信息"],"account.app_version":["Phiên bản app","应用版本"],"account.api_version":["Phiên bản API","API版本"],"account.server_version":["Phiên bản máy chủ","服务器版本"],"account.admin":["Quản trị","管理"],"account.poc":["Bàn thử PoC","PoC测试台"],"admin.users":["Người dùng và PIN tạm","用户与临时PIN"],"admin.permissions":["Phân quyền","权限"],"admin.catalog":["Danh mục chung","基础数据"],"admin.gmail":["Người nhận Gmail và nhật ký gửi","邮件收件人与发送记录"],"admin.backup":["Sao lưu","备份"],"admin.audit":["Nhật ký thao tác","操作日志"],"admin.status":["Trạng thái hệ thống","系统状态"],"admin.system_data":["Dữ liệu hệ thống","系统数据"],"reset_status.CANCELLED":["Đã hủy","已取消","grey"],"reset.epoch":["Thế hệ dữ liệu hiện tại","当前数据版本"],"reset.epoch_since":["Bắt đầu từ","起始于"],"reset.epoch_since_setup":["Từ lúc cài đặt","自安装起"],"reset.data_title":["Dữ liệu hiện có","现有数据"],"reset.group.catalog":["Danh mục: khu vực, nhà cung cấp, vật tư, thiết bị, linh kiện","基础目录：区域、供应商、物料、设备、配件"],"reset.group.work":["Công việc: bảo trì, sửa chữa, vật tư trên phiếu","工作：保养、维修、工单物料"],"reset.group.utilities":["Điện nước, lộ điện","水电、电路"],"reset.group.contracts":["Hợp đồng, kiểm định","合同、检验"],"reset.group.reports":["Báo cáo, nhập Excel, nhật ký nghiệp vụ","报表、Excel导入、业务日志"],"reset.group.alerts":["Nhắc hạn, thư chờ gửi","到期提醒、待发邮件"],"reset.group.qr":["Tem QR","二维码标签"],"reset.group.documents":["Ảnh, tài liệu (thông tin trong app)","图片、文件（应用内信息）"],"reset.records":["{N} bản ghi","{N} 条记录"],"reset.files_line":["{N} file app quản lý ({S} đang chia sẻ bằng link) · {E} liên kết ngoài","{N} 个应用管理的文件（{S} 个通过链接共享）· {E} 个外部链接"],"reset.last_backup":["Lần sao lưu gần nhất","最近一次备份"],"reset.go_backup":["Mở Sao lưu","打开备份"],"reset.btn_reset":["Xóa sạch dữ liệu vận hành","清空业务数据"],"reset.restore_note":["Khôi phục bản sao lưu: làm thủ công theo hướng dẫn","恢复备份：按指南手动操作"],"reset.restore_link":["Hướng dẫn khôi phục thủ công (Phần E)","手动恢复指南（E部分）"],"reset.last_reset":["Lần xóa sạch gần nhất","最近一次清空"],"reset.never":["Chưa từng","从未"],"reset.open_run":["Có một đợt xóa sạch chưa xong","有未完成的清空任务"],"reset.view_progress":["Xem tiến độ","查看进度"],"reset.preview_title":["Xem trước và xác nhận","预览并确认"],"reset.will_delete":["Sẽ xóa (máy chủ đếm)","将删除（服务器统计）"],"reset.kept_title":["Được giữ","保留"],"reset.kept_list":["Tài khoản và PIN, phân quyền, cấu hình, người nhận Gmail, từ điển thuật ngữ, logo, ảnh nền, mẫu báo cáo chuẩn, bản sao lưu, nhật ký đăng nhập","账户与PIN、权限、配置、Gmail收件人、术语词典、标志、背景图、标准报表模板、备份、登录日志"],"reset.qr_warning":["Tất cả tem QR hiện có sẽ hết hiệu lực, cần in tem mới","现有二维码标签将全部失效，需重新打印"],"reset.scope_me":["Phạm vi: app M&E (chưa kết nối app Kho)","范围：M&E 应用（尚未连接仓库应用）"],"reset.backup_first":["Máy chủ sao lưu có kiểm chứng trước khi xóa; sao lưu lỗi thì dừng, không xóa gì","服务器在删除前进行经校验的备份；备份失败则停止，不删除任何数据"],"reset.files_title":["Ảnh và tài liệu","图片与文件"],"reset.mode.KEEP":["Giữ file, bỏ khỏi app","保留文件，从应用中移除"],"reset.mode_hint.KEEP":["File vẫn nằm trong Drive của tài khoản M&E, đã về riêng tư (link cũ hết hiệu lực)","文件仍保留在 M&E 账户的云端硬盘中，已改为私有（旧链接失效）"],"reset.mode.TRASH":["Đưa file app quản lý vào thùng rác","将应用管理的文件移入回收站"],"reset.mode_hint.TRASH":["Còn lấy lại được trong thùng rác Drive khoảng 30 ngày","约30天内可在云端硬盘回收站中找回"],"reset.mode.DELETE":["Xóa vĩnh viễn file app quản lý","永久删除应用管理的文件"],"reset.mode_hint.DELETE":["Không hoàn tác được trong Drive; bản sao lưu không chứa ảnh, tài liệu","云端硬盘中无法撤销；备份不包含图片和文件"],"reset.mode_off":["Cần bật dịch vụ Drive API trong Apps Script","需在 Apps Script 中启用 Drive API 服务"],"reset.countdown":["Bản xem trước còn hiệu lực {T}","预览剩余有效时间 {T}"],"reset.expired":["Bản xem trước đã hết hạn — xem lại để lấy số mới","预览已过期——请重新预览以获取最新数据"],"reset.preview_again":["Xem lại","重新预览"],"reset.type_label":["Gõ đúng XÓA TOÀN BỘ để xác nhận","请输入 XÓA TOÀN BỘ 以确认"],"reset.type_wrong":["Chưa đúng — gõ đủ dấu: XÓA TOÀN BỘ (gõ XOÁ cũng được)","不正确 — 请输入带声调的 XÓA TOÀN BỘ（XOÁ 也可以）"],"reset.pin_label":["PIN của bạn","您的PIN"],"reset.btn_confirm":["Xác nhận xóa sạch","确认清空"],"reset.progress_title":["Tiến độ xóa sạch","清空进度"],"reset.step.PREPARE":["Chuẩn bị","准备"],"reset.step.BACKUP":["Sao lưu","备份"],"reset.step.DELETE":["Xóa","清除"],"reset.step.VERIFY":["Kiểm tra","校验"],"reset.step.DONE":["Hoàn tất","已完成"],"reset.files_progress":["Ảnh, tài liệu: {A}/{B} file, lỗi {C}","图片、文件：{A}/{B} 个，失败 {C}"],"reset.running_note":["Máy chủ đang làm — để màn này mở để theo dõi; đóng app thì máy chủ vẫn làm tiếp","服务器正在处理——可保持此页面打开查看；关闭应用后服务器仍会继续"],"reset.failed":["Bị dừng ở bước {S} · mã lỗi {C}","在步骤 {S} 停止 · 错误代码 {C}"],"reset.failed_keep":["Hệ thống vẫn bảo trì cho tới khi tiếp tục xong hoặc hủy","在继续完成或取消之前，系统保持维护状态"],"reset.btn_continue":["Tiếp tục","继续"],"reset.btn_cancel_run":["Hủy đợt (chưa xóa gì)","取消（尚未删除任何数据）"],"reset.cancel_confirm":["Hủy đợt xóa sạch? Dữ liệu chưa bị xóa, app mở lại bình thường","取消清空？数据尚未删除，应用将恢复正常"],"reset.done_at":["Đã xóa sạch lúc {T}","已于 {T} 清空"],"reset.backup_ref":["Bản sao lưu trước khi xóa: {R}","清空前备份：{R}"],"reset.files_receipt":["File: giữ {K} · thùng rác {T} · xóa vĩnh viễn {D} · không tìm thấy {M} · không xử lý được {F}","文件：保留 {K} · 回收站 {T} · 永久删除 {D} · 未找到 {M} · 无法处理 {F}"],"reset.print_new_qr":["In tem QR mới cho hồ sơ nhập lại; tem cũ đã hết hiệu lực","请为重新导入的档案打印新二维码；旧标签已失效"],"reset.relogin_note":["Mọi người phải đăng nhập lại","所有人需重新登录"],"reset.btn_import":["Nhập dữ liệu mới","导入新数据"],"reset.import_order":["Thứ tự nhập: khu vực, nhà cung cấp, danh mục → vật tư → thiết bị → linh kiện theo máy → tủ, lộ, đồng hồ → kế hoạch, hợp đồng, kiểm định","导入顺序：区域、供应商、目录 → 物料 → 设备 → 设备配件 → 配电柜、回路、计量表 → 计划、合同、检验"],"reset.login_owner":["Hệ thống đang bảo trì (Xóa sạch dữ liệu). Chủ hệ thống đăng nhập để xem tiến độ","系统维护中（清空数据）。系统所有者请登录以查看进度"],"reset.recovery_expired":["Phiên xem tiến độ đã hết hạn — đăng nhập lại","进度查看会话已过期——请重新登录"],"reset.no_run":["Không có đợt xóa sạch nào đang chạy","没有正在运行的清空任务"],"reset.status_line":["Trạng thái","状态"],"reset.requested":["Yêu cầu lúc {T} · {U}","请求时间 {T} · {U}"],"home.week":["Lịch tuần này","本周日程"],"home.deadlines":["Thời hạn quan trọng","重要期限"],"home.due_soon":["Sắp tới hạn","即将到期"],"home.overdue":["Quá hạn","已逾期"],"home.none":["Không có","无"],"home.today_work":["Công việc hôm nay","今日工作"],"home.no_work_today":["Không có việc hôm nay","今天没有任务"],"home.wo_coming":["Phiếu bảo trì/sửa chữa","保养/维修工单"],"home.item_inspection":["Kiểm định","检验"],"home.item_contract":["Hợp đồng","合同"],"home.item_service":["Dịch vụ HĐ","合同服务"],"home.records":["{N} hồ sơ","{N} 条"],"col.type":["Loại","类型"],"col.code":["Mã","编号"],"col.content":["Nội dung","内容"],"col.equipment_location":["Thiết bị/Khu vực","设备/区域"],"col.due":["Hạn","期限"],"col.status":["Trạng thái","状态"],"col.cost":["Chi phí","费用"],"col.owner":["Phụ trách","负责人"],"col.name":["Tên","名称"],"col.actions":["Thao tác","操作"],"weekday.1":["T2","周一"],"weekday.2":["T3","周二"],"weekday.3":["T4","周三"],"weekday.4":["T5","周四"],"weekday.5":["T6","周五"],"weekday.6":["T7","周六"],"weekday.7":["CN","周日"],"screen.equipment_list":["Thiết bị","设备"],"screen.equipment":["Hồ sơ thiết bị","设备档案"],"screen.equipment_new":["Thêm thiết bị","新增设备"],"screen.equipment_edit":["Sửa thiết bị","编辑设备"],"screen.material":["Hồ sơ vật tư","物料档案"],"screen.material_new":["Thêm vật tư","新增物料"],"screen.material_edit":["Sửa vật tư","编辑物料"],"screen.spec_edit":["Thông số","参数"],"screen.part_link":["Gắn linh kiện","关联配件"],"screen.qr":["Mã QR","二维码"],"screen.labels":["In tem QR","打印二维码标签"],"field.valid_from":["Hiệu lực từ","有效期自"],"field.valid_to":["Hiệu lực đến","有效期至"],"field.end_date":["Ngày hết hạn","到期日"],"field.renewal_notice_date":["Hạn báo gia hạn","续约通知期限"],"field.not_set":["Chưa có","暂无"],"field.equipment_code":["Mã thiết bị","设备编号"],"field.code_auto":["Để trống để máy chủ tự cấp mã","留空则由服务器自动编号"],"field.date_from":["Từ ngày","开始日期"],"field.date_to":["Đến ngày","结束日期"],"list.showing":["Hiển thị {A}–{B} / {N}","显示第 {A}–{B} 条，共 {N} 条"],"field.name":["Tên","名称"],"field.name_vi":["Tên tiếng Việt","越南语名称"],"field.name_zh":["Tên tiếng Trung","中文名称"],"field.one_lang":["Chỉ cần nhập một thứ tiếng, máy chủ tự dịch bên kia","只需填写一种语言，服务器自动翻译另一种"],"field.category":["Loại thiết bị","设备类别"],"field.location":["Khu vực","区域"],"field.vendor":["Nhà cung cấp","供应商"],"field.manufacturer":["Hãng sản xuất","制造商"],"field.model":["Model","型号"],"field.serial":["Số serial","序列号"],"field.manufacture_year":["Năm sản xuất","制造年份"],"field.in_service_year":["Năm đưa vào sử dụng","投入使用年份"],"field.install_date":["Ngày lắp đặt","安装日期"],"field.warranty_end":["Hết bảo hành","保修到期"],"field.status":["Tình trạng","状态"],"field.criticality":["Mức quan trọng","重要程度"],"field.strict_safety":["Thiết bị nghiêm ngặt về an toàn","安全严格要求设备"],"field.strict_safety_on":["Có — thuộc danh mục máy, thiết bị có yêu cầu nghiêm ngặt về an toàn lao động","是 — 属于有严格安全要求的机器设备目录"],"field.registration_no":["Số đăng ký thiết bị","设备登记号"],"field.registration_hint":["Số đăng ký với cơ quan quản lý (thiết bị nghiêm ngặt)","在主管部门的登记号（严格要求设备）"],"field.power_from_spec":["Công suất (kW) trên báo cáo lấy từ thông số Công suất điện ở tab Thông số","报表的功率（kW）取自“参数”页的电功率"],"field.inspection_vendor":["Đơn vị kiểm định","检验单位"],"field.owner":["Người phụ trách","负责人"],"field.reason":["Lý do","原因"],"field.reason_required":["Bắt buộc nhập lý do","必须填写原因"],"field.choose":["— Chọn —","— 请选择 —"],"field.none":["— Không —","— 无 —"],"field.search_placeholder":["Tìm mã, tên, model, serial","搜索编号、名称、型号、序列号"],"field.include_retired":["Gồm thiết bị ngừng sử dụng","含停用设备"],"field.total":["Tổng {N}","共 {N} 条"],"field.new_status":["Tình trạng khi dùng lại","恢复后的状态"],"field.qr_key":["Mã tem","标签码"],"field.document_title":["Tên tài liệu","文件名称"],"field.document_kind":["Loại tài liệu","文件类型"],"field.document_date":["Ngày tài liệu","文件日期"],"field.file_version":["Phiên bản","版本"],"field.external_url":["Liên kết","链接"],"field.uploaded_by":["Người tải lên","上传人"],"field.material_code":["Mã vật tư","物料编号"],"field.part_number":["Part number","零件号"],"field.specification":["Thông số","规格"],"field.specification_vi":["Thông số tiếng Việt","越南语规格"],"field.specification_zh":["Thông số tiếng Trung","中文规格"],"field.base_unit":["Đơn vị cơ sở","基本单位"],"field.lead_time_days":["Thời gian đặt hàng (ngày)","订货周期（天）"],"field.group":["Nhóm","分组"],"field.item_kind":["Loại","类型"],"field.is_component":["Gắn máy được","可关联设备"],"field.installed_qty":["Lượng lắp","安装数量"],"field.unit":["Đơn vị","单位"],"field.function":["Chức năng","功能"],"field.function_vi":["Chức năng tiếng Việt","越南语功能"],"field.function_zh":["Chức năng tiếng Trung","中文功能"],"field.position":["Vị trí lắp","安装位置"],"field.position_vi":["Vị trí lắp tiếng Việt","越南语安装位置"],"field.position_zh":["Vị trí lắp tiếng Trung","中文安装位置"],"field.alternate":["Thay thế được duyệt","已批准替代件"],"field.compatibility_note":["Ghi chú tương thích","兼容性说明"],"field.effective_from":["Từ ngày","生效日期"],"field.material":["Vật tư","物料"],"field.spec_key":["Thông số","参数"],"field.spec_value":["Giá trị","数值"],"field.spec_text":["Giá trị dạng chữ","文字值"],"field.sort_order":["Thứ tự","排序"],"field.used_on":["Dùng cho thiết bị","适用设备"],"field.stock":["Tồn kho","库存"],"field.usage_history":["Lịch sử dùng","使用记录"],"field.photos":["Ảnh","照片"],"field.event":["Sự kiện","事件"],"field.date":["Ngày","日期"],"field.actor":["Người làm","执行人"],"field.note":["Ghi chú","备注"],"field.inspection_type":["Loại kiểm định","检验类型"],"field.certificate_number":["Số chứng nhận","证书编号"],"field.inspection_date":["Ngày kiểm định","检验日期"],"field.result":["Kết quả","结果"],"field.contract":["Hợp đồng","合同"],"field.service":["Dịch vụ","服务"],"field.required":["Bắt buộc nhập","必填"],"field.invalid":["Giá trị không hợp lệ","值无效"],"field.invalid_date":["Ngày không hợp lệ","日期无效"],"field.year_invalid":["Năm phải từ 1900 đến 2100","年份须在1900至2100之间"],"field.selected":["Đã chọn {N}","已选 {N} 项"],"field.custom_spec":["Thông số khác (danh mục)","其他参数（目录）"],"field.no_records":["Không có hồ sơ phù hợp","没有符合条件的记录"],"field.loading":["Đang tải…","加载中…"],"form.draft_restored":["Đã khôi phục nội dung chưa lưu trên máy","已恢复本机未保存的内容"],"form.discard_draft":["Bỏ nội dung chưa lưu","放弃未保存内容"],"form.saved":["Đã lưu máy chủ","已同步"],"form.my_value":["Bản của tôi","我的版本"],"form.server_loaded":["Đã nạp bản máy chủ. Chép lại thay đổi của bạn rồi Lưu","已载入服务器版本，请重新填写您的修改后保存"],"field.number_ambiguous":["Đã hiểu là {A}. Nếu là số hàng nghìn, gõ liền không dấu (vd 12350)","已识别为 {A}；如为千位数，请连续输入（如 12350）"],"field.number_bad_sep":["Không dùng dấu chấm/phẩy để tách hàng nghìn; gõ 1234567","请勿使用千位分隔符，请输入 1234567"],"field.unit_not_allowed":["Đơn vị không thuộc danh sách cho phép","单位不在允许范围内"],"spec.voltage":["Điện áp","电压"],"spec.rated_current":["Dòng điện định mức","额定电流"],"spec.electrical_power":["Công suất điện","电功率"],"spec.frequency":["Tần số","频率"],"spec.working_pressure":["Áp suất làm việc","工作压力"],"spec.flow_rate":["Lưu lượng","流量"],"spec.speed":["Tốc độ","转速"],"spec.dimensions":["Kích thước (D × R × C)","外形尺寸（长×宽×高）"],"spec.weight":["Trọng lượng","重量"],"spec.throughput":["Năng suất","产能"],"spec.rated_capacity_kva":["Dung lượng định mức (MBA)","额定容量"],"lookup_group.EQUIPMENT_CATEGORY":["Loại thiết bị","设备类别"],"lookup_group.UNIT":["Đơn vị tính","计量单位"],"lookup_group.SPEC_KEY":["Mẫu thông số","参数模板"],"lookup_group.CAUSE":["Nguyên nhân","原因"],"eq.summary":["Thông tin chung","基本信息"],"eq.archive_title":["Ngừng sử dụng thiết bị","停用设备"],"eq.archive_help":["Thiết bị chuyển sang Ngừng sử dụng và ẩn khỏi danh sách; tem QR báo hồ sơ đã ngừng; ảnh đang chia sẻ link được đưa về riêng tư","设备将标为停用并从列表隐藏；二维码提示记录已停用；已共享链接的照片将设为私有"],"eq.unarchive_title":["Dùng lại thiết bị","恢复使用设备"],"eq.no_specs":["Chưa có thông số","暂无参数"],"eq.add_spec":["Thêm thông số","新增参数"],"eq.remove_spec_confirm":["Bỏ dòng thông số này?","移除此参数？"],"eq.upload_photo":["Chụp/chọn ảnh thiết bị","拍摄/选择设备照片"],"eq.upload_file":["Tải tệp lên (PDF, ảnh)","上传文件（PDF、图片）"],"eq.archived_banner":["Thiết bị đã ngừng sử dụng","设备已停用"],"doc.archive_confirm":["Gỡ tài liệu này khỏi hồ sơ? Tệp trên Drive không bị xóa.","从档案中移除此文件？Drive中的文件不会被删除。"],"doc.set_private_confirm":["Đưa ảnh về riêng tư? Không có chiều ngược lại.","将照片设为私有？此操作不可撤销。"],"doc.link_open":["Mở liên kết","打开链接"],"doc.queued_offline":["Đã lưu trên máy, sẽ gửi khi có mạng","已保存在本机，联网后同步"],"mat.list":["Kho vật tư","物料库"],"mat.search_placeholder":["Tìm mã, tên, part number, model","搜索编号、名称、零件号、型号"],"mat.include_inactive":["Gồm vật tư ngừng dùng","含停用物料"],"mat.archive_title":["Ngừng dùng vật tư","停用物料"],"mat.archive_help":["Vật tư chuyển sang Ngừng dùng; máy đang gắn vẫn giữ liên kết và lịch sử","物料标为停用；已关联设备保留关联和历史"],"mat.reactivate":["Dùng lại vật tư","恢复使用物料"],"mat.no_parts":["Chưa gắn linh kiện","暂无配件"],"mat.pick":["Chọn vật tư gắn máy được","选择可关联设备的物料"],"mat.pick_empty":["Không có vật tư phù hợp. Chỉ vật tư đánh dấu \"Gắn máy được\" mới chọn được: sửa vật tư trong Kho vật tư và tick ô này, hoặc dùng nút Thêm linh kiện mới","没有符合的物料。只有标记为\"可关联设备\"的物料才能选择：请在物料库编辑该物料并勾选，或使用\"新增配件\"按钮"],"mat.unlink_title":["Gỡ liên kết linh kiện","解除配件关联"],"mat.unlink_help":["Kết thúc liên kết với máy này; vật tư vẫn còn trong danh mục","结束与此设备的关联；物料仍保留在目录中"],"mat.approve_title":["Xác nhận liên kết","确认关联"],"mat.not_used":["Chưa dùng cho thiết bị nào","尚未用于任何设备"],"mat.tab_hint":["Thêm danh mục hoặc gắn linh kiện không tự trừ tồn kho","新增目录或关联配件不会自动扣减库存"],"in.list":["Kiểm định","检验"],"in.requirement":["Hồ sơ yêu cầu kiểm định","检验要求档案"],"in.new_requirement":["Thêm yêu cầu kiểm định","新增检验要求"],"in.edit_requirement":["Sửa yêu cầu kiểm định","编辑检验要求"],"in.types":["Loại kiểm định","检验类型"],"in.type_new":["Thêm loại kiểm định","新增检验类型"],"in.submit":["Nộp chứng nhận mới","提交新证书"],"in.record":["Lần kiểm định","检验记录"],"in.current":["Chứng nhận hiện hành","现行证书"],"in.no_current":["Chưa có chứng nhận được duyệt","暂无已批准证书"],"in.pending":["Chờ duyệt","待审核"],"in.target":["Áp dụng cho","适用对象"],"in.by_equipment":["Theo thiết bị","按设备"],"in.by_location":["Theo khu vực","按区域"],"in.obligation":["Nghĩa vụ","义务"],"in.operational":["Vận hành","运行状态"],"in.revoke":["Thu hồi chứng nhận","撤销证书"],"in.suspend":["Tạm ngưng","暂停"],"in.resume":["Bỏ tạm ngưng","取消暂停"],"in.revoke_help":["Chứng nhận hiện hành chuyển sang Đã thu hồi; hạn hiện hành giữ nguyên","现行证书将标为已撤销；现行期限保持不变"],"in.approve_help":["Duyệt lần Đạt cập nhật hạn hiện hành; lần Không đạt giữ hạn cũ","批准合格记录将更新现行期限；不合格记录保留原期限"],"in.reject_reason":["Lý do từ chối","驳回原因"],"in.reference_basis":["Căn cứ","依据"],"in.interval":["Chu kỳ tham khảo (tháng)","参考周期（月）"],"in.required_docs":["Hồ sơ cần có","所需资料"],"in.no_mt":["Nội dung pháp lý: không dịch tự động, nhập thủ công thứ tiếng còn lại","法规内容：不自动翻译，请手动填写另一种语言"],"in.cert_photos":["Ảnh/tệp chứng nhận (riêng tư)","证书照片/文件（私有）"],"in.equipment_photo":["Ảnh thiết bị (xem bằng link)","设备照片（链接查看）"],"in.attachments":["Tệp đính kèm","附件"],"in.restriction":["Hạn chế","限制条件"],"in.cost":["Chi phí","费用"],"in.next_due":["Hạn tiếp theo (nếu có)","下次期限（如有）"],"in.month":["Tháng","月份"],"in.no_requirements":["Chưa có yêu cầu kiểm định","暂无检验要求"],"obligation.REQUIRED":["Bắt buộc","强制"],"obligation.VOLUNTARY":["Tự nguyện","自愿"],"operational.ACTIVE":["Đang áp dụng","执行中","green"],"operational.SUSPENDED":["Tạm ngưng","暂停","grey"],"due_filter.NOT_DUE":["Còn hạn","未到期"],"co.list":["Hợp đồng thuê ngoài","外包合同"],"co.detail":["Hồ sơ hợp đồng","合同档案"],"co.new":["Thêm hợp đồng","新增合同"],"co.edit":["Sửa hợp đồng","编辑合同"],"co.edit_terms":["Sửa hạn/giá trị","修改期限/金额"],"co.edit_terms_help":["Chỉ để chữa sai nhập liệu của phiên hiện hành; bắt nhập lý do, cần PIN","仅用于更正现行版本的录入错误；须填写原因并输入PIN"],"co.renewal":["Gia hạn","续约"],"co.renewal_new":["Tạo dự thảo gia hạn","创建续约草稿"],"co.renewal_draft":["Dự thảo gia hạn","续约草稿"],"co.renewal_help":["Dự thảo không đổi hạn hiện hành; chỉ sau khi duyệt mới thành phiên hiện hành","草稿不改变现行期限；批准后才成为现行版本"],"co.close":["Kết thúc hợp đồng","终止合同"],"co.close_help":["Dừng nhắc hạn và không gửi Gmail cho hợp đồng này","停止该合同的到期提醒和邮件"],"co.archive":["Lưu trữ hợp đồng","归档合同"],"co.number":["Số hợp đồng","合同编号"],"co.title":["Dịch vụ bảo dưỡng","保养服务"],"co.start_date":["Ngày bắt đầu","开始日期"],"co.value":["Giá trị","金额"],"co.currency":["Tiền tệ","币种"],"co.scope":["Phạm vi","范围"],"co.revision":["Phiên","版本"],"co.equipment":["Thiết bị trong phạm vi","合同范围内设备"],"co.services":["Dịch vụ","服务"],"co.add_equipment":["Thêm thiết bị","添加设备"],"co.interval":["Chu kỳ","周期"],"co.next_service":["Ngày dịch vụ tới","下次服务日期"],"co.service_due":["Ngày dịch vụ","服务日期"],"co.performed_at":["Ngày làm","执行日期"],"co.result":["Kết quả","结果"],"co.vendor_contact":["Người liên hệ bên cung cấp","供应商联系人"],"co.record_service":["Ghi dịch vụ","记录服务"],"co.accept_service":["Nghiệm thu dịch vụ","验收服务"],"co.add_service":["Thêm lịch dịch vụ","新增服务计划"],"co.days_left":["Còn lại","剩余"],"co.history":["Các phiên","历次版本"],"co.reference_marker":["đang nhắc","本次提醒"],"co.no_contracts":["Chưa có hợp đồng","暂无合同"],"co.lifecycle_filter":["Hiệu lực","效力"],"co.close_kind":["Hình thức","方式"],"co.no_approve_right":["Tài khoản này chưa có quyền Duyệt hợp đồng (Phân quyền: module Hợp đồng, ô A của cấp mình)","此账号没有合同审批权限（权限设置：合同模块中本级别的A项）"],"co.submit_other_warn":["Dự thảo này do người khác tạo. Nếu bạn gửi duyệt, cả bạn và người tạo đều không được duyệt; phải có một Trưởng bộ phận/Quản trị thứ ba. Thường người tạo tự gửi duyệt","此草稿由他人创建。若由您提交，您和创建人都不能审批，须由第三位主管/管理员审批。通常应由创建人自行提交"],"co.self_no_approve":["Bạn đã tạo hoặc gửi dự thảo này nên không tự duyệt được; cần Trưởng bộ phận/Quản trị khác duyệt","您创建或提交了此草稿，不能自行审批；需由其他主管/管理员审批"],"service_status.PLANNED":["Chờ thực hiện","待执行","amber"],"service_status.DONE":["Đã làm, chờ nghiệm thu","已执行，待验收","navy"],"service_status.ACCEPTED":["Đã nghiệm thu","已验收","green"],"interval.DAY":["ngày","天"],"interval.WEEK":["tuần","周"],"interval.MONTH":["tháng","月"],"interval.YEAR":["năm","年"],"history.part_events":["Linh kiện","配件"],"history.contracts":["Hợp đồng","合同"],"history.inspections":["Kiểm định","检验"],"history.created":["Tạo hồ sơ","创建档案"],"history.empty":["Chưa có lịch sử","暂无历史记录"],"tag.machine_translated":["dịch máy","机器翻译"],"tag.no_translation":["Chưa có bản dịch","暂无译文"],"tag.warehouse_not_connected":["Chưa kết nối kho","尚未连接仓库"],"tag.coming_soon":["Sắp có","即将推出"],"tag.coming_soon_hint":["Chức năng sẽ có ở đợt sau","该功能将在后续版本推出"],"tag.pending_code":["Chờ cấp mã","待分配编号"],"tag.sample_data":["Dữ liệu mẫu","示例数据"],"tag.env_test":["THỬ","测试"],"tag.archived":["Đã lưu trữ","已归档","grey"],"feature.not_enabled":["Chức năng chưa bật","功能尚未启用"],"sys.maintenance":["Hệ thống đang bảo trì","系统维护中"],"sys.maintenance_strip":["Hệ thống đang bảo trì — chỉ xem dữ liệu trên máy","系统维护中 — 仅可查看本机数据"],"sys.maintenance_unlock":["Hệ thống đang bảo trì (ví dụ đang Xóa sạch dữ liệu). Chỉ mở được dữ liệu đã có trên máy; bảo trì xong app tự kiểm tra lại.","系统维护中（例如正在清空数据）。仅可打开本机已有数据；维护结束后应用会自动重新检查。"],"sys.maintenance_over":["Hệ thống đã hết bảo trì","系统维护已结束"],"cost.hidden":["Không có quyền xem giá","无权查看价格"],"qr.foreign":["Mã này không thuộc M&E","此码不属于M&E"],"qr.unavailable":["Không tìm thấy hoặc không có quyền xem","未找到或无权查看"],"qr.inactive":["Hồ sơ đã ngừng sử dụng","记录已停用"],"qr.expired":["Tem đã hết hiệu lực","标签已失效"],"qr.not_in_restored":["Không có mã này trong dữ liệu hiện tại; dữ liệu đã khôi phục về bản sao lưu cũ, tem in sau thời điểm đó cần in lại","当前数据中无此码；数据已恢复至旧备份，此后打印的标签需重新打印"],"qr.scan_hint":["Dùng nút Quét trong app, không dùng app Camera","请使用应用内扫码，不要用相机应用"],"qr.label_small":["Nhỏ 70 × 37 mm (24 tem/A4)","小 70 × 37 mm（每张A4 24枚）"],"qr.label_large":["Lớn 105 × 74 mm (8 tem/A4)","大 105 × 74 mm（每张A4 8枚）"],"qr.offset":["Chỉnh lệch lề (mm)","边距微调（毫米）"],"qr.print_hint":["Dùng In của trình duyệt hoặc Lưu PDF; khổ A4, lề 0","请使用浏览器打印或另存为PDF；A4纸，边距0"],"qr.print_standalone":["Trên app Màn hình chính iPhone không in trực tiếp được: mở bằng Safari hoặc máy tính","iPhone主屏幕应用无法直接打印：请用Safari或电脑打开"],"misc.interim":["Màn đầy đủ đang được làm trong Đợt 1; tạm thời chỉ xem dữ liệu đã tải","完整页面正在第一阶段开发中，暂时只能查看已下载数据"],"qr.test_env_warning":["Môi trường THỬ: không in tem thật","测试环境：请勿打印正式标签"],"qr.entity.EQUIPMENT":["Thiết bị","设备"],"qr.entity.MATERIAL":["Vật tư","物料"],"qr.entity.INSPECTION_REQUIREMENT":["Yêu cầu kiểm định","检验要求"],"qr.entity.CONTRACT":["Hợp đồng thuê ngoài","外包合同"],"qr.entity.INSPECTION":["Lần kiểm định","检验记录"],"i18n.lang_vi":["Tiếng Việt","越南语"],"i18n.lang_zh":["Tiếng Trung","中文"],"i18n.checked":["Đã kiểm tra bản dịch","已核对译文"],"doc.too_large":["Tệp quá lớn để mở trong app","文件过大，无法在应用内打开"],"doc.photo_warning":["Không chụp hợp đồng/chứng nhận vào mục ảnh","请勿将合同或证书作为照片上传"],"doc.upload_too_large_mobile":["Tệp trên {N} MB: hãy tải lên từ máy tính","超过{N} MB的文件请在电脑上上传"],"doc.none":["Chưa có tài liệu","暂无文件"],"doc.uploading":["Đang tải lên…","正在上传…"],"doc.offline_saved":["Đã lưu để xem ngoại tuyến","已保存以便离线查看"],"doc.offline_stale":["Bản lưu đã cũ — tải lại khi có mạng","离线副本已过期——联网后重新下载"],"doc.offline_full":["Bộ nhớ ngoại tuyến đã đầy (tối đa {N} MB): bỏ lưu bớt tài liệu","离线存储已满（最多{N} MB）：请移除部分文件"],"err.network":["Không kết nối được máy chủ","无法连接服务器"],"err.unknown_result":["Chưa rõ kết quả, đang hỏi lại máy chủ","结果未知，正在向服务器确认"],"err.client":["Lỗi trên máy","本机错误"],"err.reload_new":["Tải lại bản mới","重新加载最新版本"],"err.reload_hint":["Nếu vừa có bản mới: bấm để tải lại toàn bộ app. Nháp chưa gửi vẫn giữ trên máy.","如刚更新版本：点击重新加载整个应用。未发送的草稿仍保留在本机。"],"err.not_found":["Không tìm thấy","未找到"],"err.forbidden":["Không có quyền","无权限"],"login":["Đăng nhập","登录"],"employee_code":["Mã nhân viên","员工编号"],"pin6":["PIN 6 số","六位数字密码"],"forgot_pin":["Quên PIN","忘记PIN"],"forgot_pin_help":["Liên hệ quản trị để đặt lại PIN","请联系管理员重置密码"],"same_account":["Dùng cùng tài khoản với iPhone","与iPhone使用同一账户"],"shared_device":["Máy dùng chung","公用设备"],"switch_user":["Đăng nhập người khác","切换用户"],"show_pin":["Hiện PIN","显示PIN"],"change_pin":["Đổi PIN","修改PIN"],"temp_pin":["Bạn đang dùng PIN tạm, hãy đặt PIN mới","您正在使用临时PIN，请设置新PIN"],"current_pin":["PIN hiện tại","当前PIN"],"new_pin":["PIN mới","新PIN"],"new_pin_again":["Nhập lại PIN mới","确认新PIN"],"pin_mismatch":["Hai lần nhập PIN mới không khớp","两次输入的新PIN不一致"],"no_reuse_pin":["Không dùng lại PIN của app khác","请勿重复使用其他应用的PIN"],"pin_weak":["PIN quá dễ đoán, hãy chọn PIN khác","PIN过于简单，请换一个"],"pin_format":["PIN phải gồm đúng 6 chữ số","PIN必须为6位数字"],"offline_unlock":["Mở khóa ngoại tuyến","离线解锁"],"open_with_pin":["Mở bằng PIN","用PIN打开"],"attempts_left":["Còn {N} lần thử","还可尝试 {N} 次"],"locked":["Tạm khóa do nhập sai PIN nhiều lần, thử lại sau {N} phút","因多次输错PIN已暂时锁定，请 {N} 分钟后重试"],"revoked":["Phiên đã bị thu hồi hoặc quyền đã thay đổi","会话已撤销或权限已变更"],"session_warn":["Phiên sắp hết hạn","会话即将到期"],"relogin":["Đăng nhập lại","重新登录"],"logout":["Đăng xuất","退出登录"],"offline":["Ngoại tuyến","离线"],"local_saved":["Đã lưu trên máy","已保存在本机"],"queued":["Chờ gửi","待同步"],"sending":["Đang gửi","同步中"],"committed":["Đã lưu máy chủ","已同步"],"conflict":["Xung đột, cần xử lý","冲突，需处理"],"failed":["Lỗi gửi","同步失败"],"last_sync":["Lần đồng bộ cuối","上次同步"],"sync_now":["Đồng bộ ngay","立即同步"],"need_network":["Cần kết nối mạng","需要网络连接"],"safari_tab":["Đang chạy trong Safari: nháp có thể bị xóa sau 7 ngày không mở","在Safari中运行：7天未打开草稿可能被清除"],"dataset_reset":["Dữ liệu đã được đặt lại, cần tải lại","数据已重置，需重新加载"],"maintenance":["Hệ thống đang bảo trì","系统维护中"],"network_error":["Không kết nối được máy chủ","无法连接服务器"],"unknown_result":["Chưa rõ kết quả, đang hỏi lại máy chủ","结果未知，正在向服务器确认"],"server_url":["Địa chỉ máy chủ (/exec)","服务器地址 (/exec)"],"server_url_missing":["Chưa có địa chỉ máy chủ","尚未设置服务器地址"],"server_url_bad":["Link phải có dạng https://script.google.com/macros/s/…/exec","链接格式应为 https://script.google.com/macros/s/…/exec"],"save":["Lưu","保存"],"cancel":["Hủy","取消"],"back":["Quay lại","返回"],"download":["Tải về","下载"],"open_save":["Mở / Lưu","打开/保存"],"set_private":["Đặt riêng tư","设为私有"],"export_backup":["Xuất dự phòng","导出备份"],"pending_code":["Chờ cấp mã","待分配编号"],"machine_translated":["dịch máy","机器翻译"],"no_translation":["Chưa có bản dịch","暂无译文"],"sample_data":["Dữ liệu mẫu","示例数据"],"scan":["Quét QR","扫码"],"scan_hint":["Dùng nút Quét trong app, không dùng app Camera","请使用应用内扫码，不要用相机应用"],"open_in_app":["Mở app M&E và dùng nút Quét","请打开M&E应用并使用扫码按钮"],"continue_here":["Tiếp tục trong Safari","在Safari中继续"],"manual_code":["Nhập mã","输入编号"],"qr_foreign":["Mã này không thuộc M&E","此码不属于M&E"],"qr_unavailable":["Không tìm thấy hoặc không có quyền xem","未找到或无权查看"],"qr_inactive":["Hồ sơ đã ngừng sử dụng","记录已停用"],"qr_expired":["Tem đã hết hiệu lực","标签已失效"],"qr_not_in_restored":["Không có mã này trong dữ liệu hiện tại","当前数据中无此码"],"doc_too_large":["Tệp quá lớn để mở trong app","文件过大，无法在应用内打开"],"upload_too_large_mobile":["Tệp trên {N} MB: hãy tải lên từ máy tính","超过{N} MB的文件请在电脑上上传"],"photo_warning":["Không chụp hợp đồng/chứng nhận vào mục ảnh","请勿将合同或证书作为照片上传"],"coming_soon":["Sắp có","即将推出"],"env_test":["THỬ","测试"],"poc_title":["Kiểm thử PoC","PoC测试"],"equipment":["Thiết bị","设备"],"inspections":["Kiểm định","检验"],"gmail.settings":["Cài đặt gửi","发送设置"],"gmail.enabled":["Bật gửi Gmail nhắc hạn","启用Gmail到期提醒"],"gmail.enabled_on":["Đang bật","已启用","green"],"gmail.enabled_off":["Đang tắt","已关闭","grey"],"gmail.hour":["Giờ gửi hằng ngày","每日发送时间"],"gmail.stages":["Mốc gửi cố định: còn 40, 30, 14, 7, 3, 1 ngày, đến hạn; quá hạn nhắc mỗi 7 ngày","固定提醒节点：剩余40、30、14、7、3、1天及到期当天；逾期每7天提醒一次"],"gmail.quota":["Hạn mức gửi còn lại hôm nay: {N} thư","今日剩余发送额度：{N}封"],"gmail.test_send":["Gửi thử","发送测试邮件"],"gmail.test_sent":["Đã gửi thử tới {N} người nhận đã xác nhận","已向{N}位已确认收件人发送测试邮件"],"gmail.recipients":["Người nhận","收件人"],"gmail.recipient":["Người nhận","收件人"],"gmail.email":["Địa chỉ email","邮箱地址"],"gmail.scope":["Nhận nhắc","接收提醒"],"gmail.scope.ALL":["Kiểm định và hợp đồng","检验和合同"],"gmail.scope.INSPECTION":["Chỉ kiểm định","仅检验"],"gmail.scope.CONTRACT":["Chỉ hợp đồng","仅合同"],"gmail.user":["Tài khoản gắn kèm (không bắt buộc)","关联账号（可选）"],"gmail.user_hint":["Gắn tài khoản thì chỉ nhận hồ sơ tài khoản đó được xem; tài khoản bị khóa thì ngừng nhận","关联账号后仅接收该账号可查看的记录；账号停用后停止接收"],"gmail.confirmed":["Đã xác nhận","已确认","green"],"gmail.unconfirmed":["Chưa xác nhận — chưa gửi","未确认——不发送","amber"],"gmail.confirm":["Xác nhận địa chỉ này đúng và được phép nhận thư","确认该地址正确且可以接收邮件"],"gmail.confirm_hint":["Đổi địa chỉ email thì phải xác nhận lại","更改邮箱地址后需重新确认"],"gmail.active":["Đang dùng","使用中"],"gmail.inactive":["Ngừng gửi","停止发送","grey"],"gmail.add_recipient":["Thêm người nhận","新增收件人"],"gmail.log":["Nhật ký gửi","发送记录"],"gmail.log_empty":["Chưa có thư nào","暂无邮件"],"gmail.stage":["Mốc","节点"],"gmail.resend_confirm":["Thư này có thể đã tới người nhận. Gửi lại một lần nữa?","该邮件可能已送达。确定再发送一次？"],"gmail.c3_masked":["Cấp 3 chỉ xem, địa chỉ email được che","三级仅可查看，邮箱地址已隐藏"],"gmail.error":["Lỗi","错误"],"gmail.turn_on":["Bật gửi Gmail","开启Gmail发送"],"gmail.turn_off":["Tắt gửi Gmail","关闭Gmail发送"],"adm.user.add":["Thêm người dùng","新增用户"],"adm.user.code":["Mã nhân viên","员工编号"],"adm.user.email":["Email (không bắt buộc)","邮箱（可选）"],"adm.user.last_login":["Đăng nhập cuối","最近登录"],"adm.user.sessions":["Phiên đang mở","在线会话"],"adm.user.temp_pin_title":["PIN tạm","临时PIN"],"adm.user.temp_pin_once":["PIN tạm chỉ hiện một lần. Ghi lại và đưa tận tay người dùng; hạn {H} giờ, đăng nhập xong phải đổi PIN","临时PIN只显示一次。请记下并当面交给用户；有效期{H}小时，登录后必须修改PIN"],"adm.user.temp_pin_until":["Hạn PIN tạm","临时PIN到期"],"adm.user.self_note":["Tài khoản của bạn: đổi PIN ở trang Tài khoản","这是您的账号：请在账户页修改PIN"],"adm.user.owner_note":["Chủ hệ thống: chỉ chủ hệ thống thao tác được","系统所有者：仅系统所有者可操作"],"adm.user.confirm_lock":["Khóa tài khoản này? Mọi phiên sẽ bị thu hồi","锁定该账号？所有会话将被撤销"],"adm.user.confirm_reset":["Cấp PIN tạm mới? PIN cũ hết dùng, mọi phiên bị thu hồi","发放新的临时PIN？旧PIN失效，所有会话将被撤销"],"adm.user.confirm_revoke":["Thu hồi mọi phiên của người này? Họ phải đăng nhập lại","撤销该用户的所有会话？该用户需重新登录"],"adm.user.pin_locked":["Đang khóa do nhập sai PIN","因输错PIN被锁定","amber"],"adm.user.role_note":["Đổi cấp hoặc vai trò làm mọi phiên của người này hết hiệu lực","修改级别或岗位后，该用户所有会话失效"],"adm.user.retired_note":["Vai trò Đọc điện nước đã gỡ khỏi M&E (điện nước chuyển sang app Checksheet). Chọn vai trò khác rồi Lưu — vai trò cũ sẽ được bỏ.","抄表员角色已从 M&E 移除（水电已转至点检表应用）。请选择其他角色后保存——旧角色将被移除。"],"adm.user.total":["{N} tài khoản","共{N}个账号"],"list.more":["Hiện thêm {N} (còn {R})","再显示{N}条（剩余{R}条）"],"adm.user.show_locked":["Hiện tài khoản đã khóa ({N})","显示已锁定的账号（{N}）"],"adm.user.hide_locked":["Ẩn tài khoản đã khóa","隐藏已锁定的账号"],"btn.reset_pin":["Cấp PIN tạm","发放临时PIN"],"btn.lock":["Khóa","锁定"],"btn.unlock":["Mở khóa","解锁"],"btn.set_role":["Đổi cấp/vai trò","修改级别/岗位"],"btn.revoke_sessions":["Thu hồi phiên","撤销会话"],"btn.copied":["Đã chép","已复制"],"btn.copy":["Chép","复制"],"perm_flag.V":["Xem","查看"],"perm_flag.C":["Tạo","新建"],"perm_flag.E":["Sửa","编辑"],"perm_flag.A":["Duyệt","审批"],"perm_flag.I":["Nhập Excel","导入"],"perm_flag.X":["Xuất","导出"],"perm_flag.$":["Xem giá","查看价格"],"perm_flag.R":["Xóa sạch","清空"],"perm_module.catalog":["Danh mục chung","基础数据"],"perm_module.users":["Người dùng","用户"],"perm_module.notifications":["Nhắc hạn, Gmail","提醒与邮件"],"perm_module.audit":["Nhật ký","日志"],"perm_module.backup":["Sao lưu","备份"],"perm_module.system":["Hệ thống","系统"],"adm.perm.review_note":["Duyệt bảng quyền này trước khi nhập dữ liệu thật","录入真实数据前请先审核本权限表"],"adm.perm.locked":["Ô khóa: không sửa trong app","锁定项：不能在应用中修改"],"adm.perm.ceiling":["Vượt trần quyền của cấp này","超出该级别的权限上限"],"adm.perm.unsaved":["Đã đổi {N} ô, chưa lưu","已修改{N}项，未保存"],"adm.perm.saved":["Đã lưu, có hiệu lực ngay","已保存，立即生效"],"adm.perm.subrole_map":["Vai trò cấp 2 → module chính (cố định trong mã, chỉ đọc)","二级岗位→主模块（代码固定，只读）"],"adm.perm.legend":["V Xem · C Tạo · E Sửa · A Duyệt · I Nhập Excel · X Xuất · $ Xem giá · R Xóa sạch","V查看 · C新建 · E编辑 · A审批 · I导入 · X导出 · $查看价格 · R清空"],"adm.cat.locations":["Khu vực","区域"],"adm.cat.vendors":["Nhà cung cấp","供应商"],"adm.cat.lookups":["Danh mục tra cứu","查找值"],"adm.cat.glossary":["Thuật ngữ","术语表"],"location_type.AREA":["Khu vực","区域"],"location_type.BUILDING":["Tòa nhà","楼栋"],"location_type.WORKSHOP":["Xưởng","车间"],"location_type.ROOM":["Phòng","房间"],"location_type.STATION":["Trạm","站"],"location_type.OTHER":["Khác","其他"],"field.location_code":["Mã khu vực","区域编号"],"field.parent_location":["Khu vực cha","上级区域"],"field.location_type":["Loại khu vực","区域类型"],"field.vendor_code":["Mã nhà cung cấp","供应商编号"],"field.vendor_name":["Tên nhà cung cấp","供应商名称"],"field.contact_name":["Người liên hệ","联系人"],"field.phone":["Điện thoại","电话"],"field.email":["Email","邮箱"],"field.address":["Địa chỉ","地址"],"field.services":["Dịch vụ","服务内容"],"field.lookup_group":["Nhóm","分组"],"field.lookup_code":["Mã","编码"],"field.lookup_code_hint":["Mẫu thông số: chữ thường, số, gạch dưới (vd belt_speed). Mã không đổi sau khi tạo","参数模板：小写字母、数字、下划线（如 belt_speed）。创建后编码不可修改"],"field.term_vi":["Thuật ngữ tiếng Việt","越南语术语"],"field.term_zh":["Thuật ngữ tiếng Trung","中文术语"],"field.in_use":["Đang dùng","使用中"],"catalog.active":["Đang dùng","使用中","green"],"catalog.inactive":["Ngừng dùng","停用","grey"],"glossary.approved":["Đã duyệt","已审核","green"],"glossary.unapproved":["Chưa duyệt — chưa dùng khi dịch","未审核——翻译时不使用","amber"],"glossary.approve":["Duyệt để dùng khi dịch máy","审核后用于机器翻译"],"glossary.help":["Chỉ thuật ngữ đã duyệt mới được dùng khi dịch máy; đổi thuật ngữ phải duyệt lại","只有已审核的术语才会用于机器翻译；修改术语后需重新审核"],"adm.backup.note":["Tự động hằng tuần ({D}, {H}:00), giữ {N} bản đã kiểm chứng. Khôi phục làm thủ công theo hướng dẫn","每周自动备份（{D} {H}:00），保留{N}份已校验备份。恢复需按指南手动操作"],"adm.backup.queued":["Đang chờ sao lưu, màn tự cập nhật…","等待备份中，页面自动刷新…"],"adm.backup.rows":["Số dòng","行数"],"adm.backup.docs":["Tài liệu","文件"],"adm.backup.time":["Thời điểm","时间"],"adm.backup.retry":["Chạy lại sau ghi đồng thời","因同时写入而重跑"],"adm.backup.last":["Lần sao lưu gần nhất","最近一次备份"],"adm.backup.restored":["Đã khôi phục lúc {T} từ bản {R}","已于{T}从备份{R}恢复"],"adm.backup.none":["Chưa có bản sao lưu","暂无备份"],"adm.backup.running":["Đang sao lưu (thường 1–3 phút), màn tự cập nhật…","正在备份（通常1–3分钟），页面自动刷新…"],"adm.backup.no_manifest":["Không có manifest.json: lần chạy bị dừng giữa chừng, xem Lần thực thi trong Apps Script","缺少manifest.json：运行中途停止，请查看Apps Script执行记录"],"adm.audit.tab_ops":["Thao tác","操作"],"adm.audit.tab_auth":["Đăng nhập","登录记录"],"adm.audit.before":["Trước","修改前"],"adm.audit.after":["Sau","修改后"],"adm.audit.user":["Người làm","操作人"],"adm.audit.time":["Thời gian","时间"],"adm.audit.action":["Thao tác","操作"],"adm.audit.entity":["Hồ sơ","记录"],"adm.audit.from":["Từ ngày","从"],"adm.audit.to":["Đến ngày","至"],"adm.audit.more":["Còn nữa — thu hẹp bộ lọc để xem thêm","还有更多——请缩小筛选范围"],"adm.audit.module_all":["Mọi module","全部模块"],"adm.audit.sessions":["Phiên đang hiệu lực","有效会话"],"adm.audit.attempts":["Lần đăng nhập gần đây","最近登录尝试"],"auth_outcome.SUCCESS":["Thành công","成功","green"],"auth_outcome.FAILED":["Sai PIN","PIN错误","red"],"auth_outcome.LOCKED":["Đang khóa","已锁定","red"],"auth_outcome.PAUSED":["Tạm dừng đăng nhập","暂停登录","amber"],"auth_outcome.DISABLED":["Tài khoản ngừng dùng","账号已停用","grey"],"auth_outcome.TEMP_PIN_EXPIRED":["PIN tạm hết hạn","临时PIN已过期","amber"],"auth_outcome.MUST_CHANGE_PIN":["Đăng nhập bằng PIN tạm","使用临时PIN登录","amber"],"auth_kind.LOGIN":["Đăng nhập","登录"],"auth_kind.REAUTH":["Nhập lại PIN","重新输入PIN"],"auth_kind.CHANGE_PIN":["Đổi PIN","修改PIN"],"auth_kind.RESET":["Xác nhận Xóa sạch","确认清空"],"adm.status.ok":["Đạt","正常","green"],"adm.status.warn":["Cảnh báo","警告","amber"],"adm.status.checked_at":["Kiểm lúc {T}","检查于{T}"],"adm.status.settings":["Cấu hình","系统设置"],"adm.status.readonly":["Chỉ đọc","只读","grey"],"adm.status.default":["Mặc định","默认"],"adm.status.maint_note":["Bật/tắt bảo trì chạy từ trình soạn Apps Script (adminMaintenanceOn/Off)","维护模式在Apps Script编辑器中开关（adminMaintenanceOn/Off）"],"adm.status.base_mismatch":["Khác địa chỉ app đang dùng ({U})","与当前应用地址不同（{U}）"],"adm.status.edit_setting":["Sửa cấu hình","修改设置"],"health.schema_version":["Phiên bản schema","架构版本"],"health.server_version":["Phiên bản máy chủ","服务器版本"],"health.dataset_epoch":["Thế hệ dữ liệu","数据批次"],"health.env":["Môi trường","环境"],"health.temp_props":["Khóa tạm còn sót trong Thuộc tính tập lệnh","脚本属性中残留的临时键"],"health.maintenance":["Bảo trì","维护模式"],"health.triggers":["Trigger đã cài","已安装触发器"],"health.reset_run":["Đợt xóa sạch còn dở","未完成的清空任务"],"health.trigger_minutes_24h":["Phút chạy trigger trong 24 giờ","24小时触发器运行分钟数"],"health.last_backup":["Sao lưu gần nhất","最近备份"],"health.mt_paused_until":["Tạm dừng dịch máy đến","机器翻译暂停至"],"health.login_paused_until":["Tạm dừng đăng nhập đến","登录暂停至"],"health.mail_quota":["Hạn mức Gmail còn lại hôm nay","今日Gmail剩余额度"],"health.last_mail_sent":["Thư nhắc hạn gửi gần nhất","最近发送的提醒邮件"],"health.app_base_url":["Địa chỉ app trong email","邮件中的应用地址"],"health.permissions_ceiling":["Ô quyền vượt trần hoặc thiếu","超出上限或缺失的权限项"],"health.documents_broken":["Tài liệu không mở được","无法打开的文件"],"health.spreadsheet_cells":["Số ô bảng tính (giới hạn 5 triệu)","表格单元格数（上限500万）"],"health.checksheet_feed":["Kết nối app Checksheet","点检表应用连接"],"adm.perm.module":["Module","模块"],"excel.title":["Nhập/xuất Excel","Excel导入导出"],"excel.tpl.glossary":["Thuật ngữ","术语表"],"excel.tpl.locations":["Khu vực","区域"],"excel.tpl.lookups":["Danh mục tra cứu","查找值"],"excel.tpl.vendors":["Nhà cung cấp","供应商"],"excel.tpl.materials":["Vật tư","物料"],"excel.tpl.equipment":["Thiết bị và thông số","设备及参数"],"excel.tpl.equipment_parts":["Linh kiện theo máy","设备配件"],"excel.tpl.inspection_types":["Loại kiểm định","检验类型"],"excel.tpl.inspection_requirements":["Yêu cầu kiểm định","检验要求"],"excel.tpl.inspections":["Chứng nhận kiểm định","检验证书"],"excel.tpl.contracts":["Hợp đồng và thiết bị","合同及设备"],"excel.tpl.alerts":["Nhắc hạn","到期提醒"],"excel.tpl.maintenance_plans":["Kế hoạch bảo trì và checklist","保养计划及检查表"],"excel.tpl.repairs_history":["Sự cố (lịch sử)","故障（历史）"],"excel.download_template":["Tải mẫu","下载模板"],"excel.choose_file":["Chọn tệp .xlsx để nhập","选择要导入的.xlsx文件"],"excel.reading":["Đang đọc tệp…","正在读取文件…"],"excel.sending":["Đang gửi kiểm tra {N}/{T} dòng…","正在提交校验 {N}/{T} 行…"],"excel.waiting_server":["Máy chủ còn đang ghi, chờ rồi ghi tiếp…","服务器仍在写入，稍候继续…"],"excel.committing":["Đang ghi {N}/{T} dòng…","正在写入 {N}/{T} 行…"],"excel.committing_wait":["Đang ghi dữ liệu lên máy chủ, có thể mất đến 1 phút. Không đóng trang.","正在写入服务器，可能需要1分钟，请勿关闭页面。"],"excel.summary":["Kết quả kiểm tra","校验结果"],"excel.add":["Thêm mới","新增"],"excel.update":["Cập nhật","更新"],"excel.errors":["Lỗi","错误"],"excel.unchanged":["Không đổi (bỏ qua)","无变化（跳过）"],"excel.mt_fields":["{N} trường sẽ được dịch máy sau khi nhập","导入后将机器翻译{N}个字段"],"excel.sensitive":["Lô nhạy cảm: người khác người nhập duyệt và ghi, có PIN; ghi là duyệt","敏感批次：须由导入人以外的人员审核写入（需PIN），写入即审核"],"excel.btn_commit":["Nhập dữ liệu","导入数据"],"excel.btn_submit":["Gửi duyệt","提交审核"],"excel.btn_cancel":["Hủy lô","取消批次"],"excel.btn_errors":["Tải danh sách lỗi","下载错误清单"],"excel.btn_open":["Mở lô","打开批次"],"excel.changes":["Trước – sau","修改前后"],"excel.sheet":["Sheet","工作表"],"excel.row":["Dòng","行"],"excel.field":["Cột","列"],"excel.batches":["Lô gần đây","最近批次"],"excel.committed":["Đã ghi {N} dòng","已写入{N}行"],"excel.failed_rows":["{N} dòng lỗi khi ghi","写入失败{N}行"],"excel.blocked":["Có lỗi: sửa tệp rồi chọn lại, nút Nhập dữ liệu bị khóa","有错误：请修改文件后重新选择，导入按钮已锁定"],"excel.wait_approval":["Đã gửi duyệt, chờ Trưởng bộ phận/Quản trị ghi","已提交审核，等待主管/管理员写入"],"excel.due":["Lọc hạn","期限筛选"],"excel.due.ALL":["Tất cả","全部"],"excel.due.DUE40":["Trong 40 ngày và quá hạn","40天内及已逾期"],"excel.due.OVERDUE":["Quá hạn","已逾期"],"excel.guide.title":["Hướng dẫn","使用说明"],"excel.guide.1":["Dòng 1 là khóa cột, không sửa; dòng 2 là nhãn; nhập dữ liệu từ dòng 3","第1行为列键，请勿修改；第2行为标签；从第3行开始填写"],"excel.guide.2":["Thêm mới: để trống cột ID. Sửa: giữ ID và record_version từ file xuất","新增：ID列留空。修改：保留导出文件中的ID和record_version"],"excel.guide.3":["Ngày ghi dd/mm/yyyy; mã là chữ (giữ số 0 đầu); không dùng công thức","日期格式dd/mm/yyyy；编号为文本（保留前导0）；不要使用公式"],"excel.guide.4":["Xóa một dòng trong file không xóa hồ sơ","在文件中删除行不会删除记录"],"excel.guide.5":["Chỉ cần nhập một thứ tiếng; máy chủ dịch sau khi nhập","只需填写一种语言；导入后服务器自动翻译"],"excel.guide.6":["Thứ tự nhập: thuật ngữ → khu vực → danh mục tra cứu → nhà cung cấp → vật tư → thiết bị → linh kiện → loại kiểm định → yêu cầu kiểm định → chứng nhận → hợp đồng → kế hoạch bảo trì và checklist → sự cố (lịch sử)","导入顺序：术语→区域→查找值→供应商→物料→设备→配件→检验类型→检验要求→证书→合同→保养计划及检查表→故障（历史）"],"excel.lists":["Danh mục mã","编码清单"],"excel.filters":["Điều kiện lọc","筛选条件"],"excel.generated_at":["Lúc tạo","生成时间"],"excel.generated_by":["Người tạo","生成人"],"excel.scope":["Phạm vi","范围"],"excel.required":["Bắt buộc","必填"],"excel.options":["Giá trị cho phép","允许值"],"excel.no_rows":["Tệp không có dòng dữ liệu (từ dòng 3)","文件没有数据行（从第3行起）"],"excel.bad_file":["Không đọc được tệp hoặc thiếu sheet {S}","无法读取文件或缺少工作表{S}"],"excel.exported":["Đã tạo tệp Excel","已生成Excel文件"],"mt.fail_repair_head":["Mục không đạt khi bảo trì","保养不合格项目"],"interval.OPERATING_HOURS":["giờ chạy","运行小时"],"i18n.suggest":["Gợi ý dịch","翻译建议"],"i18n.suggest_need_one":["Nhập một bên rồi bấm Gợi ý dịch","先填写一种语言再点翻译建议"],"i18n.check_required":["Tick \"Đã kiểm tra bản dịch\" trước khi lưu","保存前请勾选\"已核对译文\""],"i18n.retranslate":["Dịch lại","重新翻译"],"i18n.retranslated":["Đã dịch lại","已重新翻译"],"i18n.still_pending":["Dịch chưa được, thử lại sau","暂时无法翻译，请稍后再试"],"wk.mine":["Của tôi","我的"],"wk.all":["Trong phạm vi","全部范围"],"wk.next_go":["Tới nút","前往按钮"],"wk.pending_me":["Chờ bạn xử lý","待您处理"],"wk.pending.wo":["Phiếu bảo trì chờ nghiệm thu","保养工单待验收"],"wk.pending.repair":["Phiếu sửa chữa chờ nghiệm thu","维修单待验收"],"wk.pending.matreq":["Đề nghị vật tư chờ duyệt","物料申请待审核"],"wk.pending.drawing":["Bản vẽ chờ duyệt","图纸待审核"],"wk.pending_more":["Còn {N} việc khác — xem ở Bảo trì, Sửa chữa, Kho vật tư","另有 {N} 项 — 请在保养、维修、物料库中查看"],"wk.pending_banner":["Có {N} phiếu chờ bạn nghiệm thu","有 {N} 张单待您验收"],"wk.pending_count":["{N} việc chờ bạn xử lý","{N} 项待您处理"],"wk.kind.ALL":["Tất cả","全部"],"wk.kind.WO":["Bảo trì","保养"],"wk.kind.REPAIR":["Sửa chữa","维修"],"wk.group.OVERDUE":["Quá hạn","已逾期","red"],"wk.group.TODAY":["Hôm nay","今天","navy"],"wk.group.UPCOMING":["Sắp tới","即将进行","grey"],"wk.group.PENDING_ACCEPTANCE":["Chờ nghiệm thu","待验收","amber"],"wk.col.kind":["Loại","类型"],"wk.col.date":["Hạn / lúc báo","到期/报告时间"],"wk.col.assignee":["Người làm","执行人"],"wk.col.priority":["Ưu tiên","优先级"],"wk.col.severity":["Mức độ","严重程度"],"wk.empty":["Không có việc","暂无工作"],"wk.search_placeholder":["Tìm mã phiếu, thiết bị, nội dung","搜索单号、设备、内容"],"mt.wo":["Phiếu bảo trì","保养工单"],"mt.wo_new":["Lập phiếu bảo trì","新建保养工单"],"mt.wo_new_help":["Phiếu ngoài kế hoạch; trưởng ca/quản lý giao người làm","计划外工单；由班组长/主管分配执行人"],"mt.wo_new_help_lead":["Phiếu ngoài kế hoạch; chọn người làm để giao ngay, bỏ trống thì phiếu ở trạng thái Nháp","计划外工单；选择执行人即直接分配，不选则为草稿"],"mt.plan":["Kế hoạch bảo trì","保养计划"],"mt.plan_new":["Thêm kế hoạch","新增计划"],"mt.plan_edit":["Sửa kế hoạch","编辑计划"],"mt.plan_help":["Lịch cố định theo ngày mốc: kỳ sau tính từ ngày mốc, không dời theo ngày làm thực tế. Phiếu tự sinh trước hạn vài ngày (Cài đặt hệ thống)","按基准日固定周期：下次日期从基准日推算，不随实际完成日期顺延。工单在到期前数天自动生成（系统设置）"],"mt.plan_stop":["Ngừng kế hoạch","停用计划"],"mt.plan_resume":["Chạy lại kế hoạch","恢复计划"],"mt.no_plans":["Chưa có kế hoạch bảo trì","暂无保养计划"],"mt.title":["Nội dung công việc","工作内容"],"mt.source":["Nguồn","来源"],"mt.source_MANUAL":["Ngoài kế hoạch","计划外"],"mt.source_PLAN":["Theo kế hoạch","按计划"],"mt.due_date":["Hạn làm","到期日"],"mt.interval":["Chu kỳ","周期"],"mt.interval_type":["Kiểu chu kỳ","周期类型"],"mt.interval_type.DAY":["Theo ngày","按天"],"mt.interval_type.MONTH":["Theo tháng","按月"],"mt.interval_type.OPERATING_HOURS":["Theo giờ chạy","按运行小时"],"mt.interval_value":["Mỗi (số ngày/tháng/giờ)","间隔（天/月/小时数）"],"mt.every":["Mỗi","每"],"mt.anchor_date":["Ngày mốc","基准日"],"mt.anchor_hint":["Hạn đầu tiên: ngày mốc; ngày mốc đã qua thì là kỳ đầu tiên từ hôm nay","首次到期为基准日；基准日已过则为今天起的第一个周期"],"mt.next_due":["Hạn kế tiếp","下次到期"],"mt.hours_target":["Mốc giờ chạy làm tiếp","下次保养运行小时"],"mt.hours_target_hint":["Bỏ trống: lấy giờ chạy mới nhất + chu kỳ","留空：取最新运行小时 + 周期"],"mt.hours_left":["còn {N} h","还剩 {N} 小时"],"mt.hours_reached":["đã tới mốc","已到期"],"mt.hours_latest":["Giờ chạy mới nhất","最新运行小时"],"mt.hours":["Giờ chạy","运行小时"],"mt.hours_record":["Ghi giờ chạy","记录运行小时"],"mt.hours_last":["Lần ghi trước: {N} h · {D}","上次记录：{N} 小时 · {D}"],"mt.cumulative_hours":["Giờ chạy lũy kế (h)","累计运行小时（h）"],"mt.measured_at":["Thời điểm đọc","读数时间"],"mt.hours_reset":["Đồng hồ giờ chạy đã thay/đặt lại (ghi lý do vào Ghi chú)","运行小时表已更换/归零（请在备注中填写原因）"],"mt.hours_reset_tag":["Đặt lại đồng hồ","表计归零","amber"],"mt.hours_at_work":["Giờ chạy lúc làm (h)","保养时运行小时（h）"],"mt.checklist":["Checklist","检查表"],"mt.checklists":["Mẫu checklist","检查表模板"],"mt.checklist_new":["Thêm mẫu checklist","新增检查表模板"],"mt.checklist_edit":["Sửa mẫu checklist","编辑检查表模板"],"mt.checklist_name":["Tên mẫu checklist","检查表模板名称"],"mt.checklist_help":["Sửa mẫu tạo phiên bản mới; phiếu đã tạo giữ nguyên phiên bản cũ","修改模板会生成新版本；已生成的工单保留原版本"],"mt.checklist_stop":["Ngừng dùng mẫu","停用模板"],"mt.no_checklists":["Chưa có mẫu checklist","暂无检查表模板"],"mt.revision":["Phiên bản","版本"],"mt.revision_note":["Lưu sẽ tạo phiên bản {N}","保存后将生成第 {N} 版"],"mt.steps_n":["{N} bước","{N} 步"],"mt.used_by_plans":["{N} kế hoạch đang dùng","{N} 个计划在用"],"mt.step":["Bước","步骤"],"mt.step_add":["Thêm bước","添加步骤"],"mt.move_up":["Chuyển lên","上移"],"mt.result_type":["Kiểu kết quả","结果类型"],"mt.min":["Nhỏ nhất","最小值"],"mt.max":["Lớn nhất","最大值"],"mt.unit_required":["Số đo cần đơn vị","测量值需填写单位"],"mt.safety":["Lưu ý an toàn","安全注意事项"],"mt.safety_no_mt":["Lưu ý an toàn không dịch máy: nhập đủ hai thứ tiếng nếu cần","安全注意事项不使用机器翻译：如需请填写两种语言"],"mt.optional":["không bắt buộc","非必填"],"mt.default_assignee":["Người làm mặc định","默认执行人"],"mt.default_assignee_hint":["Phiếu sinh ra được giao ngay cho người này","生成的工单直接分配给此人"],"mt.estimated":["Thời gian dự kiến","预计用时"],"mt.last_done":["Lần làm gần nhất","最近完成"],"mt.filter.OPEN":["Đang mở","进行中"],"mt.filter.PENDING_ACCEPTANCE":["Chờ nghiệm thu","待验收"],"mt.filter.COMPLETED":["Hoàn thành","已完成"],"mt.filter.CANCELLED":["Đã hủy","已取消"],"mt.filter.ALL":["Tất cả","全部"],"mt.plan_filter.ACTIVE":["Đang chạy","启用中"],"mt.plan_filter.INACTIVE":["Đã ngừng","已停用"],"mt.plan_filter.ALL":["Tất cả","全部"],"plan_active.TRUE":["Đang chạy","启用中","green"],"plan_active.FALSE":["Đã ngừng","已停用","grey"],"mt.this_week":["Tuần này","本周"],"mt.prev_week":["Tuần trước","上周"],"mt.next_week":["Tuần sau","下周"],"mt.wo_generated":["Đã sinh phiếu {C}","已生成工单 {C}"],"mt.execution":["Thực hiện","执行情况"],"mt.start":["Bắt đầu làm","开始执行"],"mt.start_at":["Bắt đầu","开始时间"],"mt.end_at":["Kết thúc","结束时间"],"mt.now":["Bây giờ","现在"],"mt.downtime_start":["Dừng máy từ","停机开始"],"mt.downtime_end":["Chạy lại lúc","恢复运行"],"mt.downtime_note":["Ghi chú dừng máy","停机说明"],"mt.labor_minutes":["Thời gian công (phút)","工时（分钟）"],"mt.overall_result":["Kết quả chung","总体结果"],"mt.fail_forces_overall":["Có mục Không đạt nên kết quả chung là Không đạt","有不合格项，总体结果为不合格"],"mt.result_note":["Ghi chú kết quả","结果备注"],"mt.record_text":["Ghi nhận","记录内容"],"mt.measured_value":["Số đo","测量值"],"mt.allowed_range":["giới hạn","允许范围"],"mt.note_hint":["Ghi chú (nếu có)","备注（如有）"],"mt.out_of_range":["Ngoài giới hạn","超出范围","red"],"mt.items_left":["Còn {N} mục chưa xong","还有 {N} 项未完成"],"mt.unsaved":["Có thay đổi chưa lưu trên máy này","本机有未保存的修改"],"mt.unsaved_short":["Chưa lưu","未保存"],"mt.blocked":["Một thao tác trước của phiếu bị từ chối/xung đột nên các thay đổi sau đang chờ. Xử lý ở Nháp chờ đồng bộ","此工单之前的操作被拒绝/冲突，后续修改暂停发送。请在待同步草稿中处理"],"mt.has_rejected":["Có thao tác của phiếu bị từ chối hoặc xung đột","此工单有被拒绝或冲突的操作"],"mt.returned":["Bị trả lại","被退回"],"mt.return_reason":["Lý do không đạt","不通过原因"],"mt.accept_confirm":["Xác nhận phiếu đạt và hoàn thành. Kế hoạch tính kỳ sau theo lịch cố định","确认工单通过并完成。计划按固定周期计算下次日期"],"mt.accept_with_usage":["Xác nhận luôn {N} dòng vật tư thực dùng","同时确认 {N} 行实际用料"],"mt.self_no_accept":["Bạn đã làm/gửi/lập phiếu này nên không tự nghiệm thu","您执行/提交/创建了此工单，不能自行验收"],"mt.wait_accept":["Đang chờ trưởng ca/quản lý nghiệm thu","等待班组长/主管验收"],"mt.next.assign":["Bước tiếp: bấm Giao việc để chọn người làm","下一步：点击“分配”选择执行人"],"mt.next.wait_assign":["Đang chờ trưởng bộ phận giao việc","等待主管分配执行人"],"mt.next.start":["Bước tiếp: bấm Bắt đầu làm để mở checklist và khung Thực hiện","下一步：点击“开始执行”以填写检查表和执行情况"],"mt.next.wait_start":["Đang chờ {NAME} bấm Bắt đầu làm","等待 {NAME} 点击“开始执行”"],"mt.next.do":["Bước tiếp: ghi checklist, khung Thực hiện rồi bấm Gửi nghiệm thu","下一步：填写检查表和执行情况，然后点击“提交验收”"],"mt.next.wait_submit":["{NAME} đang làm, chờ gửi nghiệm thu","{NAME} 执行中，等待提交验收"],"mt.next.accept":["Bước tiếp: kiểm tra phiếu rồi bấm Nghiệm thu đạt hoặc Không đạt, trả lại","下一步：检查后点击“验收通过”或“验收不通过”"],"mt.next.wait_sync":["Đã lưu trên máy, tự gửi nghiệm thu khi có mạng","已保存在本机，联网后自动提交验收"],"mt.exec_locked":["Các ô bên dưới mở khi bấm Bắt đầu làm","点击“开始执行”后才能填写以下内容"],"mt.assign":["Giao việc","分配"],"mt.assign_help":["Người làm nhận phiếu ở Công việc · Của tôi","执行人在\"工单 · 我的\"中查看"],"mt.cancel":["Hủy phiếu","取消工单"],"mt.cancel_reason":["Lý do hủy","取消原因"],"mt.accepted":["Nghiệm thu","验收"],"mt.repair_created":["Đề nghị sửa chữa","维修申请"],"mt.repair_created_toast":["Đã tạo phiếu sửa chữa {C} cho mục không đạt","已为不合格项创建维修单 {C}"],"mt.fail_creates_repair":["Có mục Không đạt: khi gửi nghiệm thu, app tạo phiếu sửa chữa cho thiết bị này","有不合格项：提交验收时将为此设备创建维修单"],"mt.photos":["Ảnh, tài liệu","照片、文件"],"mt.photo_before":["Ảnh trước khi làm","保养前照片"],"mt.photo_after":["Ảnh sau khi làm","保养后照片"],"mt.photos_queued":["{N} ảnh/tệp chờ gửi","{N} 个照片/文件待发送"],"mt.timeline":["Mốc thời gian","时间节点"],"mt.tl.created":["Lập phiếu","创建工单"],"mt.tl.assigned":["Giao việc","分配"],"mt.tl.submitted":["Gửi nghiệm thu","提交验收"],"mt.tl.accepted":["Nghiệm thu","验收"],"mt.local_new_note":["Phiếu tạo trên máy, chưa gửi: ảnh, vật tư thêm được sau khi có mã phiếu","本机创建、尚未发送：获得单号后才能添加照片和物料"],"mt.offline_create":["Không có mạng: phiếu lưu trên máy và gửi khi có mạng; giao việc làm sau","无网络：工单保存在本机，联网后发送；之后再分配"],"mt.issue.item_missing":["Bước {N}: chưa có kết quả","第 {N} 步：未填写结果"],"mt.issue.range_note":["Bước {N}: ngoài giới hạn mà chọn Đạt, cần ghi chú","第 {N} 步：超出范围但选择合格，需填写备注"],"mt.issue.fail_note":["Bước {N}: Không đạt, cần ghi chú","第 {N} 步：不合格，需填写备注"],"mt.issue.overall":["Chưa chọn kết quả chung","未选择总体结果"],"mt.issue.overall_mismatch":["Có mục Không đạt: kết quả chung phải là Không đạt","有不合格项：总体结果须为不合格"],"mt.issue.start":["Chưa có giờ bắt đầu","未填写开始时间"],"mt.issue.end":["Chưa có giờ kết thúc","未填写结束时间"],"mt.issue.time_order":["Thời gian không hợp lệ (trước/sau, hoặc ở tương lai)","时间不合理（先后顺序或晚于当前时间）"],"mt.issue.downtime_note":["Máy còn dừng: cần ghi chú dừng máy","设备仍停机：需填写停机说明"],"mt.issue.usage":["Lượng vật tư không hợp lệ","物料用量无效"],"rp.title":["Phiếu sửa chữa","维修单"],"rp.new":["Báo sự cố","报告故障"],"rp.edit":["Sửa phiếu báo","编辑故障报告"],"rp.edit_closed":["Phiếu đã phân công/xử lý, không sửa phiếu báo được nữa","维修单已分配/处理中，不能再编辑报告"],"rp.send":["Gửi báo sự cố","提交故障报告"],"rp.sent":["Đã báo sự cố {C}","已报告故障 {C}"],"rp.saved_offline":["Đã lưu trên máy, sẽ gửi khi có mạng","已保存在本机，联网后发送"],"rp.offline_report":["Không có mạng: phiếu và ảnh lưu trên máy, tự gửi khi có mạng (không tạo trùng)","无网络：报告和照片保存在本机，联网后自动发送（不会重复）"],"rp.symptom":["Hiện tượng","故障现象"],"rp.symptom_hint":["Mô tả ngắn hiện tượng, vị trí","简要描述故障现象、位置"],"rp.severity":["Mức độ","严重程度"],"rp.severity_hint":["Bắt buộc chọn, không có mặc định","必须选择，无默认值"],"rp.severity_required":["Chọn mức độ","请选择严重程度"],"rp.machine_stopped":["Máy đang dừng","设备已停机"],"rp.stopped_at":["Dừng máy lúc","停机时间"],"rp.machine_down":["Đang dừng máy","停机中","red"],"rp.downtime":["Thời gian dừng","停机时长"],"rp.for_equipment":["Thiết bị {C} (từ mã QR/hồ sơ)","设备 {C}（来自二维码/档案）"],"rp.photos":["Ảnh hiện trường","现场照片"],"rp.add_photo":["Chụp ảnh hiện trường","拍摄现场照片"],"rp.photo_site":["Ảnh hiện trường","现场照片"],"rp.photo_help":["Tối đa {N} ảnh; ảnh được thu nhỏ trước khi gửi","最多 {N} 张；发送前自动压缩"],"rp.photos_failed":["Đã báo sự cố; {N} ảnh chưa gửi được, đã đưa vào hàng chờ","故障已报告；{N} 张照片未发送，已加入待同步"],"rp.reported_at":["Báo lúc","报告时间"],"rp.reported_by":["Người báo","报告人"],"rp.me":["Tôi","我"],"rp.assign":["Phân công","分配"],"rp.assign_help":["Người phụ trách nhận phiếu ở Công việc · Của tôi; thêm người làm bằng việc con","负责人在\"工单 · 我的\"中查看；可通过子任务增加执行人"],"rp.start":["Bắt đầu sửa","开始维修"],"rp.processing":["Xử lý","处理"],"rp.diagnosis":["Chẩn đoán","诊断"],"rp.root_cause":["Nguyên nhân gốc","根本原因"],"rp.no_causes":["Chưa có danh mục nguyên nhân (Danh mục chung → Nguyên nhân)","尚无原因目录（通用目录 → 原因）"],"rp.action":["Công việc đã làm","处理措施"],"rp.vendor":["Đơn vị ngoài","外部单位"],"rp.outside_service":["Dịch vụ thuê ngoài","外包服务"],"rp.test_run":["Chạy thử","试运行"],"rp.test_run_note":["Ghi chú chạy thử","试运行备注"],"rp.tasks":["Việc con","子任务"],"rp.task":["Việc cần làm","任务内容"],"rp.task_add":["Thêm việc con","添加子任务"],"rp.task_edit":["Sửa việc con","编辑子任务"],"rp.task_result":["Kết quả","结果"],"rp.milestones":["Sáu mốc thời gian","六个时间节点"],"rp.ms.reported_at":["Báo sự cố","报告故障"],"rp.ms.assigned_at":["Phân công","分配"],"rp.ms.repair_start_at":["Bắt đầu sửa","开始维修"],"rp.ms.repair_end_at":["Kết thúc sửa","结束维修"],"rp.ms.restored_at":["Hoạt động lại","恢复运行"],"rp.ms.not_stopped":["Không dừng máy","未停机"],"rp.ms.approved_at":["Nghiệm thu","验收"],"rp.ms.stopped_at":["Dừng máy","停机"],"rp.accept_confirm":["Xác nhận sửa xong, máy đạt yêu cầu","确认维修完成、设备合格"],"rp.self_no_accept":["Bạn đã báo/làm/gửi phiếu này nên không tự nghiệm thu","您报告/执行/提交了此维修单，不能自行验收"],"rp.next.assign":["Bước tiếp: bấm Phân công để chọn người sửa","下一步：点击“分配”选择维修人员"],"rp.next.wait_assign":["Đang chờ trưởng bộ phận phân công người sửa","等待主管分配维修人员"],"rp.next.start":["Bước tiếp: bấm Bắt đầu sửa để mở khung Xử lý","下一步：点击“开始维修”以填写处理信息"],"rp.next.wait_start":["Đang chờ {NAME} bấm Bắt đầu sửa","等待 {NAME} 点击“开始维修”"],"rp.next.do":["Bước tiếp: ghi khung Xử lý (kết thúc sửa, chạy thử) rồi bấm Gửi nghiệm thu","下一步：填写处理信息（结束维修、试运行），然后点击“提交验收”"],"rp.next.wait_submit":["{NAME} đang sửa, chờ gửi nghiệm thu","{NAME} 维修中，等待提交验收"],"rp.exec_locked":["Các ô bên dưới mở khi bấm Bắt đầu sửa","点击“开始维修”后才能填写以下内容"],"rp.cancel":["Hủy phiếu","取消维修单"],"rp.reopen":["Mở lại phiếu","重新打开"],"rp.reopened":["Đã mở lại","已重新打开"],"rp.local_new_note":["Phiếu báo trên máy, chưa gửi: có mã phiếu khi gửi xong","本机报告、尚未发送：发送后获得单号"],"rp.from_wo":["Từ phiếu bảo trì","来自保养工单"],"rp.sev_all":["Mọi mức độ","全部程度"],"rp.filter.OPEN":["Đang mở","处理中"],"rp.filter.PENDING_ACCEPTANCE":["Chờ nghiệm thu","待验收"],"rp.filter.COMPLETED":["Hoàn thành","已完成"],"rp.filter.CANCELLED":["Đã hủy","已取消"],"rp.filter.ALL":["Tất cả","全部"],"rp.issue.start":["Chưa có giờ bắt đầu sửa","未填写开始维修时间"],"rp.issue.end":["Chưa có giờ kết thúc sửa","未填写结束维修时间"],"rp.issue.test_run":["Chưa có kết quả chạy thử","未填写试运行结果"],"rp.issue.task_open":["Việc con “{T}” chưa xong: bấm Xong hoặc Bỏ","子任务“{T}”未完成：请点击“已完成”或“已取消”"],"task_status.PENDING":["Chưa làm","待处理","grey"],"task_status.IN_PROGRESS":["Đang làm","进行中","navy"],"task_status.DONE":["Xong","已完成","green"],"task_status.CANCELLED":["Bỏ","已取消","grey"],"mat.on_work":["Vật tư trên phiếu","工单物料"],"mat.material":["Vật tư","物料"],"mat.no_stock_note":["Đề nghị và lượng dùng không trừ tồn kho","申请和用量不扣减库存"],"mat.req_new":["Đề nghị vật tư","物料申请"],"mat.req_edit":["Sửa đề nghị","编辑申请"],"mat.req_help":["Lưu nháp rồi bấm Gửi duyệt; số lượng theo đơn vị cơ sở của vật tư","先保存草稿再提交审核；数量按物料基本单位"],"mat.req_qty":["SL đề nghị","申请数量"],"mat.appr_qty":["SL duyệt","批准数量"],"mat.needed_at":["Cần trước ngày","需要日期"],"mat.add_line":["Thêm dòng","添加行"],"mat.line_invalid":["Chọn vật tư và nhập số lượng lớn hơn 0","请选择物料并输入大于 0 的数量"],"mat.line_required":["Cần ít nhất một dòng vật tư","至少需要一行物料"],"mat.machine_parts":["Linh kiện của máy","本设备配件"],"mat.other_materials":["Vật tư khác","其他物料"],"mat.reject_reason":["Lý do từ chối","驳回原因"],"mat.approve_note":["duyệt xong không tự gửi kho","批准后不会自动发送仓库"],"mat.actual_use":["Thực dùng","实际用量"],"mat.use_record":["Ghi thực dùng","记录实际用量"],"mat.use_help":["Ghi lượng dùng và hao hụt theo đơn vị cơ sở; chờ trưởng ca/quản lý xác nhận","按基本单位记录用量和损耗；待班组长/主管确认"],"mat.used_qty":["SL dùng","用量"],"mat.scrap_qty":["Hao hụt","损耗"],"mat.unit_cost":["Đơn giá tham khảo","参考单价"],"mat.confirm_all":["Xác nhận lượng dùng","确认用量"],"mat.confirmed_n":["Đã xác nhận {N} dòng","已确认 {N} 行"],"mat.skipped_own":["bỏ qua {N} dòng do chính bạn ghi","跳过您本人记录的 {N} 行"],"mat.cost_ref":["Chi phí tham khảo","参考费用"],"mat.cost_help":["Nhập tay, ghi nguồn Tham khảo; chưa phải số kho đã chốt","手工录入，来源标记为\"参考\"；并非仓库过账数据"],"mat.labor_cost":["Chi phí công","人工费"],"mat.other_cost":["Chi phí khác","其他费用"],"mat.outside_cost":["Chi phí thuê ngoài","外包费用"],"mat.currency":["Tiền tệ","币种"],"mat.work":["Phiếu","工单"],"mat.requested_by":["Người đề nghị","申请人"],"mat.recorded_at":["Ngày ghi","记录日期"],"btn.cancel_request":["Hủy đề nghị","取消申请"],"part.replace":["Thay linh kiện","更换配件"],"part.replace_help":["Ghi tháo/lắp/thay trên phiếu đang làm; không trừ tồn kho","在当前工单上记录拆卸/安装/更换；不扣减库存"],"part.event_type":["Việc làm","操作"],"part.current":["Linh kiện đang gắn","当前配件"],"part.new_material":["Linh kiện mới","新配件"],"part.same_material":["Cùng loại (thay mới cùng mã)","同型号（同编号更换）"],"part.quantity":["Số lượng","数量"],"part.no_parts":["Máy chưa gắn linh kiện nào","设备尚未关联配件"],"part.no_stock":["Chưa kết nối kho: không trừ tồn","尚未连接仓库：不扣减库存"],"part.need_work":["Cần một phiếu bảo trì/sửa chữa đang mở của máy này","需要此设备有进行中的保养/维修工单"],"part.pick_work":["Ghi vào phiếu","记录到工单"],"eq.open_work":["Việc đang mở","进行中的工作"],"home.open_n":["{N} đang mở","{N} 进行中"],"home.item_wo":["Bảo trì","保养"],"home.item_repair":["Sửa chữa","维修"],"op_state.BLOCKED":["Chờ mục trước","等待前项","amber"],"draft.blocked_hint":["Mục trước của cùng phiếu bị từ chối/xung đột; xử lý mục đó trước","同一工单的前一项被拒绝/冲突，请先处理该项"],"sync.new_features":["Máy chủ đã bật chức năng mới — mở lại app để menu cập nhật","服务器已启用新功能——重新打开应用以更新菜单"],"conflict.rebased":["Đã gửi lại thay đổi của bạn trên bản máy chủ mới nhất","已在服务器最新版本上重新发送您的修改"],"qr.entity.MAINTENANCE_PLAN":["Kế hoạch bảo trì","保养计划"],"qr.entity.WORK_ORDER":["Phiếu bảo trì","保养工单"],"qr.entity.REPAIR":["Phiếu sửa chữa","维修单"],"action.maintenance.wo.create":["Lập phiếu bảo trì","新建保养工单"],"action.maintenance.execute":["Ghi kết quả bảo trì","记录保养结果"],"action.maintenance.submit":["Gửi nghiệm thu bảo trì","提交保养验收"],"action.maintenance.hours.record":["Ghi giờ chạy","记录运行小时"],"action.repair.report":["Báo sự cố","报告故障"],"action.repair.editReport":["Sửa phiếu báo sự cố","编辑故障报告"],"action.repair.process":["Ghi xử lý sửa chữa","记录维修处理"],"action.repair.submit":["Gửi nghiệm thu sửa chữa","提交维修验收"],"action.matreq.create":["Đề nghị vật tư","物料申请"],"action.matreq.submit":["Gửi duyệt đề nghị vật tư","提交物料申请审核"],"action.usage.record":["Ghi vật tư thực dùng","记录实际用料"],"action.part.replace":["Thay linh kiện","更换配件"],"rpt.RPT_EQUIPMENT":["Hồ sơ và linh kiện thiết bị","设备档案与配件"],"rpt.RPT_MAINTENANCE":["Lịch và kết quả bảo trì","保养计划与结果"],"rpt.RPT_REPAIRS":["Sự cố và sửa chữa","故障与维修"],"rpt.RPT_MATERIALS":["Vật tư theo công việc","工单物料"],"rpt.RPT_CIRCUITS":["Lộ điện và phụ tải","电路与负载"],"rpt.RPT_CONTRACTS":["Hợp đồng thuê ngoài","外包合同"],"rpt.RPT_INSPECTIONS":["Kiểm định","检验"],"rpt_dataset.EQUIPMENT":["Thiết bị","设备"],"rpt_dataset.MAINTENANCE":["Bảo trì","保养"],"rpt_dataset.REPAIRS":["Sửa chữa","维修"],"rpt_dataset.MATERIALS":["Vật tư","物料"],"rpt_dataset.UTILITIES":["Điện nước","水电"],"rpt_dataset.CIRCUITS":["Lộ điện","电路"],"rpt_dataset.CONTRACTS":["Hợp đồng","合同"],"rpt_dataset.INSPECTIONS":["Kiểm định","检验"],"rpt.note.manual_cost":["Chi phí nhập tay, chỉ để tham khảo (chưa phải giá vốn kho)","手工录入费用，仅供参考（非仓库成本）"],"rpt.note.warehouse":["Báo cáo tồn kho: Chưa kết nối kho","库存报表：尚未连接仓库"],"rpt.note.utility_rule":["Tiêu thụ tính từ hai lần đọc thực tế ở hai mốc kỳ; không nội suy, không chia đều","用量按两个结算时点的实际读数计算；不插值、不平均分摊"],"rpt.period":["Kỳ","期间"],"rpt.generated_at":["Thời gian tạo","生成时间"],"rpt.number":["Số báo cáo","报告编号"],"rpt.prepared_by":["Người lập","填报人"],"rpt.approved_by":["Người duyệt","批准人"],"rpt.summary":["Tóm tắt","汇总"],"rpt.detail":["Chi tiết","明细"],"rpt.filters":["Điều kiện lọc","筛选条件"],"rpt.truncated":["Báo cáo có {N} dòng; bản này chỉ gồm 2 000 dòng đầu","报表共 {N} 行；本文件仅含前 2 000 行"],"rpt.time":["Thời gian","时间范围"],"rpt.area":["Khu vực","区域"],"rpt.create":["Tạo báo cáo","生成报表"],"rpt.import_template":["Nhập mẫu Excel","导入Excel模板"],"rpt.export_template":["Xuất mẫu","导出模板"],"rpt.save_template":["Lưu mẫu","保存模板"],"rpt.templates":["Danh sách mẫu báo cáo","报表模板"],"rpt.template":["Mẫu báo cáo","报表模板"],"rpt.saved":["Báo cáo đã lưu","已保存报表"],"rpt.preview":["Xem trước","预览"],"rpt.kind":["Loại báo cáo","报表类型"],"rpt.source":["Nguồn dữ liệu","数据来源"],"rpt.columns":["Cột hiển thị","显示列"],"rpt.file_name":["Tên file mẫu","模板文件名"],"rpt.group":["Nhóm báo cáo","报表类别"],"rpt.format":["Định dạng","格式"],"rpt.updated":["Cập nhật","更新日期"],"rpt.code_col":["Mã báo cáo","报表编号"],"rpt.name_col":["Tên báo cáo","报表名称"],"rpt.by":["Người tạo","创建人"],"rpt.at":["Tạo lúc","创建时间"],"rpt.save":["Lưu báo cáo","保存报表"],"rpt.saved_toast":["Đã lưu báo cáo {C}","已保存报表 {C}"],"rpt.no_saved":["Chưa có báo cáo đã lưu","暂无已保存报表"],"rpt.live_note":["Báo cáo xem trực tiếp; bấm Lưu báo cáo để có bản chụp và QR","实时报表；点击“保存报表”生成快照和二维码"],"rpt.snapshot_note":["Bản chụp lúc {T} — không đổi khi dữ liệu nguồn đổi","{T} 的快照——源数据变化后不变"],"rpt.chart":["Biểu đồ","图表"],"rpt.custom":["Mẫu tự lập","自定义模板"],"rpt.builtin":["Mẫu tích hợp","内置模板"],"rpt.allowed_roles":["Cấp được xem","可查看级别"],"rpt.new_template":["Mẫu mới","新模板"],"rpt.code":["Mã mẫu","模板编码"],"rpt.code_hint":["Chữ hoa, số, gạch dưới (vd RPT_DIEN_XUONG_A); không đổi sau khi lưu","大写字母、数字、下划线（如 RPT_DIEN_XUONG_A）；保存后不可更改"],"rpt.need_network":["Báo cáo cần mạng","报表需要联网"],"rpt.import_bad":["Tệp không đúng mẫu báo cáo","文件不是报表模板"],"rpt.import_read":["Đã đọc mẫu từ tệp — kiểm tra rồi bấm Lưu mẫu","已从文件读取模板——检查后点击“保存模板”"],"rpt.no_rows":["Không có dữ liệu trong điều kiện lọc","筛选条件下无数据"],"rpt.rows_n":["{N} dòng","{N} 行"],"rpt.builtin_fixed":["Mẫu tích hợp: chỉ đổi cột hiển thị, cấp được xem, biểu đồ","内置模板：只能修改显示列、可查看级别、图表"],"rpt.template_saved":["Đã lưu mẫu báo cáo","已保存报表模板"],"rpt.sign_hint":["Ký, ghi rõ họ tên","签名并注明姓名"],"rpt.info":["Thông tin chung","基本信息"],"rpt.month":["Tháng","月份"],"rpt.month_label":["Tháng {M}/{Y}","{Y}年{M}月"],"rpt.month_prev":["Tháng trước","上个月"],"rpt.month_next":["Tháng sau","下个月"],"rpt.chart_daily_elec":["Điện tiêu thụ theo ngày","每日用电量"],"rpt.chart_daily_water":["Nước tiêu thụ theo ngày","每日用水量"],"chart.avg":["TB ngày","日均"],"chart.peak":["Cao nhất","最高"],"chart.future":["Chưa tới","未到"],"chart.key_hollow":["Thiếu một phần","部分缺失"],"chart.key_none":["Chưa đủ số liệu","数据不足"],"chart.hollow":["Cột rỗng: kỳ thiếu số đo hoặc chưa kết thúc","空心柱：读数缺失或本期未结束"],"admin.report_logo":["Logo trên báo cáo","报表标志"],"logo.where":["Logo công ty hiện ở đầu mỗi trang PDF (báo cáo, hồ sơ thiết bị, phiếu bảo trì, phiếu sửa chữa), trên bản xem trước báo cáo và trang Tóm tắt của Excel báo cáo","公司标志显示在PDF每页页眉（报表、设备档案、保养工单、维修单）、报表预览及报表Excel汇总页"],"logo.none":["Chưa có logo — báo cáo in ra không có logo","尚未设置标志——报表不显示标志"],"logo.current":["Logo đang dùng","当前标志"],"logo.upload":["Chọn ảnh logo","选择标志图片"],"logo.replace":["Đổi logo","更换标志"],"logo.remove":["Gỡ logo","移除标志"],"logo.remove_confirm":["Gỡ logo khỏi báo cáo? Báo cáo in sau đó sẽ không có logo.","从报表移除标志？之后打印的报表将不显示标志。"],"logo.saved":["Đã lưu logo — báo cáo in từ giờ có logo mới","标志已保存——此后打印的报表使用新标志"],"logo.removed":["Đã gỡ logo","已移除标志"],"logo.bad_type":["Chỉ nhận ảnh PNG hoặc JPEG","仅支持PNG或JPEG图片"],"logo.hint":["Nên dùng ảnh PNG nền trong suốt; app tự thu nhỏ còn tối đa 800 px trước khi gửi","建议使用透明背景PNG；应用发送前自动缩小至最长800像素"],"logo.preview_note":["Xem trước ở cỡ đầu trang PDF","按PDF页眉大小预览"],"rpt.pick_template":["Chọn mẫu ở danh sách để xem trước","从列表中选择模板以预览"],"rpt.move_up":["Lên","上移"],"rpt.move_down":["Xuống","下移"],"rpt.preview_paper":["Bản xem trước khi in","打印预览"],"rpt.export_done":["Đã tạo tệp {F}","已生成文件 {F}"],"rpt.only_editor":["Chỉ quản trị lập/sửa mẫu báo cáo","仅管理员可新建/修改报表模板"],"rpt.qr_saved_only":["QR có khi đã lưu báo cáo","保存报表后才有二维码"],"report_status.SAVED":["Đã lưu","已保存"],"report_status.FAILED":["Lỗi","失败"],"chart_type.AUTO":["Theo mẫu","按模板"],"chart_type.NONE":["Không biểu đồ","无图表"],"chart_type.BAR":["Biểu đồ cột","柱状图"],"chart_type.LINE":["Biểu đồ đường","折线图"],"on_time.YES":["Đúng hạn","按期","green"],"on_time.NO":["Trễ hạn","逾期","red"],"yes_no.YES":["Có","是"],"yes_no.NO":["Không","否"],"cost.labor":["Chi phí nhân công","人工费"],"cost.other":["Chi phí khác","其他费用"],"cost.outside":["Dịch vụ ngoài","外部服务费"],"period.DAY_1":["1 ngày","1天"],"period.DAY_5":["5 ngày","5天"],"period.DAY_10":["10 ngày","10天"],"period.MONTH":["1 tháng","1个月"],"period.CUSTOM":["Tùy chọn","自定义"],"meter_kind.ELECTRICITY":["Đồng hồ điện","电表"],"meter_kind.WATER":["Đồng hồ nước","水表"],"utility_status.OK":["Đủ dữ liệu","数据完整","green"],"utility_status.MISSING_READING":["Thiếu số đo","缺少读数","red"],"utility_status.BASELINE":["Mốc gốc","基准读数","amber"],"utility_status.NEEDS_REVIEW":["Cần kiểm tra","需核查","amber"],"utility_status.OPEN_PERIOD":["Kỳ chưa kết thúc","本期未结束","navy"],"utility_status.NO_READING":["Chưa có chỉ số","暂无读数","grey"],"missing_side.OPENING":["thiếu số đầu kỳ","缺期初读数"],"missing_side.CLOSING":["thiếu số cuối kỳ","缺期末读数"],"missing_side.BOTH":["thiếu cả hai số","缺期初和期末读数"],"reading_status.VALID":["Hợp lệ","有效","green"],"reading_status.NEEDS_REVIEW":["Cần kiểm tra","需核查","amber"],"reading_status.VOID":["Đã hủy","已作废","grey"],"reading_kind.REGULAR":["Đọc thường","常规读数"],"reading_kind.SEGMENT_OPENING":["Số mở giai đoạn","阶段起始读数"],"reading_kind.SEGMENT_CLOSING":["Số chốt giai đoạn","阶段结束读数"],"meter_event.REPLACE":["Thay đồng hồ","更换表计"],"meter_event.RESET":["Reset đồng hồ","表计归零"],"meter_event.MULTIPLIER_CHANGE":["Đổi hệ số","变更倍率"],"event_status.PENDING_APPROVAL":["Chờ duyệt","待审批","amber"],"event_status.APPROVED":["Đã duyệt","已批准","green"],"event_status.REJECTED":["Bị từ chối","已驳回","red"],"segment_status.ACTIVE":["Đang dùng","使用中","green"],"segment_status.CLOSED":["Đã chốt","已结束","grey"],"tariff_status.DRAFT":["Nháp chờ duyệt","草稿待审批","amber"],"tariff_status.APPROVED":["Đã duyệt","已批准","green"],"tariff_status.REJECTED":["Bị từ chối","已驳回","red"],"pricing.FLAT":["Đơn giá cố định","固定单价"],"ut.meters":["Đồng hồ","计量表"],"ut.meter":["Chi tiết đồng hồ","计量表详情"],"ut.meter_new":["Thêm đồng hồ","新增计量表"],"ut.meter_edit":["Sửa đồng hồ","编辑计量表"],"ut.read":["Nhập chỉ số","录入读数"],"ut.event_new":["Ghi sự kiện đồng hồ","记录表计事件"],"ut.event_btn":["Thay/reset/đổi hệ số","换表/归零/变更倍率"],"ut.tariffs":["Biểu giá","价格表"],"ut.tariff_new":["Thêm biểu giá","新增价格"],"ut.tariff_edit":["Sửa biểu giá","编辑价格"],"ut.cycle_input":["Chu kỳ nhập","抄表周期"],"ut.cycle_read":["Chu kỳ đọc chỉ số","读数周期"],"ut.period_view":["Kỳ xem báo cáo","报表周期"],"ut.elec_total":["Điện","电量"],"ut.water_total":["Nước","水量"],"ut.missing_n":["{N} đồng hồ thiếu số đo","{N} 只表计缺少读数"],"ut.partial":["Thiếu dữ liệu một phần","部分数据缺失","amber"],"ut.open_n":["{N} đồng hồ chưa tới hạn chốt kỳ","{N} 只表计未到结算时间"],"ut.chart":["Biểu đồ tiêu thụ","用量图表"],"ut.chart_elec":["Biểu đồ điện","电量图表"],"ut.chart_water":["Biểu đồ nước","水量图表"],"ut.chart_by_location":["So sánh khu vực","区域对比"],"ut.chart_note":["Biểu đồ lấy từ chỉ số đã kiểm tra; kỳ thiếu dữ liệu đánh dấu rỗng","图表采用核验后的读数；数据缺失的期间以空心标记"],"ut.col.code":["Mã","编号"],"ut.col.meter":["Đồng hồ","仪表"],"ut.col.interval":["Khoảng đọc","抄表区间"],"ut.col.prev":["Chỉ số trước","前次读数"],"ut.col.new":["Chỉ số mới","本次读数"],"ut.col.mult":["Hệ số","倍率"],"ut.col.use":["Tiêu thụ","消耗量"],"ut.prev_reading":["Chỉ số trước","上次读数"],"ut.new_reading":["Chỉ số mới","本次读数"],"ut.multiplier":["Hệ số nhân","倍率"],"ut.use_period":["Tiêu thụ kỳ đo","本次用量"],"ut.measured_at":["Ngày giờ đọc","读数时间"],"ut.photo":["Ảnh chụp đồng hồ","表计照片"],"ut.note_ph":["Nhập ghi chú (nếu có)","输入备注（如有）"],"ut.send":["Gửi chỉ số","提交读数"],"ut.reading_use":["Chỉ số và tiêu thụ","读数及用量"],"ut.meter_code":["Mã đồng hồ","表号"],"ut.actual_interval":["Khoảng đọc thực tế","实际抄表区间"],"ut.baseline_note":["Lần đọc đầu là mốc gốc, chưa có tiêu thụ","首次读数为基准，暂无用量"],"ut.decreased_warn":["Chỉ số nhỏ hơn lần trước: sẽ lưu ở trạng thái Cần kiểm tra, không dùng để tính. Nếu đã thay/reset đồng hồ, ghi sự kiện","读数小于上次：将保存为“需核查”，不参与计算。如已换表/归零，请记录事件"],"ut.saved_offline":["Đã lưu chỉ số trên máy, gửi khi có mạng","读数已保存在本机，联网后发送"],"ut.saved":["Đã lưu chỉ số","读数已保存"],"ut.need_review_saved":["Đã lưu — chỉ số giảm, chờ kiểm tra","已保存——读数下降，待核查"],"ut.due_read":["Cần đọc","待抄表","amber"],"ut.due_until":["Đọc trong khoảng {A} – {B}","请在 {A} – {B} 内抄表"],"ut.read_missed":["Đã qua mốc chưa đọc","已过时点未抄表","red"],"ut.read_done":["Đã đọc mốc này","本时点已抄","green"],"ut.next_boundary":["Mốc kế tiếp","下一时点"],"ut.readings":["Lịch sử chỉ số","读数记录"],"ut.segments":["Giai đoạn đồng hồ","表计阶段"],"ut.events":["Sự kiện đồng hồ","表计事件"],"ut.event_type":["Loại sự kiện","事件类型"],"ut.event_at":["Thời điểm","发生时间"],"ut.closing_value":["Số chốt đồng hồ cũ","旧表结束读数"],"ut.closing_value_mult":["Chỉ số lúc đổi hệ số","变更倍率时读数"],"ut.opening_value":["Số mở đồng hồ mới","新表起始读数"],"ut.new_serial":["Serial mới","新序列号"],"ut.new_multiplier":["Hệ số mới","新倍率"],"ut.event_help":["Sự kiện chờ duyệt; duyệt xong mới tạo giai đoạn mới. Chỉ số ghi sau lúc sự kiện tự chuyển sang giai đoạn mới","事件待审批，批准后才生成新阶段。事件时间之后的读数自动归入新阶段"],"ut.event_pending":["Có sự kiện chờ duyệt","有待审批事件"],"ut.event_self":["Bạn đã lập sự kiện này nên không tự duyệt","您创建了此事件，不能自行审批"],"ut.opening_create":["Chỉ số ban đầu","初始读数"],"ut.opening_reading":["Chỉ số trên đồng hồ","表上读数"],"ut.opening_at":["Đọc lúc","读取时间"],"ut.opening_hint":["Bỏ trống: lần đọc đầu tiên là mốc gốc","留空：首次读数即为基准"],"ut.parent_meter":["Đồng hồ tổng","总表"],"ut.parent_hint":["Tổng hợp không cộng đồng hồ nhánh trùng với đồng hồ tổng","汇总时分表不与总表重复相加"],"ut.assigned":["Người đọc","抄表人"],"ut.position":["Vị trí đặt","安装位置"],"ut.cycle_value":["Mỗi (ngày)","每（天）"],"ut.anchor":["Ngày bắt đầu đếm","起算日期"],"ut.multiplier_event_hint":["Đã có chỉ số: đổi hệ số bằng sự kiện Đổi hệ số","已有读数：请通过“变更倍率”事件修改倍率"],"ut.edit_reading":["Sửa chỉ số","修改读数"],"ut.void_reading":["Hủy chỉ số","作废读数"],"ut.recheck":["Kiểm tra lại","重新核查"],"ut.edit_window":["Người đọc sửa được trong {N} giờ sau khi ghi","抄表人记录后 {N} 小时内可修改"],"ut.no_meters":["Chưa có đồng hồ","暂无计量表"],"ut.summary_offline":["Tổng hợp kỳ cần mạng; đang xem bản lúc {T}","期间汇总需联网；当前为 {T} 的数据"],"ut.await_opening":["chưa đọc số đầu kỳ · hạn {T}","尚未抄录期初读数 · 截止 {T}"],"ut.pv.title":["Kỳ đang xem {A} – {B}","当前查看期间 {A} – {B}"],"ut.pv.opening":["Số đầu kỳ","期初读数"],"ut.pv.closing":["Số cuối kỳ","期末读数"],"ut.pv.need":["Chưa đọc — cần một lần đọc từ {A} đến trước {B}","尚未抄表 — 需在 {A} 至 {B} 前抄表一次"],"ut.pv.missed":["Thiếu — không có lần đọc nào từ {A} đến trước {B}","缺失 — {A} 至 {B} 前无抄表记录"],"ut.pv.not_yet":["Kỳ chưa kết thúc — sẽ lấy lần đọc đầu tiên từ {A} đến trước {B}","本期未结束 — 将取 {A} 至 {B} 前的首次读数"],"ut.pv.last_before":["Lần đọc gần nhất trước kỳ","本期前最近一次读数"],"ut.pv.use":["Tiêu thụ trong kỳ","本期用量"],"ut.pv.baseline":["Đồng hồ bắt đầu đọc trong kỳ này nên chưa có số đầu kỳ (mốc gốc)","该表本期才开始抄表，无期初读数（基准）"],"ut.window_note":["Số chốt kỳ: lần đọc hợp lệ đầu tiên trong {W} giờ sau mốc 00:00","结算读数：00:00 时点后 {W} 小时内的首次有效读数"],"ut.prev_period":["Kỳ trước","上一期"],"ut.next_period":["Kỳ sau","下一期"],"ut.inactive":["Ngừng dùng","停用","grey"],"ut.cost":["Chi phí","费用"],"ut.cost_missing":["Chưa đủ căn cứ tính chi phí","计费依据不足"],"ut.stop_meter":["Ngừng dùng đồng hồ","停用计量表"],"ut.from":["Từ ngày","开始日期"],"ut.to":["Đến ngày","结束日期"],"ut.last_reading":["Lần đọc gần nhất","最近读数"],"ut.reader":["Người đọc","抄表人"],"ut.reason_edit":["Lý do sửa/hủy","修改/作废原因"],"ut.offline_reading":["Không có mạng: chỉ số lưu trên máy và tự gửi khi có mạng","无网络：读数保存在本机，联网后自动发送"],"ut.qr_open_read":["Quét tem đồng hồ mở thẳng màn nhập chỉ số","扫描表计标签直接打开录入读数"],"tariff.utility":["Loại","类型"],"tariff.location":["Khu vực áp dụng","适用区域"],"tariff.all_plant":["Toàn nhà máy","全厂"],"tariff.from":["Hiệu lực từ","生效日期"],"tariff.to":["Hiệu lực đến","失效日期"],"tariff.price":["Đơn giá","单价"],"tariff.tax":["Thuế (%)","税率（%）"],"tariff.currency":["Tiền tệ","币种"],"tariff.pricing":["Cách tính","计价方式"],"tariff.name":["Tên biểu giá","价格名称"],"tariff.help":["Biểu giá đã duyệt không sửa; đổi giá thì thêm biểu giá mới từ ngày hiệu lực mới (biểu giá cũ tự đóng)","已批准价格不可修改；调价请从新生效日期新增价格（旧价格自动截止）"],"tariff.self":["Bạn đã lập/sửa biểu giá này nên không tự duyệt","您创建/修改了此价格，不能自行审批"],"tariff.none":["Chưa có biểu giá","暂无价格"],"panel_type.SOURCE_GRID":["Điểm nhận lưới","电网进线"],"panel_type.SOURCE_TRANSFORMER":["Máy biến áp (MBA)","变压器"],"panel_type.SOURCE_GENERATOR":["Máy phát","发电机"],"panel_type.MAIN_SWITCHBOARD":["Tủ tổng (MSB)","总配电柜"],"panel_type.DISTRIBUTION_BOARD":["Tủ phân phối","分配电柜"],"panel_type.CONTROL_PANEL":["Tủ điều khiển/MCC","控制柜"],"circuit_status.IN_USE":["Đang sử dụng","使用中","green"],"circuit_status.STANDBY":["Dự phòng","备用","grey"],"circuit_status.OUT_OF_SERVICE":["Ngừng sử dụng","停用","red"],"supply_role.PRIMARY":["Nguồn chính","主供电"],"supply_role.BACKUP":["Nguồn dự phòng","备用电源"],"trace_status.OK":["Tới nguồn","已到电源","green"],"trace_status.ROOT_NOT_SOURCE":["Đường cấp chưa tới nguồn","供电路径未到电源","amber"],"trace_status.CYCLE_DETECTED":["Phát hiện vòng lặp","发现循环","red"],"trace_status.DEPTH_LIMIT":["Quá 50 nút","超过50个节点","red"],"drawing_status.DRAFT":["Chờ duyệt","待审批","amber"],"drawing_status.APPROVED":["Phiên bản đã duyệt","已审核版本","green"],"drawing_status.SUPERSEDED":["Bản cũ","旧版本","grey"],"drawing_status.REJECTED":["Bị từ chối","已驳回","red"],"ci.search_ph":["Tìm tủ, lộ hoặc thiết bị…","搜索配电柜、回路或设备…"],"ci.list_title":["Danh sách tủ và lộ điện","配电柜和回路列表"],"ci.total_circuits":["Tổng {N} lộ","共 {N} 回路"],"ci.panel_list":["Danh sách tủ điện","配电柜列表"],"ci.total_panels":["Tổng {N} tủ","共 {N} 个配电柜"],"ci.panel":["Tủ điện","配电柜"],"ci.circuit":["Lộ điện","回路"],"ci.panel_detail":["Chi tiết tủ điện","配电柜详情"],"ci.circuit_detail":["Chi tiết lộ điện","回路详情"],"ci.trace":["Đường cấp điện","供电路径"],"ci.add_circuit":["Thêm lộ","新增回路"],"ci.add_panel":["Thêm tủ","新增配电柜"],"ci.edit_panel":["Sửa tủ","编辑配电柜"],"ci.edit_circuit":["Sửa lộ","编辑回路"],"ci.add_load":["Thêm phụ tải","新增负载"],"ci.edit_load":["Sửa phụ tải","编辑负载"],"ci.remove_load":["Gỡ phụ tải","移除负载"],"ci.source_panel":["Tủ nguồn","源配电柜"],"ci.parent_panel":["Tủ cha","所属配电柜"],"ci.load_equipment":["Thiết bị phụ tải","负载设备"],"ci.loads":["Phụ tải","负载"],"ci.upstream":["Lộ cấp trên","上级回路"],"ci.upstream_none":["— Không (cấp từ tủ cha) —","— 无（由所属配电柜供电）—"],"ci.supply_role":["Vai trò nguồn","供电角色"],"ci.voltage":["Điện áp (V)","电压（V）"],"ci.phases":["Số pha","相数"],"ci.phase_n":["{N} pha","{N} 相"],"ci.breaker":["Aptomat","断路器"],"ci.breaker_model":["Model aptomat","断路器型号"],"ci.breaker_rating":["Dòng định mức aptomat (A)","断路器额定电流（A）"],"ci.protection":["Chỉnh định bảo vệ","保护整定"],"ci.cable":["Cáp cấp","供电电缆"],"ci.cable_type":["Loại cáp","电缆类型"],"ci.cable_section":["Tiết diện (mm², vd 4×6)","截面（mm²，如 4×6）"],"ci.length":["Chiều dài (m)","长度（m）"],"ci.route":["Tuyến cáp","电缆路由"],"ci.protection_col":["Bảo vệ","保护"],"ci.cable_col":["Cáp","电缆"],"ci.circuit_code":["Mã lộ","回路编号"],"ci.panel_code":["Mã tủ","配电柜编号"],"ci.panel_type":["Loại tủ","配电柜类型"],"ci.equipment_link":["Hồ sơ thiết bị","设备档案"],"ci.circuits_link":["Lộ điện","电路"],"ci.equipment_of_panel":["Thiết bị của tủ","配电柜对应设备"],"ci.equipment_none":["— Không nối thiết bị —","— 不关联设备 —"],"ci.panel_eq_hint":["Tủ nối thiết bị: bảo trì, sửa chữa, kiểm định, tài liệu ghi trên hồ sơ thiết bị đó; tem dán tủ dùng QR thiết bị","配电柜关联设备：保养、维修、检验、文件记录在该设备档案；柜体标签使用设备二维码"],"ci.supply_voltage":["Điện áp nguồn (V)","供电电压（V）"],"ci.rated_current":["Dòng định mức (A)","额定电流（A）"],"ci.load_kind":["Phụ tải là","负载类型"],"ci.load_eq":["Thiết bị","设备"],"ci.load_panel":["Tủ nhận nguồn","受电配电柜"],"ci.rated_kw":["Công suất điện phụ tải (kW)","负载电功率（kW）"],"ci.verified":["Đã xác minh","已核实","green"],"ci.unverified":["Chưa xác minh","未核实","amber"],"ci.verify":["Xác minh","核实"],"ci.verify_help":["Xác minh dữ liệu hồ sơ (không phải xác nhận an toàn hay đã cô lập điện)","核实档案数据（不代表安全确认或已电气隔离）"],"ci.verify_self":["Bạn sửa lần cuối nên không tự xác minh","您最后修改了此记录，不能自行核实"],"ci.not_isolation":["Tra cứu không xác nhận đã cô lập điện","查询不代表已完成电气隔离"],"ci.drawings":["Bản vẽ","图纸"],"ci.drawing_upload":["Tải bản vẽ mới","上传新图纸"],"ci.drawing_link":["Thêm liên kết bản vẽ","添加图纸链接"],"ci.open_drawing":["Mở bản vẽ","打开图纸"],"ci.export_profile":["Xuất hồ sơ","导出资料"],"ci.view_trace":["Xem đường cấp","查看供电路径"],"ci.related_docs":["Tài liệu liên quan","相关文件"],"ci.version_n":["Phiên bản {N}","版本 {N}"],"ci.drawing_self":["Bạn tải bản vẽ này lên nên không tự duyệt","您上传了此图纸，不能自行审批"],"ci.drawing_note":["Bản vẽ mới chờ duyệt; duyệt xong bản cũ chuyển Bản cũ","新图纸待审批；批准后旧图纸转为旧版本"],"ci.trace_role":["Lọc nguồn","电源筛选"],"ci.node.source":["Nguồn","电源"],"ci.node.panel":["Tủ","配电柜"],"ci.node.circuit":["Lộ","回路"],"ci.node.load":["Phụ tải","负载"],"ci.no_data":["Chưa có tủ, lộ","暂无配电柜、回路"],"ci.no_loads":["Chưa có phụ tải","暂无负载"],"ci.no_paths":["Chưa có đường cấp","暂无供电路径"],"ci.work_of_panel":["Phiếu của thiết bị nối tủ","关联设备的工单"],"ci.backup_tag":["Dự phòng","备用"],"ci.via_panel":["qua tủ","经配电柜"],"ci.loop_hint":["Không lưu được: tạo vòng cấp điện","无法保存：形成供电循环"],"qr.entity.METER":["Đồng hồ","计量表"],"qr.entity.PANEL":["Tủ điện","配电柜"],"qr.entity.CIRCUIT":["Lộ điện","回路"],"qr.entity.REPORT_RUN":["Báo cáo đã lưu","已保存报表"],"action.reading.create":["Ghi chỉ số","录入读数"],"excel.tpl.meters":["Đồng hồ và chỉ số","计量表与读数"],"excel.tpl.utility_tariffs":["Biểu giá điện nước","水电价格"],"excel.tpl.circuits":["Tủ, lộ, phụ tải, bản vẽ","配电柜、回路、负载、图纸"],"home.meters_due":["{N} cần đọc","{N} 待抄表"],"cal.item_plan":["Kế hoạch BT","保养计划"],"cal.done":["Đã xong","已完成"],"cal.more":["+{N} việc","+{N}项"],"cal.day_title":["Việc ngày {D}","{D} 事项"],"cal.all_month":["Cả tháng","全月"],"cal.month_list":["Việc trong tháng","本月事项"],"cal.today":["Hôm nay","今天"],"cal.month_title":["Tháng {M}/{Y}","{Y}年{M}月"],"cal.month_count":["{N} việc trong tháng","本月 {N} 项"],"cal.over_count":["{N} quá hạn","{N} 项逾期"],"cal.empty_month":["Tháng này không có việc nào đến hạn","本月无到期事项"],"cal.no_items_day":["Ngày này không có việc","当天无事项"],"cal.no_items_filter":["Không có việc theo bộ lọc này","此筛选下无事项"],"home.circuits_n":["{N} lộ","{N} 回路"],"home.reports_n":["{N} mẫu","{N} 个模板"],"hl.days_left":["Còn {N} ngày","剩余 {N} 天"],"hl.days_over":["Quá {N} ngày","逾期 {N} 天"],"hl.all_clear":["Không có việc quá hạn hay sắp tới hạn","没有逾期或即将到期的事项"],"hl.week_empty":["Tuần này chưa có việc nào","本周暂无事项"],"hl.agenda":["Việc cần làm","待办事项"],"hl.later":["Sắp tới hạn sau tuần này","本周之后即将到期"],"hl.tomorrow":["Ngày mai","明天"],"hl.this_week":["Việc tuần này","本周事项"],"home.item_reading":["Chỉ số","抄表"],"btn.export_pdf":["Xuất PDF","导出PDF"],"chart.table_view":["Bảng số liệu","数据表"],"ci.archive_loads":["Phụ tải của lộ cũng được gỡ","该回路的负载也将移除"],"ci.feeders":["Lộ cấp vào tủ","进线回路"],"ci.is_source":["Tủ thuộc nhóm Nguồn, không có lộ cấp vào","电源类配电柜，无进线回路"],"ci.load_eq_hint":["Thiết bị đã nối với một tủ không làm phụ tải trực tiếp: chọn tủ đó ở mục Tủ nhận nguồn","已关联配电柜的设备不能直接作为负载：请在“受电配电柜”中选择该配电柜"],"ci.location_hint":["Tủ nối thiết bị thì khu vực lấy theo thiết bị","关联设备时区域以设备为准"],"ci.outgoing":["Lộ ra của tủ","出线回路"],"ci.path_n":["Đường {N}","路径 {N}"],"ci.version":["Phiên bản","版本"],"field.created_at":["Tạo lúc","创建时间"],"field.updated_at":["Sửa lần cuối","最后修改"],"rpt.active":["Đang dùng","使用中","green"],"rpt.inactive":["Ngừng dùng","停用","grey"],"rpt.screen_first":["Màn hình hiện {N} dòng đầu; tệp Excel có đủ các dòng","屏幕仅显示前 {N} 行；Excel 文件包含全部行"],"ut.active":["Đang dùng","使用中"],"ut.chart_hollow":["Cột rỗng: kỳ thiếu số đo hoặc chưa kết thúc","空心柱：读数缺失或本期未结束"],"ut.code_hint":["Để trống: máy chủ tự cấp mã","留空：系统自动分配编号"],"ut.draft_saved":["Đã lưu nháp trên máy","草稿已保存在本机"],"ut.duplicate_time":["Đã có chỉ số cùng lúc đọc này","该读数时间已有读数"],"ut.event_saved":["Đã ghi sự kiện, chờ duyệt","事件已记录，待审批"],"ut.local_history":["Không có mạng: lịch sử chỉ số 45 ngày gần đây trên máy","无网络：显示本机近 45 天读数"],"ut.missing_list":["Đồng hồ thiếu số đo","缺少读数的计量表"],"ut.pick_meter":["Chọn đồng hồ để nhập chỉ số (hoặc quét tem QR trên đồng hồ)","选择计量表录入读数（或扫描表上二维码）"],"ut.prev_total":["Kỳ trước: {V}","上一期：{V}"],"ut.saved_use":["Đã lưu chỉ số — tiêu thụ {V}","读数已保存——用量 {V}"],"ut.search_ph":["Tìm mã, tên đồng hồ, serial","搜索表号、名称、序列号"],"ut.showing":["Hiển thị {A}–{B} / {N}","显示第 {A}–{B} 条，共 {N} 条"],"ut_retired.title":["Điện nước không còn dùng trong M&E","水电功能已不在 M&E 中使用"],"ut_retired.hint":["Đồng hồ và chỉ số điện nước nay quản lý ở app Checksheet.","水电表及读数现改在点检表应用中管理。"],"ut_retired.draft":["Không còn dùng: điện nước đã gỡ khỏi M&E, có thể xóa nháp này.","已不再使用：水电功能已从 M&E 移除，可删除此草稿。"],"ut.summary_offline_period":["Tổng hợp kỳ cần mạng; đang xem bản lúc {T} (kỳ {A} – {B})","期间汇总需联网；当前为 {T} 的数据（{A} – {B}）"],"ut.take_photo":["Chụp ảnh","拍照"],"ut.type_fixed":["Loại đồng hồ không đổi sau khi thêm","新增后不可更改表计类型"],"chart.no_data":["Dấu tròn: kỳ chưa đủ số liệu để tính","圆点：该期数据不足，无法计算"],"ut.no_valid":["Chưa đủ số liệu để tính","数据不足，无法计算"],"ut.loading":["Đang lấy số liệu kỳ từ máy chủ…","正在从服务器获取本期数据…"],"ci.no_circuits_hint":["Chưa có lộ điện. Tủ đã lưu xem ở nút Tủ điện (bên phải); mở tủ rồi bấm Thêm lộ","暂无回路。已保存的配电柜请点右侧“配电柜”查看；打开配电柜后点“新增回路”"],"tab.year":["Kế hoạch năm","年度计划"],"yr.title":["Kế hoạch bảo trì năm {Y}","{Y}年度维护计划"],"yr.open_all":["Mở hết","全部展开"],"yr.close_all":["Thu gọn hết","全部收起"],"yr.export":["Xuất Excel","导出Excel"],"yr.export_failed":["Không tạo được tệp Excel, thử lại","无法生成Excel文件，请重试"],"yr.note":["Tính từ kế hoạch bảo trì, kiểm định và dịch vụ hợp đồng trên máy; tháng đã qua so với phiếu thực tế. Kế hoạch theo giờ chạy chỉ là ước tính từ tốc độ chạy 90 ngày gần nhất.","根据本机的维护计划、检验和合同服务计算；已过月份与实际工单对比。按运行小时的计划仅按近90天运行速度估算。"],"yr.legend":["Chú giải","图例"],"yr.st.planned":["Dự kiến","计划"],"yr.st.done":["Xong đúng hạn","按期完成"],"yr.st.late":["Xong trễ hạn","延期完成"],"yr.st.open":["Đang làm","进行中"],"yr.st.overdue":["Quá hạn, phiếu chưa xong","逾期，工单未完成"],"yr.st.missed":["Quá hạn, chưa làm","逾期未做"],"yr.st.cancelled":["Đã huỷ","已取消"],"yr.est":["Ước tính theo giờ chạy","按运行小时估算"],"yr.extra":["Phiếu ngoài lịch","计划外工单"],"yr.kpi.planned":["Dự kiến cả năm","全年计划"],"yr.kpi.due":["Đã tới hạn","已到期"],"yr.kpi.done":["Hoàn thành","完成率"],"yr.kpi.on_time":["Đúng hạn","按期率"],"yr.kpi.missed":["Quá hạn / bỏ sót","逾期/漏做"],"yr.kpi.est":["Ước tính","估算"],"yr.kpi.extra":["Ngoài lịch","计划外"],"yr.machines":["{N} máy","{N}台"],"yr.uncategorized":["Chưa phân loại","未分类"],"yr.hours_per_day":["giờ/ngày","小时/天"],"yr.hours_no_data":["chưa đủ số giờ chạy để ước tính","运行小时数据不足，无法估算"],"yr.plan_stopped":["đã ngừng","已停用"],"yr.col.category":["Loại thiết bị","设备类别"],"yr.col.equipment":["Thiết bị","设备"],"yr.col.cat_eq":["Loại thiết bị / Thiết bị","设备类别 / 设备"],"yr.col.work":["Công việc","工作内容"],"yr.col.cycle":["Mã · chu kỳ","编号·周期"],"yr.col.year_sum":["Cả năm","全年"],"yr.col.planned":["Số lần dự kiến","计划次数"],"yr.col.done":["% hoàn thành","完成率"],"yr.col.on_time":["% đúng hạn","按期率"],"yr.row.done_pct":["% hoàn thành","完成率"],"yr.row.on_time_pct":["% đúng hạn","按期率"],"yr.empty":["Năm {Y} chưa có kế hoạch bảo trì, kiểm định hay dịch vụ hợp đồng nào","{Y}年暂无维护计划、检验或合同服务"],"ap.year":["Năm","年度"],"ap.revision":["Lần ban hành","版次"],"ap.number":["Số kế hoạch","计划编号"],"ap.form_code":["Mã biểu mẫu","表单编号"],"ap.change_reason":["Lý do điều chỉnh","调整原因"],"ap.date":["Ngày","日期"],"ap.total":["Tổng cộng","合计"],"ap.machines":["Số máy","设备数"],"ap.summary":["Tổng hợp theo loại thiết bị","按设备类别汇总"],"ap.not_approved":["BẢN CHƯA DUYỆT — không dùng làm kế hoạch chính thức","未审批版本——不作为正式计划"],"ap.pdf_legend":["● bảo trì · ◆ kiểm định · ■ dịch vụ nhà thầu · ◌ ước tính theo giờ chạy (không tính vào số lần); số cạnh ký hiệu = ngày trong tháng; ×n = n lần trong tháng. Dòng loại thiết bị: số việc mỗi tháng.","● 保养 · ◆ 检验 · ■ 承包商服务 · ◌ 按运行小时估算（不计入次数）；符号旁数字=当月日期；×n=当月n次。设备类别行：每月工作数。"],"ap.status.DRAFT":["Nháp","草稿"],"ap.status.SUBMITTED":["Chờ duyệt","待审批"],"ap.status.APPROVED":["Đã duyệt","已审批"],"ap.status.RETURNED":["Bị trả lại","已退回"],"ap.status.SUPERSEDED":["Đã được thay","已被替代"],"ap.status.CANCELLED":["Đã hủy","已取消"],"pg.new":["Kế hoạch cho cả loại","按类别批量建计划"],"pg.title":["Nhóm kế hoạch","计划组"],"pg.category":["Loại thiết bị","设备类别"],"pg.machines":["Máy trong loại","该类别设备"],"pg.select_all":["Chọn hết","全选"],"pg.select_none":["Bỏ chọn hết","全不选"],"pg.selected_n":["Đã chọn {N}/{T} máy","已选{N}/{T}台"],"pg.has_plans":["đang có {N} kế hoạch","已有{N}个计划"],"pg.no_machines":["Loại này chưa có máy nào","该类别暂无设备"],"pg.start_date":["Ngày bắt đầu (máy đầu tiên)","开始日期（第一台）"],"pg.spread_days":["Rải lịch: các máy cách nhau (ngày)","错开排期：设备间隔（天）"],"pg.spread_hint":["0 = cùng ngày; ví dụ 2 → máy 1 ngày 01, máy 2 ngày 03, máy 3 ngày 05…","0=同一天；例如2→第1台1日、第2台3日、第3台5日…"],"pg.hours_hint":["Mốc giờ chạy mặc định = giờ chạy mới nhất + chu kỳ. Máy chưa ghi giờ chạy: nhập mốc ở dòng của máy đó","默认运行小时节点=最新运行小时+周期。未记录运行小时的设备：请在该设备行填写节点"],"pg.target_ph":["Mốc giờ chạy","运行小时节点"],"pg.no_reading":["chưa ghi giờ chạy","未记录运行小时"],"pg.create_n":["Tạo {N} kế hoạch","创建{N}个计划"],"pg.created":["Đã tạo {N} kế hoạch","已创建{N}个计划"],"pg.wo_generated":["{N} phiếu bảo trì đã sinh vì sắp tới hạn","已生成{N}张即将到期的保养工单"],"pg.need_machine":["Chọn ít nhất một máy","请至少选择一台设备"],"pg.need_target":["Nhập mốc giờ chạy cho máy chưa ghi giờ chạy","请为未记录运行小时的设备填写节点"],"pg.form_help":["Mỗi máy được chọn có một kế hoạch riêng (phiếu, mã QR, lịch sử theo máy), chung một nhóm để sau này sửa cả nhóm một lần.","每台所选设备各有独立计划（工单、二维码、记录按设备），同属一个计划组，以后可整组一次修改。"],"pg.group_of":["Thuộc nhóm kế hoạch {N} máy","属于{N}台设备的计划组"],"pg.open_group":["Mở nhóm","打开计划组"],"pg.members":["Các máy trong nhóm","组内设备"],"pg.active_n":["{N} đang chạy","{N}个运行中"],"pg.edit_group":["Sửa cả nhóm","整组修改"],"pg.edit_hint":["Chỉ các ô bạn đổi được áp cho các máy đang tick ở danh sách bên dưới; ngày mốc và kiểu chu kỳ của từng máy giữ nguyên. Muốn sửa riêng một máy: mở kế hoạch của máy đó → Sửa.","仅将您修改的项目应用到下方已勾选的设备；各设备的基准日期和周期类型保持不变。如需单独修改某台设备：打开该设备的计划→修改。"],"pg.apply_n":["Áp cho {N} máy","应用到{N}台"],"pg.no_change":["Chưa đổi ô nào","未修改任何项目"],"pg.updated":["Đã sửa {N} kế hoạch","已修改{N}个计划"],"pg.stop_all":["Ngừng các máy đang chọn","停用所选设备的计划"],"pg.resume_all":["Chạy lại các máy đang chọn","恢复所选设备的计划"],"pg.add_title":["Máy cùng loại chưa có trong nhóm","同类别未入组的设备"],"pg.add_btn":["Thêm {N} máy vào nhóm","将{N}台加入计划组"],"pg.added":["Đã thêm {N} máy vào nhóm","已将{N}台加入计划组"],"pg.missing_plans":["{N} máy chưa có kế hoạch bảo trì","{N}台设备尚无保养计划"],"pg.make_for_cat":["Lập kế hoạch cho loại này","为该类别建计划"],"ap.box_title":["Kế hoạch năm {Y} — bản chốt và duyệt","{Y}年度计划——定稿与审批"],"ap.none":["Chưa chốt: bảng dưới là lịch tính từ các kế hoạch hiện có","尚未定稿：下表为按现有计划计算的日程"],"ap.new":["Chốt kế hoạch năm {Y}","定稿{Y}年度计划"],"ap.new_rev":["Lập lần điều chỉnh {R}","编制第{R}版调整"],"ap.resave":["Cập nhật theo lịch hiện tại","按当前日程更新"],"ap.submit":["Gửi duyệt","提交审批"],"ap.approve":["Duyệt kế hoạch","审批通过"],"ap.return":["Trả lại","退回"],"ap.cancel":["Hủy bản này","取消此版"],"ap.pdf":["Xuất PDF","导出PDF"],"ap.rev_n":["Lần {R}","第{R}版"],"ap.prepared":["Lập","编制"],"ap.submitted":["Gửi duyệt","提交"],"ap.approved_by":["Duyệt","审批"],"ap.count":["{N} lần dự kiến · {R} dòng","计划{N}次 · {R}行"],"ap.returned":["Lý do trả lại","退回原因"],"ap.self_wait":["Bạn đã lập hoặc gửi bản này nên không tự duyệt — cần một Trưởng bộ phận/Quản trị khác duyệt","您编制或提交了此版，不能自行审批——需由其他部门主管/管理员审批"],"ap.wait":["Đang chờ Trưởng bộ phận/Quản trị duyệt","等待部门主管/管理员审批"],"ap.base_title":["So với bản đã duyệt {C}","对比已审批版本{C}"],"ap.live_title":["Theo lịch hiện tại","按当前日程"],"ap.kpi.base":["Kế hoạch (bản duyệt)","计划（审批版）"],"ap.kpi.added":["Lịch thêm sau khi duyệt","审批后新增日程"],"ap.kpi.extra":["Làm ngoài kế hoạch","计划外执行"],"ap.base_loading":["Đang tải bản đã duyệt…","正在加载已审批版本…"],"ap.base_offline":["Cần mạng để tải bản đã duyệt (chỉ lần đầu)","首次加载已审批版本需要网络"],"ap.saved":["Đã lưu bản chốt (nháp)","已保存定稿（草稿）"],"ap.submitted_ok":["Đã gửi duyệt","已提交审批"],"ap.approved_ok":["Đã duyệt {C}","已审批 {C}"],"ap.returned_ok":["Đã trả lại cho người lập","已退回编制人"],"ap.cancelled_ok":["Đã hủy bản này","已取消此版"],"ap.reason_change":["Lý do điều chỉnh (bắt buộc từ lần 02)","调整原因（第02版起必填）"],"ap.return_reason":["Lý do trả lại","退回原因"],"ap.cancel_reason":["Lý do hủy","取消原因"],"ap.empty":["Năm này chưa có việc nào để chốt","该年度没有可定稿的工作"],"ap.help_title":["Cách chốt và duyệt","定稿与审批说明"],"ap.help":["1) Chốt: lưu lịch đang thấy thành bản nháp (bấm lại để cập nhật). 2) Gửi duyệt. 3) Trưởng bộ phận/Quản trị khác người lập bấm Duyệt (nhập PIN) hoặc Trả lại kèm lý do. Đã duyệt: có mã KHN-năm-lần, PDF có khối ký; % thực hiện tính theo bản đã duyệt. Muốn thay đổi giữa năm: Lập lần điều chỉnh (ghi lý do), duyệt xong bản cũ thành \"đã được thay\".","1）定稿：将当前日程保存为草稿（可再次点击更新）。2）提交审批。3）由编制人以外的部门主管/管理员点“审批通过”（输入PIN）或填写原因“退回”。审批后：编号KHN-年度-版次，PDF含签名栏；完成率按审批版计算。年中如需变更：编制调整版（填写原因），审批后旧版变为“已被替代”。"],"ap.missing_title":["Máy chưa có kế hoạch bảo trì","尚无保养计划的设备"],"ap.exec_title":["Tình hình thực hiện","执行情况"],"ap.exec_live":["Chưa có bản duyệt: tính theo lịch hiện tại","尚无审批版：按当前日程计算"],"ap.exec_period":["Kỳ","期间"],"ap.exec_done":["Đã xong","已完成"],"ap.exec_on_time":["Xong đúng hạn","按期完成"],"ap.quarter":["Quý {Q}","第{Q}季度"],"ap.exec_note":["Đã tới hạn = hạn đã qua hoặc đã làm xong; % chỉ tính lần đã tới hạn (chưa có thì để trống). Ước tính theo giờ chạy không tính.","已到期=已过期限或已完成；百分比只按已到期次数计算（无则留空）。按运行小时的估算不计入。"],"wk.pending.annual":["Kế hoạch năm chờ duyệt","年度计划待审批"],"wk.pending.annual_returned":["Kế hoạch năm bị trả lại","年度计划被退回"],"wk.pending.annual_todo":["Lập kế hoạch bảo trì năm sau","编制下一年度保养计划"],"ap.overview":["Tổng quan năm","年度总览"],"ap.col.work_cycle":["Công việc · mã · chu kỳ","工作内容·编号·周期"],"ap.month_doc_title":["Việc bảo trì tháng {M}/{Y}","{Y}年{M}月保养工作"],"ap.month_title":["Tháng {M}/{Y}","{Y}年{M}月"],"ap.month_count":["{N} việc","{N}项"],"ap.no_work_month":["Tháng này không có việc theo kế hoạch","本月无计划工作"],"ap.more_steps":["+{N} bước nữa (xem trên phiếu)","另有{N}步（见工单）"],"ap.minutes":["{N} phút","{N}分钟"],"ap.col.content":["Nội dung chính","主要内容"],"ap.col.time":["Thời gian","用时"],"ap.col.sign":["Đã làm / Ký","完成/签名"],"ap.month_note":["Nội dung chính lấy từ mẫu checklist của kế hoạch; khi làm, ghi kết quả trên phiếu bảo trì trong app. ≈ = ngày ước tính theo giờ chạy.","主要内容取自计划的检查表模板；执行时请在应用的保养工单中记录结果。≈=按运行小时估算的日期。"],"ap.pdf_choose":["In kế hoạch năm","打印年度计划"],"ap.pdf_all":["Cả năm: tổng quan + việc từng tháng","全年：总览+每月工作"],"ap.pdf_overview":["Chỉ tổng quan năm (1–2 trang)","仅年度总览（1–2页）"],"ap.pdf_month":["Một tháng (để giao việc)","单月（用于派工）"],"ap.pdf_make":["Tạo PDF","生成PDF"],"ap.month_view":["Xem việc từng tháng","查看每月工作"],"ap.month_list_title":["Việc tháng {M}/{Y}","{Y}年{M}月工作"],"ap.close":["Đóng","关闭"],"ap.same_above":["Như dòng trên","同上"],"ap.col.who":["Người làm","执行人"],"rpt.RPT_CONTRACT_SERVICES":["Nhật ký dịch vụ nhà thầu","承包商服务记录"],"rpt_dataset.CONTRACT_SERVICES":["Dịch vụ nhà thầu","承包商服务"],"rec.downtime":["Dừng máy (từ → đến)","停机（起 → 止）"],"rec.col.limit":["Giới hạn","限值"],"rec.materials":["Vật tư – phụ tùng sử dụng","使用的物料与备件"],"rec.no_materials":["Chưa ghi vật tư","未记录物料"],"rec.col.used":["Thực dùng","实际用量"],"rec.col.scrap":["Hỏng/hao hụt","损耗"],"rec.parts_changed":["Thay, lắp, tháo linh kiện","配件更换、安装、拆除"],"rec.col.time":["Thời điểm","时间"],"rec.col.part":["Linh kiện","配件"],"rec.col.qty":["Số lượng","数量"],"rec.sign.worker":["Người thực hiện","执行人"],"rec.sign.acceptor":["Người nghiệm thu","验收人"],"rec.sign.production":["Sản xuất xác nhận","生产确认"],"rec.sign.repairer":["Người sửa chữa","维修人"],"rec.dur.downtime":["Thời gian dừng máy","停机时长"],"rec.dur.response":["Từ báo đến bắt đầu sửa","报修至开始维修"],"rec.dur.repair":["Thời gian sửa","维修时长"],"rec.inspections":["Kiểm định – hiệu chuẩn","检验与校准"],"rec.col.interval":["Chu kỳ (tháng)","周期（月）"],"rec.col.days_left":["Còn (ngày)","剩余天数"],"rec.parts_installed":["Linh kiện gắn máy","设备配件"],"rec.kind.pm":["Bảo trì định kỳ","定期保养"],"rec.kind.wo":["Bảo trì ngoài kế hoạch","计划外保养"],"rec.kind.repair":["Sửa chữa","维修"],"rec.kind.inspection":["Kiểm định","检验"],"rec.kind.service":["Dịch vụ nhà thầu","承包商服务"],"rec.kind.part":["Thay linh kiện","更换配件"],"rec.part_a":["A. Thông tin chung","A. 基本信息"],"rec.history":["B. Lịch sử bảo trì, sửa chữa, kiểm định, thay linh kiện","B. 保养、维修、检验、配件更换记录"],"rec.no_history":["Chưa có lần can thiệp nào","暂无记录"],"rec.col.kind":["Loại","类型"],"rec.col.ref":["Số phiếu","单号"],"rec.col.work":["Nội dung công việc","工作内容"],"rec.col.parts":["Phụ tùng thay","更换备件"],"rec.col.down_h":["Dừng máy (h)","停机（h）"],"rec.col.run_h":["Giờ chạy (h)","运行小时（h）"],"rec.col.doer":["Người thực hiện","执行人"],"rec.col.confirmer":["Người xác nhận","确认人"],"rec.history_truncated":["Chỉ in {N} lần gần nhất trong tổng {T} lần; xem đủ trên app","仅打印最近{N}次（共{T}次）；完整记录请在应用中查看"],"rec.history_note":["Lịch sử gồm phiếu bảo trì, sửa chữa đã hoàn thành, kiểm định đã duyệt, dịch vụ nhà thầu đã thực hiện và thay linh kiện ghi trong app.","记录包括应用中已完成的保养单和维修单、已审核的检验、已执行的承包商服务及配件更换。"],"rec.tile.pm":["Số lần bảo trì","保养次数"],"rec.tile.last_pm":["Bảo trì gần nhất","最近一次保养"],"rec.tile.repairs":["Số lần sửa chữa","维修次数"],"rec.tile.downtime":["Tổng giờ dừng máy do sửa chữa","维修停机总时长"],"ap.col.parts":["Phụ tùng – vật tư chuẩn bị","备件与物料准备"],"ap.col.downtime":["Dừng máy (từ–đến)","停机（起–止）"],"ap.col.wo_sign":["Số phiếu – Đã làm / Ký","工单号–完成/签名"],"ap.col.prod_confirm":["SX xác nhận","生产确认"],"ap.col.moved":["Dời sang ngày, lý do","改期至、原因"],"ap.month_note_wo":["Khi phiếu bảo trì đã sinh: phụ tùng lấy từ đề nghị vật tư của phiếu, giờ dừng máy và ngày xong lấy từ phiếu, phiếu đổi hạn ghi \"→ ngày mới\" (lý do ghi tay). Ô trống, ☐: ghi tay khi thống nhất lịch với sản xuất.","已生成保养工单时：备件取自工单的物料申请，停机时间和完成日期取自工单，改期的工单显示“→ 新日期”（原因手写）。空白、☐：与生产协调时手写。"],"admin.form_codes":["Mã biểu mẫu trên PDF","PDF表单编号"],"fc.help":["Mã biểu mẫu ISO (vd BM-CĐ-03-03) in ở đầu và chân trang PDF, bản xem trước và Excel báo cáo. Để trống thì không in. Mỗi loại PDF một mã.","ISO表单编号（如 BM-CĐ-03-03）打印在PDF页眉页脚、报表预览和Excel中。留空则不打印。每类PDF一个编号。"],"fc.server_old":["Máy chủ chưa cập nhật bản có mã biểu mẫu theo loại PDF: dán Code.gs mới rồi Triển khai phiên bản mới.","服务器尚未更新到支持按PDF类型设置表单编号的版本：请粘贴新的Code.gs并部署新版本。"],"fc.col.kind":["Loại PDF","PDF类型"],"fc.annual_plan":["Kế hoạch bảo trì năm (cả năm, tổng quan)","年度保养计划（全年、总览）"],"fc.annual_month":["Lịch bảo trì tháng (PDF một tháng)","月度保养计划（单月PDF）"],"fc.work_order":["Phiếu bảo trì","保养工单"],"fc.repair":["Phiếu sửa chữa","维修单"],"fc.equipment":["Lý lịch thiết bị","设备履历"],"arc.title":["Lưu trữ theo năm","按年归档"],"arc.intro":["Chuyển dữ liệu phát sinh hằng ngày của năm đã kết thúc sang một tệp lưu trữ trên Drive để app không chậm dần theo thời gian. Dữ liệu được chép sang tệp lưu trữ trước, rồi mới xóa khỏi bảng chính.","将已结束年份的日常数据转移到云端硬盘上的归档文件，避免应用随时间变慢。先复制到归档文件，再从主表中删除。"],"arc.moves":["Chuyển sang tệp lưu trữ","转入归档文件"],"arc.m2":["Nhật ký thao tác, thao tác đã xong","操作日志、已完成的操作"],"arc.m3":["Dòng dữ liệu tạm của các lô nhập Excel đã xong","已完成的Excel导入批次的临时数据行"],"arc.keeps":["Giữ nguyên trong app","保留在应用中"],"arc.k1":["Thiết bị, tủ/lộ điện, tem QR, danh mục","设备、配电柜/回路、二维码标签、目录"],"arc.k2":["Kế hoạch, checklist, hợp đồng, kiểm định","计划、检查表、合同、检验"],"arc.k3":["Phiếu bảo trì, sửa chữa (lý lịch thiết bị), báo cáo đã lưu","保养、维修工单（设备履历）、已保存的报表"],"arc.when":["Lưu trữ được năm đã kết thúc, từ ngày 01/02 năm sau. Nên chạy ngoài giờ ghi phiếu; mất vài phút; máy chủ tự sao lưu trước khi chuyển.","已结束的年份自次年2月1日起可归档。建议在非录入时间运行；需要几分钟；服务器在转移前自动备份。"],"arc.years":["Năm có thể lưu trữ","可归档的年份"],"arc.year_n":["Năm {Y}","{Y}年"],"arc.start":["Lưu trữ năm {Y}","归档{Y}年"],"arc.from":["Lưu trữ được từ {D}","自{D}起可归档"],"arc.none":["Chưa có năm nào để lưu trữ. Năm {Y} lưu trữ được từ {D}.","暂无可归档的年份。{Y}年自{D}起可归档。"],"arc.archived":["Đã lưu trữ","已归档"],"arc.archived_none":["Chưa lưu trữ năm nào.","尚未归档任何年份。"],"arc.open_file":["Mở tệp lưu trữ","打开归档文件"],"arc.file_hint":["Tệp lưu trữ nằm trong thư mục Backups/LuuTru, mở bằng tài khoản Google của M&E (tải Excel: Tệp → Tải xuống).","归档文件位于 Backups/LuuTru 文件夹，请使用M&E的Google账号打开（下载Excel：文件 → 下载）。"],"arc.t.audit":["Nhật ký thao tác","操作日志"],"arc.t.ops":["Thao tác đã xong","已完成的操作"],"arc.t.import":["Dòng nhập Excel đã xong","已完成的Excel导入行"],"arc.confirm_title":["Lưu trữ năm {Y}?","归档{Y}年？"],"arc.confirm_body":["Máy chủ sẽ sao lưu, tạo tệp lưu trữ năm {Y}, chép dữ liệu sang rồi xóa khỏi bảng chính. Không làm lại được trong app (khôi phục bằng bản sao lưu). Giữ trang này mở tới khi xong.","服务器将备份、创建{Y}年归档文件、复制数据后从主表删除。应用内无法撤销（可用备份恢复）。请保持本页面打开直至完成。"],"arc.run_title":["Đang lưu trữ năm {Y}","正在归档{Y}年"],"arc.phase.BACKUP":["Sao lưu toàn bộ dữ liệu","备份全部数据"],"arc.phase.AUDIT":["Chuyển nhật ký thao tác","转移操作日志"],"arc.phase.OPERATIONS":["Chuyển thao tác đã xong","转移已完成的操作"],"arc.phase.IMPORT_ROWS":["Chuyển dòng nhập Excel","转移Excel导入行"],"arc.running_hint":["Đang chạy — giữ trang này mở. Đóng trang thì mở lại và bấm Chạy tiếp.","正在运行——请保持本页面打开。关闭后重新打开并点击“继续运行”。"],"arc.continue":["Chạy tiếp","继续运行"],"arc.retry":["Chạy lại","重新运行"],"arc.done":["Đã lưu trữ xong năm {Y}","{Y}年归档完成"],"arc.failed":["Lưu trữ bị dừng do lỗi. Dữ liệu đã chép không mất; bấm Chạy lại để làm tiếp.","归档因错误停止。已复制的数据不会丢失；点击“重新运行”继续。"],"health.iso_feed":["Kết nối app ISO","ISO应用连接"],"iso.title":["Kết nối app ISO","ISO应用连接"],"iso.help":["App ISO đọc từ M&E \"mã biểu nào có hồ sơ vào ngày nào\" (chỉ đọc, mỗi giờ) để biểu in từ M&E tự có dấu ✓ bên ISO, không ai phải nộp lại. App ISO không thấy tên thiết bị, giá, người hay ảnh.","ISO应用每小时从M&E读取“哪个表单编号在哪天有记录”（只读），使M&E打印的表单在ISO中自动打✓，无需重复提交。ISO应用看不到设备名称、价格、人员或照片。"],"iso.key_on":["Đã tạo mã kết nối cho app ISO. Mã chỉ xem trong trình soạn Apps Script (chạy lại adminCreateFeedKeyIso để in ra).","已创建ISO应用连接码。连接码只能在Apps Script编辑器中查看（再次运行 adminCreateFeedKeyIso 即可显示）。"],"iso.key_off":["Chưa có mã kết nối: trong trình soạn Apps Script của máy chủ M&E chạy hàm adminCreateFeedKeyIso, chép mã trong Nhật ký thực thi sang app ISO.","尚无连接码：请在M&E服务器的Apps Script编辑器中运行 adminCreateFeedKeyIso，并将执行日志中的连接码复制到ISO应用。"],"iso.map":["Mã biểu ISO và nguồn ngày có hồ sơ","ISO表单编号与记录日期来源"],"iso.map_help":["Mỗi dòng: mã biểu đúng như danh mục ISO → loại hồ sơ trong M&E. Mã con (vd BM-CĐ-03-03a) được: app ISO tự gộp về mã cha nếu danh mục không có mã con. Hồ sơ đã hủy, đã lưu trữ không tính.","每行：与ISO清单一致的表单编号 → M&E中的记录类型。可用子编号（如 BM-CĐ-03-03a）：ISO清单没有子编号时自动归入父编号。已取消、已归档的记录不计。"],"iso.col.code":["Mã biểu ISO","ISO表单编号"],"iso.col.src":["Lấy ngày có hồ sơ từ","记录日期来源"],"iso.col.arg":["Lọc","筛选"],"iso.col.stat":["400 ngày gần nhất","最近400天"],"iso.stat":["{N} ngày","{N}天"],"iso.stat_last":["Gần nhất","最近"],"iso.stat_count":["{N} hồ sơ","{N}条记录"],"iso.stat_none":["Chưa có hồ sơ","暂无记录"],"iso.preview_note":["Số ngày đang tính theo bảng trên màn (chưa lưu). Bấm Lưu để app ISO dùng bảng này.","天数按屏幕上的表格（尚未保存）计算。点击“保存”后ISO应用才使用此表。"],"iso.add_row":["Thêm dòng","添加行"],"iso.reset_default":["Đặt lại mặc định","恢复默认"],"iso.reset_confirm":["Thay bảng trên màn bằng bảng mặc định (theo hướng dẫn app ISO)? Chưa lưu cho tới khi bấm Lưu.","用默认表（按ISO应用说明）替换屏幕上的表格？点击“保存”前不会生效。"],"iso.preview":["Xem trước","预览"],"iso.window":["Tính từ {A} tới {B} (giờ Việt Nam) — đúng khoảng app ISO đọc.","统计期间 {A} 至 {B}（越南时间）——与ISO应用读取的期间一致。"],"iso.checklists":["Mã biểu từ mẫu checklist","来自检查表模板的表单编号"],"iso.checklists_help":["Phiếu bảo trì nghiệm thu được tính theo mã biểu của mẫu checklist (Bảo trì → Mẫu checklist → ô Mã biểu mẫu ISO), vd 9 checklist BM-CĐ-03-03a…i, BM-CĐ-07-08. Checklist không có mã thì tính cho dòng \"Phiếu bảo trì nghiệm thu\" ở bảng trên.","已验收的保养工单按检查表模板的表单编号统计（保养 → 检查表模板 → ISO表单编号），如9个检查表 BM-CĐ-03-03a…i、BM-CĐ-07-08。未设编号的检查表计入上表“已验收保养工单”行。"],"iso.checklists_old":["Máy chủ chưa chạy migrateSchema bản 1.5.6 nên chưa có mã biểu cho mẫu checklist: mọi phiếu bảo trì tính cho dòng \"Phiếu bảo trì nghiệm thu\".","服务器尚未运行1.5.6版 migrateSchema，检查表模板还没有表单编号：所有保养工单计入“已验收保养工单”行。"],"iso.checklists_none":["Chưa có phiếu bảo trì nào mang mã của checklist (hoặc mã đó đã có dòng ở bảng trên).","尚无带检查表编号的保养工单（或该编号已在上表中）。"],"iso.err.code":["Mã biểu trống hoặc dài quá 40 ký tự.","表单编号为空或超过40个字符。"],"iso.err.dup":["Mã biểu bị trùng: {C}","表单编号重复：{C}"],"iso.src_off":["chưa bật","未启用"],"iso.retired":["Dòng có nguồn không còn dùng (chỉ số điện nước — điện nước đã chuyển sang app Checksheet): {L}. Bấm Lưu để bỏ các dòng này khỏi bảng.","以下行的来源已停用（水电读数——水电已转至点检表应用）：{L}。点击“保存”即从表中删除这些行。"],"iso.arg.types":["Tên hoặc mã loại kiểm định, cách nhau dấu phẩy (trống = mọi loại)","检验类型名称或代码，用逗号分隔（留空=全部）"],"iso.arg.reports":["Mã mẫu báo cáo, cách nhau dấu phẩy (trống = mọi mẫu)","报表模板代码，用逗号分隔（留空=全部）"],"iso.src.EQUIPMENT_EDIT":["Thiết bị: ngày tạo, ngày sửa hồ sơ","设备：档案创建、修改日期"],"iso.src.PLAN_EDIT":["Kế hoạch bảo trì: ngày tạo, ngày sửa","保养计划：创建、修改日期"],"iso.src.ANNUAL_PLAN":["Kế hoạch bảo trì năm: ngày duyệt","年度保养计划：审批日期"],"iso.src.WO_ACCEPTED":["Phiếu bảo trì nghiệm thu (checklist không có mã)","已验收保养工单（检查表无编号）"],"iso.src.REPAIR_REPORTED":["Sự cố: ngày báo","故障：报修日期"],"iso.src.REPAIR_COMPLETED":["Sửa chữa: ngày hoàn thành (nghiệm thu)","维修：完成（验收）日期"],"iso.src.REPAIR_DOWNTIME":["Sự cố có dừng máy: ngày máy dừng","停机故障：停机日期"],"iso.src.CONTRACT_SERVICE":["Dịch vụ hợp đồng: ngày làm","合同服务：执行日期"],"iso.src.INSPECTION":["Kiểm định: ngày kiểm định (đã duyệt)","检验：检验日期（已审批）"],"iso.src.MATERIAL_EDIT":["Vật tư: ngày tạo, ngày sửa","物料：创建、修改日期"],"iso.src.METER_READING":["Chỉ số điện nước: ngày đọc","水电读数：抄表日期"],"iso.src.REPORT_SAVED":["Báo cáo đã lưu: ngày lưu","已保存报表：保存日期"],"mt.form_code":["Mã biểu mẫu ISO","ISO表单编号"],"mt.form_code_help":["Ví dụ BM-CĐ-03-03a. Phiếu bảo trì dùng mẫu này in mã này trên PDF và được tính cho biểu này ở app ISO. Để trống nếu không có.","例如 BM-CĐ-03-03a。使用此模板的保养工单PDF打印此编号，并在ISO应用中计入此表单。没有则留空。"],"admin.bg":["Ảnh nền đăng nhập, trang chủ","登录页、首页背景图片"],"bg.intro":["Thay ảnh nền màn đăng nhập (cả màn chờ lúc mở app) và trang chủ cho mọi người dùng. Ảnh lưu riêng tư trên Drive của máy chủ M&E, không đưa lên trang công khai. Bấm Dùng ảnh mặc định để quay lại ảnh cũ.","为所有用户更换登录页（含打开应用时的等待页）和首页的背景图片。图片私密保存在M&E服务器的云端硬盘，不上传公开网页。点击“使用默认图片”可恢复原图。"],"bg.slot.LOGIN":["Màn đăng nhập","登录页"],"bg.slot.HOME":["Trang chủ","首页"],"bg.where.LOGIN":["Ảnh ở đầu màn đăng nhập và màn chờ lúc mở app.","登录页顶部及打开应用时等待页的图片。"],"bg.where.HOME":["Ảnh ở đầu trang chủ, sau lưng logo, tên và ngày.","首页顶部、标志、姓名和日期背后的图片。"],"bg.custom":["Ảnh riêng","自定义图片"],"bg.default":["Ảnh mặc định","默认图片"],"bg.upload":["Chọn ảnh","选择图片"],"bg.replace":["Thay ảnh khác","更换图片"],"bg.reset":["Dùng ảnh mặc định","使用默认图片"],"bg.reset_confirm.LOGIN":["Bỏ ảnh riêng, màn đăng nhập dùng lại ảnh mặc định của app?","删除自定义图片，登录页恢复使用应用默认图片？"],"bg.reset_confirm.HOME":["Bỏ ảnh riêng, trang chủ dùng lại ảnh mặc định của app?","删除自定义图片，首页恢复使用应用默认图片？"],"bg.reset_ok":["Đã dùng lại ảnh mặc định","已恢复默认图片"],"bg.preview_note":["Xem trước phần ảnh hiện trên iPhone (máy tính hiện rộng hơn). Nên dùng ảnh ngang, chủ thể ở giữa.","预览iPhone上显示的图片部分（电脑上显示更宽）。建议使用横向图片，主体居中。"],"bg.size":["Ảnh sau khi thu nhỏ: {W}×{H} px, {K} KB","压缩后图片：{W}×{H}像素，{K} KB"],"bg.use":["Dùng ảnh này","使用此图片"],"bg.saved":["Đã thay ảnh nền. Máy khác nhận ảnh mới ở lần đồng bộ kế tiếp.","已更换背景图片。其他设备在下次同步时获取新图片。"],"bg.bad_image":["Không đọc được ảnh này — chọn ảnh JPG / PNG khác","无法读取该图片——请选择其他JPG/PNG图片"],"bg.hint":["Ảnh chụp bằng iPhone dùng được ngay (app tự thu nhỏ còn khoảng 1600 px). Mỗi máy nhận ảnh mới ở lần đồng bộ kế tiếp; màn đăng nhập của một máy chỉ đổi khi máy đó đã đăng nhập ít nhất một lần.","iPhone拍摄的照片可直接使用（应用自动压缩至约1600像素）。各设备在下次同步时获取新图片；某设备的登录页须该设备至少登录过一次才会更换。"],"bg.server_old":["Máy chủ chưa lên bản có Ảnh nền (1.0.0-d4.36). Quản trị dán Code.gs mới → Phiên bản mới.","服务器尚未升级到含背景图片的版本（1.0.0-d4.36）。管理员粘贴新的Code.gs→新版本。"],"health.bg":["Ảnh nền đăng nhập, trang chủ","登录页、首页背景图片"],"health.retired_subrole":["Tài khoản còn vai trò Đọc điện nước (đã gỡ)","仍有抄表员角色（已移除）的账号"],"ut.bulk.start":["Sửa nhiều chỉ số","批量修改读数"],"ut.bulk.help":["Tick các chỉ số cần sửa rồi bấm Dời ngày hoặc Hủy ở thanh bên dưới. Chỉ số đã hủy hoặc chưa gửi lên máy chủ không chọn được.","勾选要修改的读数，然后点击下方栏中的“调整日期”或“作废”。已作废或尚未上传的读数不可选择。"],"ut.bulk.all":["Chọn hết / bỏ chọn","全选 / 取消全选"],"ut.bulk.pick":["Chọn chỉ số này","选择此读数"],"ut.bulk.selected":["Đã chọn","已选"],"ut.bulk.shift_btn":["Dời ngày…","调整日期…"],"ut.bulk.void_btn":["Hủy các số đã chọn","作废所选"],"ut.bulk.exit":["Thôi","退出"],"ut.bulk.back":["Quay lại","返回"],"ut.bulk.shift":["Dời ngày các chỉ số đã chọn","调整所选读数的日期"],"ut.bulk.shift_help":["Dời {N} chỉ số. Dùng khi chép sổ giấy bị lệch ngày: số đọc sáng ngày X+1 là số chốt của ngày X, nên phải nhập với ngày X+1.","调整{N}条读数。用于抄录纸质记录时日期错位：X+1日早上读的数是X日的结算数，应录入为X+1日。"],"ut.bulk.days":["Dời","调整"],"ut.bulk.later":["+{N} ngày (sang ngày sau)","+{N}天（往后）"],"ut.bulk.earlier":["−{N} ngày (về ngày trước)","−{N}天（往前）"],"ut.bulk.time":["Giờ đọc","读表时间"],"ut.bulk.time_hint":["Để trống = giữ giờ cũ","留空 = 保持原时间"],"ut.bulk.value":["Chỉ số","读数"],"ut.bulk.old":["Lúc đọc hiện tại","当前读表时间"],"ut.bulk.new":["Sau khi dời","调整后"],"ut.bulk.shift_ok":["Dời ngày","调整日期"],"ut.bulk.void":["Hủy các chỉ số đã chọn","作废所选读数"],"ut.bulk.void_help":["Hủy {N} chỉ số (vd số nhập thử). Chỉ số đã hủy không dùng để tính, vẫn hiện gạch ngang trong danh sách.","作废{N}条读数（如测试录入）。作废的读数不参与计算，仍以删除线显示在列表中。"],"ut.bulk.void_ok":["Hủy chỉ số","作废读数"],"ut.bulk.done":["Đã sửa {N} chỉ số","已修改{N}条读数"],"ut.bulk.errors":["Chưa sửa được — chưa chỉ số nào bị đổi","未能修改——尚无读数被更改"],"ut.bulk.changed":["Có chỉ số vừa được sửa ở máy khác — trang đã tải lại, hãy chọn lại","有读数刚在其他设备上被修改——页面已重新加载，请重新选择"],"form.no_change":["Không có thay đổi nào để lưu","没有需要保存的更改"],"conflict.kept":["Đã tải bản máy chủ mới nhất và giữ các ô bạn đã sửa — kiểm tra lại rồi bấm Lưu","已载入服务器最新版本并保留您修改的栏位——请检查后点击保存"],"conflict.reloaded":["Hồ sơ vừa được người khác cập nhật — app đã tải bản mới, hãy xem lại rồi thao tác lại","记录刚被他人更新——已载入新版本，请查看后重新操作"],"conflict.reopen":["Hồ sơ vừa được người khác cập nhật — đóng hộp này rồi mở lại để sửa trên bản mới","记录刚被他人更新——请关闭此窗口后重新打开，在新版本上修改"]};
