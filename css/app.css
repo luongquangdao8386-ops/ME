@@ -257,18 +257,16 @@ main { padding: 10px 12px 24px; max-width: 1100px; margin: 0 auto; }
   padding-top: calc(0.5mm + var(--label-offset)); overflow: hidden; break-after: page; }
 .label-page.small { grid-template-columns: repeat(3, 70mm); grid-auto-rows: 37mm; }
 .label-page.large { grid-template-columns: repeat(2, 105mm); grid-auto-rows: 74mm; }
-.label { display: flex; align-items: center; gap: 2mm; padding: 2mm 2.5mm; overflow: hidden; outline: 0.2mm dashed #ccd; }
+.label { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1mm; padding: 1.5mm 2.5mm; overflow: hidden; outline: 0.2mm dashed #ccd; }
 .label-qr { flex: none; }
-.small .label-qr svg { width: 28mm; height: 28mm; display: block; stroke: none; }
-.large .label-qr svg { width: 50mm; height: 50mm; display: block; stroke: none; }
+.small .label-qr svg { width: 24mm; height: 24mm; display: block; stroke: none; }
+.large .label-qr svg { width: 48mm; height: 48mm; display: block; stroke: none; }
 .label-qr svg path { stroke: none; }
-.label-text { min-width: 0; line-height: 1.15; color: #000; }
-.label-code { font-weight: 800; font-size: 13pt; font-variant-numeric: tabular-nums; }
-.large .label-code { font-size: 20pt; }
-.label-type { font-size: 6.5pt; margin: 0.6mm 0; }
-.label-name { font-size: 7pt; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.large .label-type, .large .label-name { font-size: 10pt; }
-.label-loc { font-size: 7pt; font-weight: 700; margin-top: 0.6mm; }
+.label-text { min-width: 0; max-width: 100%; line-height: 1.15; color: #000; text-align: center; }
+.label-name { font-size: 7pt; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.large .label-name { font-size: 10pt; white-space: normal; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+.label-loc { font-size: 7pt; font-weight: 700; margin-top: 0.3mm; }
+.large .label-loc { font-size: 9pt; }
 .label-mt { font-size: 6pt; color: #5B6B7C; margin-top: 0.4mm; }
 @page { size: A4; margin: 0; }
 @media print {

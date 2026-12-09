@@ -256,7 +256,7 @@ test('mở lại khi mất mạng → màn Mở khóa ngoại tuyến bằng PIN
   } finally { await app.close(); }
 });
 
-test('trang tem thử: 2 cỡ, có QR, mã, tên song ngữ; không logo, không chữ M&E trên tem', async () => {
+test('trang tem thử: 2 cỡ, có QR, tên song ngữ dưới QR; không mã, không loại hồ sơ, không logo, không chữ M&E trên tem', async () => {
   const env = freshServer();
   env.g.pocSeedSampleData();
   const app = await openApp({ env, viewport: { width: 1440, height: 900 }, mobile: false });
@@ -268,7 +268,16 @@ test('trang tem thử: 2 cỡ, có QR, mã, tên song ngữ; không logo, không
     assert.equal(await page.locator('.label-page.small .label').count(), 24);
     assert.equal(await page.locator('.label-page.large .label').count(), 2);
     const labelText = await page.textContent('#lb-sheets');
-    assert.ok(labelText.includes('TB-0001') && labelText.includes('Thiết bị · 设备') && labelText.includes('螺杆空压机'));
+    assert.ok(labelText.includes('螺杆空压机'));
+    // d4.50: tem không in mã hiển thị và loại hồ sơ; chữ nằm dưới QR, không tràn khỏi tem
+    assert.ok(!labelText.includes('TB-0001') && !labelText.includes('Thiết bị · 设备'));
+    for (const sel of ['.label-page.small .label', '.label-page.large .label']) {
+      const g = await page.locator(sel).first().evaluate((l) => {
+        const b = l.getBoundingClientRect(); const q = l.querySelector('.label-qr').getBoundingClientRect(); const t = l.querySelector('.label-text').getBoundingClientRect();
+        return { below: t.top >= q.bottom - 0.5, inside: t.bottom <= b.bottom + 0.5 };
+      });
+      assert.ok(g.below && g.inside, sel + ' ' + JSON.stringify(g));
+    }
     assert.ok(!labelText.includes('M&E'));
     assert.equal(await page.locator('#lb-sheets img').count(), 0);
     await page.screenshot({ path: path.join(SHOTS, 'labels-web.png') });
