@@ -4,12 +4,12 @@ import { loadServer } from './gas-mock.mjs';
 export const OWNER_CODE = 'NV-001';
 export const OWNER_TEMP_PIN = '358024';
 export const OWNER_PIN = '604817';
-export const APP_VERSION = '1.0.0-d4.50';
+export const APP_VERSION = '1.0.0-d4.51';
 
 export const uuid = () => crypto.randomUUID();
 
 /** Máy chủ đã setup + owner (PIN tạm) */
-export function freshServer({ envName = 'THU', now } = {}) {
+export function freshServer({ envName = 'THU', now, approval = true } = {}) {
   const env = loadServer();
   if (now) env.clock.offset = Date.parse(now) - Date.now(); // đồng hồ giả đặt trước setup để PIN tạm của owner còn hạn
   env.props.setProperty('ENV', envName);
@@ -19,6 +19,8 @@ export function freshServer({ envName = 'THU', now } = {}) {
   env.props.setProperty('SETUP_OWNER_TEMP_PIN', OWNER_TEMP_PIN);
   env.g.adminSetupOwner();
   env.g.dbReset_();
+  // d4.51: mặc định máy chủ là không bắt duyệt; test cũ thử luồng gửi/duyệt → bật approval_required (approval: false = luồng đơn giản)
+  if (approval) { env.g.withWriteLock_(() => env.g.writeSetting_('approval_required', true, 'TEST')); env.g.dbReset_(); }
   return env;
 }
 

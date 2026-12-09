@@ -760,10 +760,13 @@ function maintenanceExecute_(ctx) {
       var w = woOrThrow_(p.work_order_id);
       assertAssignee_(ctx, w);
       assertVersion_(ctx, w, 'WORK_ORDER', 'WorkOrders');
-      assertStatus_(w, ['ASSIGNED', 'IN_PROGRESS']);
+      var off = approvalOff_();
+      assertStatus_(w, off ? ['DRAFT', 'ASSIGNED', 'IN_PROGRESS'] : ['ASSIGNED', 'IN_PROGRESS']);
       var row = clone_(w); delete row.__row;
       var nowIso = isoVN_(now_());
-      if (w.status === 'ASSIGNED') { row.status = 'IN_PROGRESS'; if (!p.start_at && !row.start_at) row.start_at = nowIso; }
+      if (w.status === 'ASSIGNED' || w.status === 'DRAFT') { row.status = 'IN_PROGRESS'; if (!p.start_at && !row.start_at) row.start_at = nowIso; }
+      // d4.51: không bắt duyệt → phiếu chưa giao việc thì người bắt đầu làm là người làm (giao việc thành tùy chọn)
+      if (off && !row.assignee_user_id) { row.assignee_user_id = ctx.user.user_id; if (!row.assigned_at) row.assigned_at = nowIso; }
       WO_EXEC_TIME_FIELDS_.forEach(function (f) { if (p[f] !== undefined) row[f] = p[f] ? normTime_(p[f]) : ''; });
       if (p.downtime_note !== undefined) row.downtime_note = trimStr_(p.downtime_note);
       if (p.labor_minutes !== undefined) row.labor_minutes = p.labor_minutes === '' || p.labor_minutes === null ? '' : Number(p.labor_minutes);
@@ -903,7 +906,9 @@ function maintenanceSubmit_(ctx) {
       var w = woOrThrow_(p.work_order_id);
       assertAssignee_(ctx, w);
       assertVersion_(ctx, w, 'WORK_ORDER', 'WorkOrders');
-      assertStatus_(w, ['IN_PROGRESS']);
+      var off = approvalOff_();
+      // d4.51: không bắt duyệt → "Hoàn thành" là xong; phiếu cũ đang Chờ nghiệm thu cũng đóng được bằng nút này
+      assertStatus_(w, off ? ['IN_PROGRESS', 'PENDING_ACCEPTANCE'] : ['IN_PROGRESS']);
       var results = findAll_('WorkOrderResults', 'work_order_id', w.work_order_id).filter(function (r) { return !r.archived_at; });
       results.sort(function (a, b) { return Number(a.step_no) - Number(b.step_no); });
       var chk = woSubmitErrors_(w, results, p.expect);
@@ -920,8 +925,14 @@ function maintenanceSubmit_(ctx) {
       }
       if (chk.errors.length) throw validationError_(chk.errors);
       var nowIso = isoVN_(now_());
-      row.status = 'PENDING_ACCEPTANCE';
-      row.submitted_by = ctx.user.user_id; row.submitted_at = nowIso;
+      var done = null;
+      if (w.status === 'IN_PROGRESS' || !row.submitted_by) { row.submitted_by = ctx.user.user_id; row.submitted_at = nowIso; }
+      if (off) {
+        if (!row.assignee_user_id) row.assignee_user_id = ctx.user.user_id;
+        done = woCompleteWrites_(ctx, st, su, w, row, writes, nowIso, true);
+      } else {
+        row.status = 'PENDING_ACCEPTANCE';
+      }
       if (repair) {
         row.repair_id = repair.repair.repair_id;
         writes.push({ sheet: 'Repairs', mode: 'insert', row: repair.repair });
@@ -929,15 +940,22 @@ function maintenanceSubmit_(ctx) {
       }
       cUpdate_(ctx, row);
       writes.unshift({ sheet: 'WorkOrders', mode: 'update', row: row });
+      if (done) woPushGenerated_(writes, done.gen);
       return {
         writes: writes, state: su,
         result: {
-          entity_type: 'WORK_ORDER', entity_id: row.work_order_id, display_code: row.work_order_code, record_version: row.record_version,
+          entity_type: 'WORK_ORDER', entity_id: row.work_order_id, display_code: row.work_order_code, status: row.status, record_version: row.record_version,
           record: projectRow_(ctx, row, 'WorkOrders'),
-          repair: repair ? { repair_id: repair.repair.repair_id, repair_code: repair.repair.repair_code, qr_key: repair.qr.qr_key } : null
+          repair: repair ? { repair_id: repair.repair.repair_id, repair_code: repair.repair.repair_code, qr_key: repair.qr.qr_key } : null,
+          usage_confirmed: done ? done.usageDone : undefined,
+          generated_work_order: done && done.gen ? { work_order_id: done.gen.wo.work_order_id, work_order_code: done.gen.wo.work_order_code, due_date: done.gen.wo.due_date } : null
         },
         record_version: row.record_version,
-        audit: { entity_type: 'WORK_ORDER', entity_id: row.work_order_id, before_json: { status: 'IN_PROGRESS' }, after_json: { status: row.status, overall_result: row.overall_result, repair_id: row.repair_id || undefined } }
+        audit: {
+          entity_type: 'WORK_ORDER', entity_id: row.work_order_id, before_json: { status: w.status },
+          after_json: { status: row.status, overall_result: row.overall_result, repair_id: row.repair_id || undefined, next_due_date: row.next_due_date || undefined, usage_confirmed: done && done.usageDone.length || undefined },
+          auth_basis: off ? 'APPROVAL_OFF' : undefined
+        }
       };
     }
   });
@@ -998,6 +1016,61 @@ function planAfterWorkOrder_(ctx, plan, w, done) {
 }
 
 /**
+ * Phiếu bảo trì → Hoàn thành (dùng chung cho nghiệm thu và cho "Hoàn thành" khi không bắt duyệt, d4.51): ghi người/lúc xác nhận,
+ * cập nhật kế hoạch (hạn tiếp theo), tính phiếu kế tiếp nếu đã tới hạn, xác nhận lượng dùng chờ xác nhận khi confirmUsage.
+ * row là bản sao phiếu sẽ ghi (sửa tại chỗ); trả {gen, usageDone, usageSkipped}.
+ */
+function woCompleteWrites_(ctx, st, su, w, row, writes, nowIso, confirmUsage) {
+  var gen = null, usageDone = [], usageSkipped = [];
+  row.status = 'COMPLETED';
+  row.approved_by = ctx.user.user_id; row.approved_at = nowIso;
+  var plan = w.plan_id ? findOne_('MaintenancePlans', 'plan_id', w.plan_id) : null;
+  if (plan) {
+    var pl = planAfterWorkOrder_(ctx, plan, row, true);
+    row.next_due_date = pl.next_due_date || '';
+    writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: pl });
+    // Phiếu hiện tại đã COMPLETED trong writes: sinh phiếu kế tiếp nếu đã tới hạn (đọc sheet thấy phiếu cũ còn mở → bỏ qua kiểm mở)
+    if (pl.active !== false && pl.interval_type !== 'OPERATING_HOURS' && isDateStr_(pl.next_due_date)) {
+      var ahead = Number(setting_('wo_generate_days_ahead')); if (!(ahead >= 0)) ahead = 7;
+      if (daysRemaining_(pl.next_due_date, todayVN_()) <= ahead) {
+        gen = newWorkOrder_(st, su, {
+          id: uuid_(), equipment_id: pl.equipment_id, title_vi: pl.title_vi, title_zh: pl.title_zh, title_meta: pl.i18n_meta && pl.i18n_meta.title,
+          due_date: pl.next_due_date, priority: pl.priority || 'NORMAL', assignee: pl.assignee_user_id && workerOk_(pl.assignee_user_id) ? pl.assignee_user_id : '',
+          plan: pl, template_id: pl.checklist_template_id, source: 'PLAN', created_by: SYSTEM_USER
+        });
+      }
+    }
+  }
+  if (confirmUsage) usageConfirmOpen_(ctx, 'WORK_ORDER', w.work_order_id, writes, nowIso, usageDone, usageSkipped);
+  return { gen: gen, usageDone: usageDone, usageSkipped: usageSkipped };
+}
+
+/** Ghi phiếu kế tiếp do woCompleteWrites_ tính (sau dòng cập nhật phiếu hiện tại) */
+function woPushGenerated_(writes, gen) {
+  if (!gen) return;
+  writes.push({ sheet: 'WorkOrders', mode: 'insert', row: gen.wo });
+  gen.results.forEach(function (r) { writes.push({ sheet: 'WorkOrderResults', mode: 'insert', row: r }); });
+  writes.push({ sheet: 'QrRegistry', mode: 'insert', row: gen.qr });
+}
+
+/**
+ * Xác nhận lượng dùng còn chờ của phiếu khi nghiệm thu/hoàn thành. Dòng do chính người xác nhận ghi: bỏ qua, trừ khi Quản trị tự duyệt
+ * hoặc không bắt duyệt (d4.51).
+ */
+function usageConfirmOpen_(ctx, workType, workId, writes, nowIso, done, skipped) {
+  var selfOk = adminSelfOk_(ctx) || approvalOff_();
+  findAll_('MaterialUsageLines', 'work_id', workId).forEach(function (u) {
+    if (u.work_type !== workType || u.archived_at || u.status !== 'PENDING_CONFIRMATION') return;
+    if (u.recorded_by === ctx.user.user_id && !selfOk) { skipped.push(u.usage_line_id); return; }
+    var u2 = clone_(u); delete u2.__row;
+    u2.status = 'CONFIRMED'; u2.confirmed_by = ctx.user.user_id; u2.confirmed_at = nowIso;
+    cUpdate_(ctx, u2);
+    writes.push({ sheet: 'MaterialUsageLines', mode: 'update', row: u2 });
+    done.push(u.usage_line_id);
+  });
+}
+
+/**
  * maintenance.accept (C3/C4, PIN): {work_order_id, decision: ACCEPT | RETURN, reason, confirm_usage?}
  * Không tự nghiệm thu (4.6): người lập (trừ SYSTEM), người làm, người gửi, người ghi kết quả.
  * ACCEPT → COMPLETED, cập nhật kế hoạch (hạn tiếp theo) và sinh phiếu kế tiếp nếu tới hạn. RETURN → IN_PROGRESS kèm lý do.
@@ -1029,44 +1102,12 @@ function maintenanceAccept_(ctx) {
         row.status = 'IN_PROGRESS';
         row.returned_reason = trimStr_(p.reason).slice(0, 500); row.returned_at = nowIso;
       } else {
-        row.status = 'COMPLETED';
-        row.approved_by = ctx.user.user_id; row.approved_at = nowIso;
-        var plan = w.plan_id ? findOne_('MaintenancePlans', 'plan_id', w.plan_id) : null;
-        if (plan) {
-          var pl = planAfterWorkOrder_(ctx, plan, row, true);
-          row.next_due_date = pl.next_due_date || '';
-          writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: pl });
-          // Phiếu hiện tại đã COMPLETED trong writes: sinh phiếu kế tiếp nếu đã tới hạn (đọc sheet thấy phiếu cũ còn mở → bỏ qua kiểm mở)
-          if (pl.active !== false && pl.interval_type !== 'OPERATING_HOURS' && isDateStr_(pl.next_due_date)) {
-            var ahead = Number(setting_('wo_generate_days_ahead')); if (!(ahead >= 0)) ahead = 7;
-            if (daysRemaining_(pl.next_due_date, todayVN_()) <= ahead) {
-              gen = newWorkOrder_(st, su, {
-                id: uuid_(), equipment_id: pl.equipment_id, title_vi: pl.title_vi, title_zh: pl.title_zh, title_meta: pl.i18n_meta && pl.i18n_meta.title,
-                due_date: pl.next_due_date, priority: pl.priority || 'NORMAL', assignee: pl.assignee_user_id && workerOk_(pl.assignee_user_id) ? pl.assignee_user_id : '',
-                plan: pl, template_id: pl.checklist_template_id, source: 'PLAN', created_by: SYSTEM_USER
-              });
-            }
-          }
-        }
-        if (p.confirm_usage) {
-          findAll_('MaterialUsageLines', 'work_id', w.work_order_id).forEach(function (u) {
-            if (u.work_type !== 'WORK_ORDER' || u.archived_at || u.status !== 'PENDING_CONFIRMATION') return;
-            if (u.recorded_by === ctx.user.user_id && !adminSelfOk_(ctx)) { usageSkipped.push(u.usage_line_id); return; }
-            var u2 = clone_(u); delete u2.__row;
-            u2.status = 'CONFIRMED'; u2.confirmed_by = ctx.user.user_id; u2.confirmed_at = nowIso;
-            cUpdate_(ctx, u2);
-            writes.push({ sheet: 'MaterialUsageLines', mode: 'update', row: u2 });
-            usageDone.push(u.usage_line_id);
-          });
-        }
+        var done = woCompleteWrites_(ctx, st, su, w, row, writes, nowIso, !!p.confirm_usage);
+        gen = done.gen; usageDone = done.usageDone; usageSkipped = done.usageSkipped;
       }
       cUpdate_(ctx, row);
       writes.unshift({ sheet: 'WorkOrders', mode: 'update', row: row });
-      if (gen) {
-        writes.push({ sheet: 'WorkOrders', mode: 'insert', row: gen.wo });
-        gen.results.forEach(function (r) { writes.push({ sheet: 'WorkOrderResults', mode: 'insert', row: r }); });
-        writes.push({ sheet: 'QrRegistry', mode: 'insert', row: gen.qr });
-      }
+      woPushGenerated_(writes, gen);
       return {
         writes: writes, state: su,
         result: {

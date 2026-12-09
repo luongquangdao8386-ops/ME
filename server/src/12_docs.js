@@ -39,9 +39,11 @@ function projectDoc_(ctx, d) {
  */
 function workDocOk_(ctx, entityType, kind, entity) {
   if (!entity) return false;
-  if (entityType === 'WORK_ORDER') return entity.assignee_user_id === ctx.user.user_id && !!WO_OPEN_[entity.status];
+  // d4.51: không bắt duyệt → KT thêm ảnh/tài liệu vào mọi phiếu còn mở (không cần được giao)
+  var off = approvalOff_();
+  if (entityType === 'WORK_ORDER') return (off || entity.assignee_user_id === ctx.user.user_id) && !!WO_OPEN_[entity.status];
   if (entityType === 'REPAIR') {
-    if (repairAssignees_(entity).indexOf(ctx.user.user_id) >= 0 && !!REPAIR_OPEN_[entity.status]) return true;
+    if ((off || repairAssignees_(entity).indexOf(ctx.user.user_id) >= 0) && !!REPAIR_OPEN_[entity.status]) return true;
     return entity.reported_by === ctx.user.user_id && kind === 'PHOTO_SITE' && entity.status === 'REPORTED';
   }
   return false;
@@ -147,11 +149,13 @@ function docUpload_(ctx, opts) {
         };
         Object.keys(opts.extra || {}).forEach(function (k) { row[k] = opts.extra[k]; });
         cNew_(ctx, row);
+        var writes = [{ sheet: 'Documents', mode: 'insert', row: row }];
+        if (opts.after) opts.after(ctx, row, writes);
         return {
-          writes: [{ sheet: 'Documents', mode: 'insert', row: row }],
+          writes: writes,
           result: { entity_type: 'DOCUMENT', entity_id: p.document_id, document_id: p.document_id, record_version: 1, record: projectDoc_(ctx, row) },
           record_version: 1,
-          audit: { entity_type: 'DOCUMENT', entity_id: p.document_id, before_json: null, after_json: { kind: p.kind, entity_type: p.entity_type, entity_id: p.entity_id, size_bytes: bytes.length, access_scope: scope } }
+          audit: { entity_type: 'DOCUMENT', entity_id: p.document_id, before_json: null, after_json: { kind: p.kind, entity_type: p.entity_type, entity_id: p.entity_id, size_bytes: bytes.length, access_scope: scope, approval_status: row.approval_status || undefined }, auth_basis: opts.auth_basis }
         };
       }
     });
@@ -311,11 +315,13 @@ function docAddLink_(ctx, opts) {
       };
       Object.keys(opts.extra || {}).forEach(function (k) { row[k] = opts.extra[k]; });
       cNew_(ctx, row);
+      var writes = [{ sheet: 'Documents', mode: 'insert', row: row }];
+      if (opts.after) opts.after(ctx, row, writes);
       return {
-        writes: [{ sheet: 'Documents', mode: 'insert', row: row }],
+        writes: writes,
         result: { entity_type: 'DOCUMENT', entity_id: p.document_id, document_id: p.document_id, record_version: 1, record: projectDoc_(ctx, row) },
         record_version: 1,
-        audit: { entity_type: 'DOCUMENT', entity_id: p.document_id, before_json: null, after_json: { kind: p.kind, entity_type: p.entity_type, entity_id: p.entity_id, external_url: url } }
+        audit: { entity_type: 'DOCUMENT', entity_id: p.document_id, before_json: null, after_json: { kind: p.kind, entity_type: p.entity_type, entity_id: p.entity_id, external_url: url, approval_status: row.approval_status || undefined }, auth_basis: opts.auth_basis }
       };
     }
   });

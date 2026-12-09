@@ -346,6 +346,9 @@ function evalCells_(ctx, def, module) {
       if (lvl !== 2 || !x.sub || (module && SUBROLES[x.sub].indexOf(module) >= 0)) uncond = true;
     } else if (c === 'OWNER') {
       if (ctx.user.is_system_owner && hasFlag_(4, 'system', 'R')) uncond = true;
+    } else if (c === 'ASG' && approvalOff_()) {
+      // d4.51: không bắt duyệt → việc trên phiếu không cần "được giao" (ai có vai trò thì làm, người làm = người xác nhận)
+      uncond = true;
     } else if (c === 'OWN' || c === 'ASG' || c === 'REC' || c === 'SPEC') {
       conds.push(x.sub ? c + ':' + x.sub : c);
     }
@@ -398,6 +401,7 @@ function canViewCost_(ctx, module) {
 function assertNotSelf_(ctx, code, people) {
   var uid = ctx.user.user_id;
   if (people.indexOf(uid) < 0) return 'ROLE_LEVEL';
+  if (approvalOff_()) return 'APPROVAL_OFF';
   if (adminSelfOk_(ctx)) return 'ADMIN_SELF';
   var ex = setting_('self_approval_exceptions') || [];
   var reason = trimStr_((ctx.req.payload || {}).self_approval_reason);
@@ -411,9 +415,17 @@ function adminSelfOk_(ctx) {
   return !!(ctx && ctx.user && Number(ctx.user.role_level) === 4 && setting_('admin_self_approval') !== false);
 }
 
-/** auth_basis ghi nhật ký khi người duyệt cũng là người lập/gửi/làm (ngoại lệ có lý do, hoặc Quản trị tự duyệt) */
+/**
+ * d4.51 (M&E – Đơn giản duyệt): Settings approval_required Tắt (mặc định) → lưu là có hiệu lực: thao tác gửi (submit) ghi thẳng
+ * trạng thái cuối, người làm = người xác nhận, ai cũng tự duyệt được dữ liệu cũ còn chờ duyệt. Bật → luồng 4.6 như trước.
+ */
+function approvalOff_() {
+  return setting_('approval_required') !== true;
+}
+
+/** auth_basis ghi nhật ký khi người duyệt cũng là người lập/gửi/làm (ngoại lệ có lý do, Quản trị tự duyệt, không bắt duyệt) */
 function selfBasis_(basis) {
-  return basis === 'SELF_APPROVAL_EXCEPTION' || basis === 'ADMIN_SELF' ? basis : undefined;
+  return basis === 'SELF_APPROVAL_EXCEPTION' || basis === 'ADMIN_SELF' || basis === 'APPROVAL_OFF' ? basis : undefined;
 }
 
 /** Cơ sở quyền ghi vào AuditLogs.auth_basis */

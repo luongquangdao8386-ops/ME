@@ -20,10 +20,11 @@ test('setup tạo 49 sheet Đợt 1–5, Settings, SystemState, 56 dòng RolePer
   assert.deepEqual(sec.getSheets().map((s) => s.getName()).sort(), ['AuthAttempts', 'RolePermissions', 'Sessions', 'UserScopes', 'Users']);
   assert.ok(biz.getSheetByName('Glossary'));
   assert.equal(biz.getSheetByName('Sheet1'), null);
-  assert.equal(g.SETTINGS_DEFAULTS.length, 60, '51 + 2 khóa logo báo cáo (d4.11) + mã biểu mẫu kế hoạch năm (d4.18) + mã biểu mẫu theo loại PDF (d4.21) + Quản trị tự duyệt (d4.34) + bảng mã biểu ISO, giờ bắt đầu ca (d4.35) + 4 khóa ảnh nền (d4.36) − 2 khóa điện nước Đợt 3 (d4.47)');
+  assert.equal(g.SETTINGS_DEFAULTS.length, 61, '51 + 2 khóa logo báo cáo (d4.11) + mã biểu mẫu kế hoạch năm (d4.18) + mã biểu mẫu theo loại PDF (d4.21) + Quản trị tự duyệt (d4.34) + bảng mã biểu ISO, giờ bắt đầu ca (d4.35) + 4 khóa ảnh nền (d4.36) − 2 khóa điện nước Đợt 3 (d4.47) + bắt buộc duyệt (d4.51)');
+  assert.equal(g.SETTINGS_DEFAULTS.find((d) => d[0] === 'approval_required')[2], false, 'mặc định không bắt duyệt (d4.51)');
   for (const k of ['meter_boundary_window_hours', 'reading_self_edit_hours', 'meter_loss_tolerance']) assert.ok(!g.SETTINGS_DEFAULTS.some((d) => d[0] === k), k + ' đã gỡ');
   const settings = env.rows('Settings');
-  assert.equal(settings.length, 60, 'khóa của Đợt 1–3 + logo báo cáo + mã biểu mẫu kế hoạch năm + mã biểu mẫu theo loại PDF + ISO, ca + ảnh nền');
+  assert.equal(settings.length, 61, 'khóa của Đợt 1–3 + logo báo cáo + mã biểu mẫu kế hoạch năm + mã biểu mẫu theo loại PDF + ISO, ca + ảnh nền + bắt buộc duyệt');
   assert.ok(settings.every((s) => s.description_vi && s.description_zh));
   assert.equal(env.rows('RolePermissions').length, 56);
   const st = g.readState_().map;
@@ -52,7 +53,7 @@ test('setup chạy lại không làm gì; migrateSchema chạy nhiều lần v�
   env.g.migrateSchema();
   env.g.migrateSchema();
   assert.equal(env.rows('RolePermissions').length, 56);
-  assert.equal(env.rows('Settings').length, 60);
+  assert.equal(env.rows('Settings').length, 61);
   assert.equal(env.rows('ReportDefinitions').length, 8, 'mẫu tích hợp không nạp trùng (7 + nhật ký dịch vụ nhà thầu d4.21; d4.46 bỏ Điện nước)');
   const keys = env.rows('SystemState').map((r) => r.state_key);
   assert.equal(new Set(keys).size, keys.length, 'không trùng khóa SystemState');

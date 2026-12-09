@@ -3,7 +3,7 @@
 import { bi, biText, esc, fmtDateTime, fmtNumber, badge, biName, nameText, uuid, isoNowVN, blobToB64, b64ToBytes, L } from '../core.js';
 import { ICON, toast, toTop, dialog, h, $, $$, setViewHtml, wireSearch, freshFilters, listChunk, wireMore } from '../ui.js';
 import { isWide } from '../shell.js';
-import { recs, byId, mapOf, can } from '../data.js';
+import { recs, byId, mapOf, can, approvalOff } from '../data.js';
 import { navigate, back } from '../router.js';
 import { afterCommit, syncNow } from '../app.js';
 import { sameAsRecord, selectInput, wireForm, showErrors, writeOnline, writeWithPin, oneLang, busy, evBtn, loadFormDraft, saveFormDraft, clearFormDraft } from '../form.js';
@@ -72,7 +72,7 @@ export async function renderRepairList(view, ctx) {
   const waitMe = st.filter === 'PENDING_ACCEPTANCE' ? 0 : (await pendingForMe()).filter((x) => x.kind === 'REPAIR').length;
   const toolbar = `${waitMe ? `<p class="banner warn pending-banner">${bi('wk.pending_banner', { N: waitMe })} <button type="button" class="link small" data-f="PENDING_ACCEPTANCE">${bi('btn.view')}</button></p>` : ''}<div class="toolbar">
     <div class="search"><span>${ICON.search}</span><input id="rp-q" type="search" value="${esc(st.q)}" placeholder="${esc(biText('wk.search_placeholder'))}" autocomplete="off"></div>
-    <div class="chips">${Object.keys(FILTERS).map((k) => `<button type="button" class="chip${st.filter === k ? ' on' : ''}" data-f="${k}">${bi('rp.filter.' + k)} <span class="count">${count(k)}</span></button>`).join('')}</div>
+    <div class="chips">${Object.keys(FILTERS).filter((k) => k !== 'PENDING_ACCEPTANCE' || !approvalOff() || count(k) || st.filter === k).map((k) => `<button type="button" class="chip${st.filter === k ? ' on' : ''}" data-f="${k}">${bi('rp.filter.' + k)} <span class="count">${count(k)}</span></button>`).join('')}</div>
     <div class="chips">${['', ...SEVERITIES].map((s) => `<button type="button" class="chip${st.sev === s ? ' on' : ''}" data-sev="${s}">${s ? bi('severity.' + s) : bi('rp.sev_all')}</button>`).join('')}</div>
     <div class="row tools">
       ${wide && canReport ? `<a class="btn small primary" href="#/repairs/new">${ICON.plus}<span>${bi('rp.new')}</span></a>` : ''}
@@ -326,8 +326,13 @@ export async function renderRepair(view, ctx) {
   };
   const assignees = [r.assignee_user_id, ...tasks0.map((t) => t.assignee_user_id)].filter(Boolean);
   const mineAssigned = assignees.includes(u);
-  const canProc = p.process && (lead || mineAssigned) && !localNew;
+  // d4.51: không bắt duyệt → KT nào cũng sửa được sự cố đang mở (kể cả chưa phân công), bấm Xong là hoàn thành
+  const off = approvalOff();
+  const canProc = p.process && (lead || mineAssigned || off) && !localNew;
   const processing = r.status === 'IN_PROGRESS' && canProc;
+  const canStart = canProc && (r.status === 'ASSIGNED' || (off && r.status === 'REPORTED'));
+  // Phiếu cũ còn Chờ nghiệm thu từ lúc bắt duyệt: người sửa bấm Xong để đóng
+  const showFinishOld = off && r.status === 'PENDING_ACCEPTANCE' && !r._local_submit && p.submit && (lead || mineAssigned || r.submitted_by === u) && !localNew;
   const online = navigator.onLine;
   const usageData = localNew ? { usage: [] } : await workMatData('REPAIR', r);
   const issues = repairSubmitIssues(r, tasks);
@@ -338,8 +343,11 @@ export async function renderRepair(view, ctx) {
   const canCancel = p.cancel && !localNew && ((lead && REPAIR_OPEN.has(r.status)) || (!lead && r.reported_by === u && r.status === 'REPORTED' && !r.assignee_user_id));
   // Bước tiếp theo: ai bấm gì; phiếu Mới báo/Đã phân công thì khung Xử lý còn khóa tới khi bấm Bắt đầu sửa
   const who = r.assignee_name || biText('field.not_set');
-  const doer = mineAssigned || !r.assignee_user_id;
+  const doer = mineAssigned || !r.assignee_user_id || off;
   const next = localNew ? null
+    : off && ['REPORTED', 'ASSIGNED'].includes(r.status) ? (canStart ? { key: 'rp.next.start', target: 'rp-start', at: 'top' } : { key: 'rp.next.wait_start_any', wait: true })
+      : off && r.status === 'IN_PROGRESS' ? (processing ? { key: 'rp.next.do_complete', target: 'rp-submit', at: 'exec' } : { key: 'rp.next.wait_complete', vars: { NAME: who }, wait: true })
+        : off && r.status === 'PENDING_ACCEPTANCE' ? (r._local_submit ? { key: 'mt.next.wait_sync_done', wait: true } : showFinishOld ? { key: 'mt.next.finish_old', target: 'rp-finish', at: 'exec' } : showAccept ? { key: 'mt.next.accept', target: 'rp-accept', at: 'exec' } : { key: 'rp.next.wait_complete', vars: { NAME: who }, wait: true })
     : r.status === 'REPORTED' ? (p.assign ? { key: 'rp.next.assign', target: 'rp-assign', at: 'top' } : { key: 'rp.next.wait_assign', wait: true })
       : r.status === 'ASSIGNED' ? (canProc && doer ? { key: 'rp.next.start', target: 'rp-start', at: 'top' } : { key: 'rp.next.wait_start', vars: { NAME: who }, wait: true })
         : r.status === 'IN_PROGRESS' ? (processing && doer ? { key: 'rp.next.do', target: 'rp-submit', at: 'exec' } : { key: 'rp.next.wait_submit', vars: { NAME: who }, wait: true })
@@ -402,12 +410,12 @@ export async function renderRepair(view, ctx) {
       ${kv('rp.vendor', vendor ? esc(`${vendor.vendor_code} · ${nameText(vendor)}`) : '')}
       ${kv('rp.test_run', r.test_run_result ? badge('check_result.' + r.test_run_result) : '')}
       ${r.source_work_order_id ? kv('rp.from_wo', `<a href="#/maintenance/wo/${esc(r.source_work_order_id)}">${bi('mt.wo')}</a>`) : ''}
-      ${r.approved_at ? kv('mt.accepted', `${esc(r.approved_by_name || '')} · ${esc(fmtDateTime(r.approved_at))}`) : ''}
+      ${r.approved_at ? kv(off ? 'mt.completed_by' : 'mt.accepted', `${esc(r.approved_by_name || '')} · ${esc(fmtDateTime(r.approved_at))}`) : ''}
       ${r.cancel_reason ? kv('mt.cancel_reason', esc(r.cancel_reason)) : ''}
     </div>
     <div class="row">
-      ${canProc && r.status === 'ASSIGNED' ? `<button type="button" class="btn primary" id="rp-start">${ICON.check}<span>${bi('rp.start')}</span></button>` : ''}
-      ${p.assign && ['REPORTED', 'ASSIGNED', 'IN_PROGRESS'].includes(r.status) && !localNew ? `<button type="button" class="btn small${r.status === 'REPORTED' ? ' primary' : ''}" id="rp-assign" ${online ? '' : 'disabled'}>${bi('rp.assign')}</button>` : ''}
+      ${canStart ? `<button type="button" class="btn primary" id="rp-start">${ICON.check}<span>${bi('rp.start')}</span></button>` : ''}
+      ${p.assign && ['REPORTED', 'ASSIGNED', 'IN_PROGRESS'].includes(r.status) && !localNew ? `<button type="button" class="btn small${r.status === 'REPORTED' && !canStart ? ' primary' : ''}" id="rp-assign" ${online ? '' : 'disabled'}>${bi('rp.assign')}</button>` : ''}
       ${canEditReport ? `<a class="btn small" href="#/repairs/${esc(r.repair_id)}/edit">${ICON.edit}<span>${bi('rp.edit')}</span></a>` : ''}
       ${p.replace && processing && e ? `<button type="button" class="btn small" id="rp-replace">${bi('part.replace')}</button>` : ''}
       ${canCancel ? `<button type="button" class="btn small" id="rp-cancel" ${online ? '' : 'disabled'}>${bi('rp.cancel')}</button>` : ''}
@@ -448,10 +456,11 @@ export async function renderRepair(view, ctx) {
     ${processing ? `<div class="row"><button type="button" class="btn small" id="rp-task-add">${ICON.plus}<span>${bi('rp.task_add')}</span></button></div>` : ''}
     ${processing ? `<div class="row form-actions">
       <button type="button" class="btn" id="rp-save" ${dirty ? '' : 'disabled'}>${bi('btn.save')}</button>
-      <button type="button" class="btn primary" id="rp-submit" ${issues.length || ov.blocked || ov.rejected.length ? 'disabled' : ''}>${bi('btn.submit_acceptance')}</button>
+      <button type="button" class="btn primary" id="rp-submit" ${issues.length || ov.blocked || ov.rejected.length ? 'disabled' : ''}>${off ? ICON.check : ''}${bi(off ? 'rp.done' : 'btn.submit_acceptance')}</button>
     </div>${issueListHtml(issues, 'rp-left')}${dirty ? `<p class="muted small">${bi('mt.unsaved')}</p>` : ''}` : ''}
-    ${showAccept ? `<div class="row form-actions"><button type="button" class="btn primary" id="rp-accept" ${online ? '' : 'disabled'}>${ICON.check}<span>${bi('btn.accept_pass')}</span></button><button type="button" class="btn" id="rp-return" ${online ? '' : 'disabled'}>${bi('btn.accept_fail')}</button></div>` : ''}
-    ${!processing && !showAccept ? nextStepHtml(next, 'exec') : ''}
+    ${showFinishOld ? `<div class="row form-actions"><button type="button" class="btn primary" id="rp-finish" ${online ? '' : 'disabled'}>${ICON.check}<span>${bi('rp.done')}</span></button></div>` : ''}
+    ${showAccept ? `<div class="row form-actions"><button type="button" class="btn${showFinishOld ? '' : ' primary'}" id="rp-accept" ${online ? '' : 'disabled'}>${ICON.check}<span>${bi('btn.accept_pass')}</span></button><button type="button" class="btn" id="rp-return" ${online ? '' : 'disabled'}>${bi('btn.accept_fail')}</button></div>` : ''}
+    ${!processing && !showAccept && !showFinishOld ? nextStepHtml(next, 'exec') : ''}
   </section>` : ''}
   <section class="card tab-body"><h3>${bi('rp.photos')}</h3>${queuedDocs.length ? `<p class="muted small">${bi('mt.photos_queued', { N: queuedDocs.length })}</p>${queuedPhotoThumbs(queuedDocs)}` : ''}<div id="rp-docs">${docsHtml}</div></section>
   ${localNew ? '' : await workMatHtml('REPAIR', r)}`;
@@ -541,9 +550,9 @@ export async function renderRepair(view, ctx) {
     if (ts.length) pl.tasks = ts;
     return pl;
   };
-  const afterWrite = async (res) => {
+  const afterWrite = async (res, okMsg) => {
     if (res.queued) { await clearFormDraft(draftKey); toast(bi('sync.local_saved'), 'ok'); if (online) syncNow({ quiet: true }).then(repaint); repaint(); return true; }
-    if (res.ok) { await clearFormDraft(draftKey); await afterCommit(); toast(bi('form.saved'), 'ok'); repaint(); return true; }
+    if (res.ok) { await clearFormDraft(draftKey); await afterCommit(); toast(bi(okMsg || 'form.saved'), 'ok'); repaint(); return true; }
     if (res.code === 'VALIDATION_ERROR') { showErrors(view, res.errors || []); toast((res.errors || []).slice(0, 3).map((x) => `${x.message_vi} · ${x.message_zh}`).join(' — '), 'err'); return false; }
     await handleWriteError(res); return false;
   };
@@ -577,7 +586,14 @@ export async function renderRepair(view, ctx) {
       res = { queued: true };
     } else res = await writeOnline('repair.submit', payload, { expected_version: ver });
     busy(btn, false);
-    await afterWrite(res);
+    await afterWrite(res, res.ok && res.data && res.data.status === 'COMPLETED' ? 'mt.completed_toast' : null);
+  });
+  on('rp-finish', async (ev) => {
+    const btn = ev.currentTarget;
+    busy(btn, true);
+    const res = await writeOnline('repair.submit', { repair_id: r.repair_id }, { expected_version: base.record_version });
+    busy(btn, false);
+    await afterWrite(res, 'mt.completed_toast');
   });
   on('rp-replace', async () => { if (await replaceDialog('REPAIR', r)) repaint(); });
   on('rp-assign', async () => { if (await assignDialog(r)) repaint(); });

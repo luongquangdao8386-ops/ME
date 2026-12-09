@@ -2,7 +2,7 @@
 import { bi, biText, esc, api, fmtDate, fmtDateTime, fmtNumber, badge, biName, nameText, session, uuid, L } from '../core.js';
 import { ICON, toast, dialog, h, $, $$, setViewHtml, wireSearch, freshFilters, listChunk, wireMore } from '../ui.js';
 import { isWide } from '../shell.js';
-import { recs, byId, mapOf, can, costModules, dueInfo, contractRefDate, today, daysBetween, adminSelf } from '../data.js';
+import { recs, byId, mapOf, can, costModules, dueInfo, contractRefDate, today, daysBetween, adminSelf, approvalOff } from '../data.js';
 import { navigate, back } from '../router.js';
 import { afterCommit } from '../app.js';
 import { enqueue, queueItems } from '../sync.js';
@@ -136,7 +136,7 @@ export async function renderContract(view, ctx) {
   const mark = (k) => (c.lifecycle_status === 'ACTIVE' && ref.kind === k ? ` <span class="badge t-amber">${bi('co.reference_marker')}</span>` : '');
   const ceName = (id) => { const ce = ces.find((x) => x.contract_equipment_id === id); const e = ce && eqs.get(ce.equipment_id); return e ? e.equipment_code : ''; };
   view.innerHTML = `<section class="card">
-    ${isDraft ? `<p class="banner info">${bi('co.renewal_help')}</p>` : ''}
+    ${isDraft ? `<p class="banner info">${bi(approvalOff() ? 'co.renewal_help_off' : 'co.renewal_help')}</p>` : ''}
     <div class="rec-top"><span class="code big">${esc(c.contract_code)}</span><span>${lifeBadge(c)} ${due ? badge(due.key, due.vars) : ''}</span></div>
     <h2 class="eq-name">${biName(c, 'title')}</h2>
     ${retranslateButton('CONTRACT', c.contract_id, c, can_['contract.edit'] && c.lifecycle_status === 'ACTIVE') ? `<div class="row">${retranslateButton('CONTRACT', c.contract_id, c, can_['contract.edit'] && c.lifecycle_status === 'ACTIVE')}</div>` : ''}
@@ -158,7 +158,7 @@ export async function renderContract(view, ctx) {
       ${openDraft ? `<a class="btn small" href="#/contracts/${esc(openDraft.contract_id)}">${bi('co.renewal_draft')} · ${badge('renewal_status.' + openDraft.status)}</a>` : ''}
       ${!isDraft && c.lifecycle_status === 'ACTIVE' && can_['contract.editTerms'] ? `<button type="button" class="btn small" id="co-terms" ${online ? '' : 'disabled'}>${bi('co.edit_terms')}</button>` : ''}
       ${!isDraft && c.lifecycle_status === 'ACTIVE' && can_['contract.close'] ? `<button type="button" class="btn small" id="co-close" ${online ? '' : 'disabled'}>${bi('co.close')}</button>` : ''}
-      ${isDraft && ['DRAFT', 'REJECTED'].includes(c.status) && can_['contract.renewal.submit'] ? `<button type="button" class="btn small primary" id="co-submit" ${online ? '' : 'disabled'}>${bi('btn.submit_review')}</button>` : ''}
+      ${isDraft && ['DRAFT', 'REJECTED'].includes(c.status) && can_['contract.renewal.submit'] ? `<button type="button" class="btn small primary" id="co-submit" ${online ? '' : 'disabled'}>${bi(approvalOff() ? 'co.renewal_apply' : 'btn.submit_review')}</button>` : ''}
       ${c.status === 'PENDING_APPROVAL' && can_['contract.renewal.approve'] && (adminSelf() || (c.created_by !== uid && c.submitted_by !== uid)) ? `<button type="button" class="btn small primary" id="co-appr" ${online ? '' : 'disabled'}>${ICON.check}<span>${bi('btn.approve')}</span></button><button type="button" class="btn small" id="co-rej" ${online ? '' : 'disabled'}>${bi('btn.reject')}</button>` : ''}
       ${can_['contract.archive'] && !c.archived_at && c.lifecycle_status !== 'ACTIVE' ? `<button type="button" class="btn small" id="co-arch" ${online ? '' : 'disabled'}>${ICON.archive}<span>${bi('co.archive')}</span></button>` : ''}
     </div>
@@ -179,7 +179,7 @@ export async function renderContract(view, ctx) {
           ${s.result_vi || s.result_zh ? `<div class="small">${biName(s, 'result')}</div>` : ''}
           ${showCost && s.cost !== undefined && s.cost !== '' ? `<div class="muted small">${bi('in.cost')}: ${money(s.cost, s.currency)}</div>` : ''}</div>
         <div class="row">
-          ${s.status !== 'ACCEPTED' && can_['contract.service.record'] && c.lifecycle_status === 'ACTIVE' ? `<button type="button" class="btn tiny" data-rec="${esc(s.service_id)}">${bi('co.record_service')}</button>` : ''}
+          ${(s.status !== 'ACCEPTED' || approvalOff()) && can_['contract.service.record'] && c.lifecycle_status === 'ACTIVE' ? `<button type="button" class="btn tiny" data-rec="${esc(s.service_id)}">${bi('co.record_service')}</button>` : ''}
           ${s.status === 'DONE' && can_['contract.service.accept'] && (adminSelf() || (s.created_by !== uid && s.updated_by !== uid)) ? `<button type="button" class="btn tiny primary" data-acc="${esc(s.service_id)}" ${online ? '' : 'disabled'}>${bi('co.accept_service')}</button>` : ''}
         </div></li>`).join('') || (local.length ? '' : `<li class="muted">${bi('field.not_set')}</li>`)}
     </ul>
@@ -209,7 +209,12 @@ export async function renderContract(view, ctx) {
   });
   on('co-submit', async () => {
     // Gửi duyệt dự thảo người khác tạo: người tạo và người gửi đều không được duyệt (4.6) → cần người thứ ba
-    if (c.created_by && c.created_by !== uid) {
+    // d4.51: không bắt duyệt → gửi là áp dụng ngay, hỏi lại một lần
+    if (approvalOff()) {
+      const go = await dialog({ title: bi('co.renewal_apply'), body: `<p>${bi('co.renewal_apply_confirm')}</p>`,
+        actions: [{ label: bi('btn.cancel'), value: false }, { label: bi('co.renewal_apply'), kind: 'primary', value: true }] });
+      if (!go) return;
+    } else if (c.created_by && c.created_by !== uid) {
       const go = await dialog({ title: bi('btn.submit_review'), body: `<p>${bi('co.submit_other_warn')}</p>`,
         actions: [{ label: bi('btn.cancel'), value: false }, { label: bi('btn.submit_review'), kind: 'primary', value: true }] });
       if (!go) return;

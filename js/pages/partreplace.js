@@ -1,7 +1,7 @@
 // Thay linh kiện · 更换配件 (part.replace, Đợt 2): ghi tháo/lắp/thay theo phiếu bảo trì/sửa chữa; không trừ tồn (1.4 §5.1, phụ lục 4.4.2)
 import { bi, biText, esc, nameText, uuid, isoNowVN } from '../core.js';
 import { toast, h, $ } from '../ui.js';
-import { recs, mapOf } from '../data.js';
+import { recs, mapOf, approvalOff } from '../data.js';
 import { afterCommit } from '../app.js';
 import { enqueue } from '../sync.js';
 import { writeOnline, busy, evBtn, oneLang, parseNumberInput } from '../form.js';
@@ -76,7 +76,9 @@ export async function replaceDialog(kind, work, presetPartId = '') {
 
 /** Phiếu đang mở của một thiết bị mà tôi ghi thay linh kiện được (nút Thay linh kiện ở tab Linh kiện, EQ-03) */
 export async function openWorksOf(equipmentId) {
-  const wos = (await recs('WORK_ORDER')).filter((w) => w.equipment_id === equipmentId && ['ASSIGNED', 'IN_PROGRESS', 'PENDING_ACCEPTANCE'].includes(w.status));
-  const reps = (await recs('REPAIR')).filter((r) => r.equipment_id === equipmentId && ['ASSIGNED', 'IN_PROGRESS', 'PENDING_ACCEPTANCE'].includes(r.status));
+  // d4.51: không bắt duyệt → phiếu Nháp/Mới báo cũng ghi được (máy chủ nhận mọi phiếu đang mở)
+  const off = approvalOff();
+  const wos = (await recs('WORK_ORDER')).filter((w) => w.equipment_id === equipmentId && [...(off ? ['DRAFT'] : []), 'ASSIGNED', 'IN_PROGRESS', 'PENDING_ACCEPTANCE'].includes(w.status));
+  const reps = (await recs('REPAIR')).filter((r) => r.equipment_id === equipmentId && [...(off ? ['REPORTED'] : []), 'ASSIGNED', 'IN_PROGRESS', 'PENDING_ACCEPTANCE'].includes(r.status));
   return [...wos.map((w) => ({ kind: 'WO', rec: w, code: w.work_order_code })), ...reps.map((r) => ({ kind: 'REPAIR', rec: r, code: r.repair_code }))];
 }

@@ -3,7 +3,7 @@
 import { bi, biText, esc, fmtDate, fmtDateTime, fmtNumber, badge, biName, nameText, uuid, isoNowVN, L } from '../core.js';
 import { ICON, toast, dialog, h, $, $$, setViewHtml, wireSearch, freshFilters, listChunk, wireMore } from '../ui.js';
 import { isWide, RELEASED_DOT } from '../shell.js';
-import { recs, byId, mapOf, can, today, addDays, weekStart, weekday, daysBetween } from '../data.js';
+import { recs, byId, mapOf, can, today, addDays, weekStart, weekday, daysBetween, approvalOff } from '../data.js';
 import { navigate, back } from '../router.js';
 import { afterCommit, syncNow } from '../app.js';
 import { sameAsRecord,
@@ -147,7 +147,7 @@ async function woTab(wide) {
   const list = base.filter((w) => !WO_FILTERS[st.woFilter] || WO_FILTERS[st.woFilter].includes(w.status))
     .sort((a, b) => (st.woFilter === 'COMPLETED' || st.woFilter === 'CANCELLED' ? String(b.due_date).localeCompare(String(a.due_date)) : String(a.due_date).localeCompare(String(b.due_date))) || String(a.work_order_code).localeCompare(String(b.work_order_code)));
   const waitMe = st.woFilter === 'PENDING_ACCEPTANCE' ? 0 : (await pendingForMe()).filter((x) => x.kind === 'WO').length;
-  const chips = `${waitMe ? `<p class="banner warn pending-banner">${bi('wk.pending_banner', { N: waitMe })} <button type="button" class="link small" data-wof="PENDING_ACCEPTANCE">${bi('btn.view')}</button></p>` : ''}<div class="chips">${Object.keys(WO_FILTERS).map((k) => `<button type="button" class="chip${st.woFilter === k ? ' on' : ''}" data-wof="${k}">${bi('mt.filter.' + k)} <span class="count">${count(k)}</span></button>`).join('')}</div>
+  const chips = `${waitMe ? `<p class="banner warn pending-banner">${bi('wk.pending_banner', { N: waitMe })} <button type="button" class="link small" data-wof="PENDING_ACCEPTANCE">${bi('btn.view')}</button></p>` : ''}<div class="chips">${Object.keys(WO_FILTERS).filter((k) => k !== 'PENDING_ACCEPTANCE' || !approvalOff() || count(k) || st.woFilter === k).map((k) => `<button type="button" class="chip${st.woFilter === k ? ' on' : ''}" data-wof="${k}">${bi('mt.filter.' + k)} <span class="count">${count(k)}</span></button>`).join('')}</div>
     <p class="muted small">${bi('field.total', { N: list.length })}</p>`;
   if (!list.length) return chips + `<div class="card empty-state">${ICON.maintenance}<p class="muted">${bi('field.no_records')}</p></div>`;
   const overdue = (w) => WO_OPEN.has(w.status) && w.status !== 'PENDING_ACCEPTANCE' && daysBetween(t, w.due_date) < 0;
@@ -644,9 +644,14 @@ export async function renderWorkOrder(view, ctx) {
     assign: await can('maintenance.assign'), cancel: await can('maintenance.cancel'), replace: await can('part.replace')
   };
   const mineAssigned = w.assignee_user_id === u;
-  const canExec = p.execute && (lead || mineAssigned) && !localNew;
-  const executing = ['ASSIGNED', 'IN_PROGRESS'].includes(w.status) && canExec;
+  // d4.51: không bắt duyệt → KT nào cũng làm được phiếu đang mở (kể cả Nháp chưa giao), bấm Hoàn thành là xong
+  const off = approvalOff();
+  const canExec = p.execute && (lead || mineAssigned || off) && !localNew;
+  const executing = (off ? ['DRAFT', 'ASSIGNED', 'IN_PROGRESS'] : ['ASSIGNED', 'IN_PROGRESS']).includes(w.status) && canExec;
   const started = w.status === 'IN_PROGRESS';
+  const canStart = executing && !started;
+  // Phiếu cũ còn Chờ nghiệm thu từ lúc bắt duyệt: người làm (KT) bấm Hoàn thành để đóng
+  const showFinishOld = off && w.status === 'PENDING_ACCEPTANCE' && !w._local_submit && p.submit && (lead || mineAssigned || w.submitted_by === u) && !localNew;
   const online = navigator.onLine;
   const usageData = await workMatData('WO', w);
   const chk = woSubmitIssues(w, results, usageData.usage);
@@ -654,13 +659,17 @@ export async function renderWorkOrder(view, ctx) {
   const showAccept = w.status === 'PENDING_ACCEPTANCE' && !w._local_submit && p.accept && notSelf;
   // Bước tiếp theo: ai bấm gì; phiếu Nháp/Đã giao việc thì checklist và khung Thực hiện còn khóa tới khi bấm Bắt đầu làm
   const who = w.assignee_name || biText('field.not_set');
-  const doer = mineAssigned || !w.assignee_user_id;
+  const doer = mineAssigned || !w.assignee_user_id || off;
   const next = localNew ? null
-    : w.status === 'DRAFT' ? (p.assign ? { key: 'mt.next.assign', target: 'wo-assign', at: 'top' } : { key: 'mt.next.wait_assign', wait: true })
-      : w.status === 'ASSIGNED' ? (executing && doer ? { key: 'mt.next.start', target: 'wo-start', at: 'top' } : { key: 'mt.next.wait_start', vars: { NAME: who }, wait: true })
-        : w.status === 'IN_PROGRESS' ? (executing && doer ? { key: 'mt.next.do', target: 'wo-submit', at: 'exec' } : { key: 'mt.next.wait_submit', vars: { NAME: who }, wait: true })
-          : w.status === 'PENDING_ACCEPTANCE' ? (w._local_submit ? { key: 'mt.next.wait_sync', wait: true } : showAccept ? { key: 'mt.next.accept', target: 'wo-accept', at: 'exec' } : { key: p.accept ? 'mt.self_no_accept' : 'mt.wait_accept', wait: true })
-            : null;
+    : off && ['DRAFT', 'ASSIGNED'].includes(w.status) ? (canStart ? { key: 'mt.next.start', target: 'wo-start', at: 'top' } : { key: 'mt.next.wait_start_any', wait: true })
+      : off && w.status === 'IN_PROGRESS' ? (executing ? { key: 'mt.next.do_complete', target: 'wo-submit', at: 'exec' } : { key: 'mt.next.wait_complete', vars: { NAME: who }, wait: true })
+        : off && w.status === 'PENDING_ACCEPTANCE' ? (w._local_submit ? { key: 'mt.next.wait_sync_done', wait: true } : showFinishOld ? { key: 'mt.next.finish_old', target: 'wo-finish', at: 'exec' } : showAccept ? { key: 'mt.next.accept', target: 'wo-accept', at: 'exec' } : { key: 'mt.next.wait_complete', vars: { NAME: who }, wait: true })
+          : w.status === 'DRAFT' ? (p.assign ? { key: 'mt.next.assign', target: 'wo-assign', at: 'top' } : { key: 'mt.next.wait_assign', wait: true })
+            : w.status === 'ASSIGNED' ? (executing && doer ? { key: 'mt.next.start', target: 'wo-start', at: 'top' } : { key: 'mt.next.wait_start', vars: { NAME: who }, wait: true })
+              : w.status === 'IN_PROGRESS' ? (executing && doer ? { key: 'mt.next.do', target: 'wo-submit', at: 'exec' } : { key: 'mt.next.wait_submit', vars: { NAME: who }, wait: true })
+                : w.status === 'PENDING_ACCEPTANCE' ? (w._local_submit ? { key: 'mt.next.wait_sync', wait: true } : showAccept ? { key: 'mt.next.accept', target: 'wo-accept', at: 'exec' } : { key: p.accept ? 'mt.self_no_accept' : 'mt.wait_accept', wait: true })
+                  : null;
+  const submitKey = off ? 'btn.complete' : 'btn.submit_acceptance';
   const execLocked = ['DRAFT', 'ASSIGNED'].includes(w.status);
   const lockNote = execLocked ? `<p class="muted small">${bi('mt.exec_locked')}</p>` : '';
   const queuedDocs = ops.filter((o) => o.action === 'doc.upload' && o.parent_id === w.work_order_id && o.state !== 'REJECTED').length;
@@ -686,7 +695,7 @@ export async function renderWorkOrder(view, ctx) {
   // Ảnh trước/sau: người được giao (hoặc C3/C4) khi phiếu còn mở. Dựng sẵn trước khi thay nội dung màn để lúc vẽ lại
   // (đổi ô, lưu) trang không ngắn lại giữa chừng → giữ nguyên chỗ đang xem
   const docsHtml = localNew ? `<p class="muted small">${bi('mt.local_new_note')}</p>` : await docsTabHtml('WORK_ORDER', w, {
-    canUpload: (await can('doc.upload')) && (lead || mineAssigned) && WO_OPEN.has(w.status),
+    canUpload: (await can('doc.upload')) && (lead || mineAssigned || off) && WO_OPEN.has(w.status),
     photoButtons: ['mt.photo_before', 'mt.photo_after'].map(photoButton)
   });
   // Đổi ô liên tiếp → nhiều lần vẽ chạy cùng lúc: chỉ lần bắt đầu sau cùng (nháp mới nhất) được ghi lên màn, lần cũ xong
@@ -705,13 +714,13 @@ export async function renderWorkOrder(view, ctx) {
       ${kv('wk.col.assignee', esc(w.assignee_name || biText('field.not_set')))}
       ${kv('mt.checklist', w.checklist_revision ? `${bi('mt.revision')} ${esc(w.checklist_revision)}` : '')}
       ${w.overall_result ? kv('mt.overall_result', badge('overall_result.' + w.overall_result)) : ''}
-      ${w.approved_at ? kv('mt.accepted', `${esc(w.approved_by_name || '')} · ${esc(fmtDateTime(w.approved_at))}`) : ''}
+      ${w.approved_at ? kv(off ? 'mt.completed_by' : 'mt.accepted', `${esc(w.approved_by_name || '')} · ${esc(fmtDateTime(w.approved_at))}`) : ''}
       ${w.next_due_date ? kv('mt.next_due', esc(fmtDate(w.next_due_date))) : ''}
       ${w.repair_id ? kv('mt.repair_created', `<a href="#/repairs/${esc(w.repair_id)}">${bi('module.repairs')}</a>`) : ''}
       ${w.cancel_reason ? kv('mt.cancel_reason', esc(w.cancel_reason)) : ''}
     </div>
     <div class="row">
-      ${executing && w.status === 'ASSIGNED' && !started ? `<button type="button" class="btn primary" id="wo-start">${ICON.check}<span>${bi('mt.start')}</span></button>` : ''}
+      ${canStart && (w.status === 'ASSIGNED' || off) ? `<button type="button" class="btn primary" id="wo-start">${ICON.check}<span>${bi('mt.start')}</span></button>` : ''}
       ${p.assign && ['DRAFT', 'ASSIGNED', 'IN_PROGRESS'].includes(w.status) && !localNew ? `<button type="button" class="btn small" id="wo-assign" ${online ? '' : 'disabled'}>${bi('mt.assign')}</button>` : ''}
       ${p.replace && executing && started && e ? `<button type="button" class="btn small" id="wo-replace">${bi('part.replace')}</button>` : ''}
       ${p.cancel && !localNew && ((lead && WO_OPEN.has(w.status)) || (!lead && w.status === 'DRAFT' && w.created_by === u)) ? `<button type="button" class="btn small" id="wo-cancel" ${online ? '' : 'disabled'}>${bi('mt.cancel')}</button>` : ''}
@@ -740,16 +749,18 @@ export async function renderWorkOrder(view, ctx) {
     <div class="fld" data-field="result"><label for="f-result">${bi('mt.result_note')}</label><input class="inp" type="text" id="f-result" maxlength="1000" value="${esc(w.result_vi || w.result_zh || '')}" ${executing && started ? '' : 'disabled'}></div>
     ${executing && started ? `<div class="row form-actions">
       <button type="button" class="btn" id="wo-save" ${dirty ? '' : 'disabled'}>${bi('btn.save')}</button>
-      <button type="button" class="btn primary" id="wo-submit" ${chk.issues.length || ov.blocked || ov.rejected.length ? 'disabled' : ''}>${bi('btn.submit_acceptance')}</button>
+      <button type="button" class="btn primary" id="wo-submit" ${chk.issues.length || ov.blocked || ov.rejected.length ? 'disabled' : ''}>${off ? ICON.check : ''}${bi(submitKey)}</button>
     </div>${issueListHtml(chk.issues, 'wo-left')}
     ${dirty ? `<p class="muted small">${bi('mt.unsaved')}</p>` : ''}` : ''}
-    ${showAccept ? `<div class="row form-actions"><button type="button" class="btn primary" id="wo-accept" ${online ? '' : 'disabled'}>${ICON.check}<span>${bi('btn.accept_pass')}</span></button><button type="button" class="btn" id="wo-return" ${online ? '' : 'disabled'}>${bi('btn.accept_fail')}</button></div>` : ''}
-    ${!(executing && started) && !showAccept ? nextStepHtml(next, 'exec') : ''}
+    ${showFinishOld ? `<div class="row form-actions"><button type="button" class="btn primary" id="wo-finish" ${online ? '' : 'disabled'}>${ICON.check}<span>${bi('btn.complete')}</span></button></div>` : ''}
+    ${showAccept ? `<div class="row form-actions"><button type="button" class="btn${showFinishOld ? '' : ' primary'}" id="wo-accept" ${online ? '' : 'disabled'}>${ICON.check}<span>${bi('btn.accept_pass')}</span></button><button type="button" class="btn" id="wo-return" ${online ? '' : 'disabled'}>${bi('btn.accept_fail')}</button></div>` : ''}
+    ${!(executing && started) && !showAccept && !showFinishOld ? nextStepHtml(next, 'exec') : ''}
   </section>
   <section class="card tab-body"><h3>${bi('mt.photos')}</h3>${queuedDocs ? `<p class="muted small">${bi('mt.photos_queued', { N: queuedDocs })}</p>` : ''}<div id="wo-docs">${docsHtml}</div></section>
   ${localNew ? '' : await workMatHtml('WO', w)}
   <section class="card"><h3>${bi('mt.timeline')}</h3><ul class="list timeline">
-    ${[['mt.tl.created', w.created_at], ['mt.tl.assigned', w.assigned_at], ['mt.start_at', w.start_at], ['mt.end_at', w.end_at], ['mt.tl.submitted', w.submitted_at], ['mt.tl.accepted', w.approved_at]]
+    ${(off ? [['mt.tl.created', w.created_at], ['mt.tl.assigned', w.assigned_at], ['mt.start_at', w.start_at], ['mt.end_at', w.end_at], ['mt.tl.completed', w.approved_at]]
+    : [['mt.tl.created', w.created_at], ['mt.tl.assigned', w.assigned_at], ['mt.start_at', w.start_at], ['mt.end_at', w.end_at], ['mt.tl.submitted', w.submitted_at], ['mt.tl.accepted', w.approved_at]])
       .map(([k, t]) => `<li class="${t ? 'done' : 'todo'}"><span class="dot"></span><span>${bi(k)}</span><strong>${t ? esc(fmtDateTime(t)) : `<span class="muted">${bi('field.not_set')}</span>`}</strong></li>`).join('')}</ul></section>`;
   const repaint = () => renderWorkOrder(view, ctx);
   if (!localNew) wireDocsTab($('#wo-docs', view), 'WORK_ORDER', w, repaint);
@@ -867,9 +878,9 @@ export async function renderWorkOrder(view, ctx) {
     let severity = '';
     if (chk.anyFail && !w.repair_id) {
       severity = await dialog({
-        title: bi('btn.submit_acceptance'),
+        title: bi(submitKey),
         body: `<p>${bi('mt.fail_creates_repair')}</p><label for="sv">${bi('rp.severity')} <span class="req">*</span></label><select id="sv" class="inp sel"><option value="">${bi('field.choose')}</option>${SEVERITIES.map((s) => `<option value="${s}">${bi('severity.' + s)}</option>`).join('')}</select>`,
-        actions: [{ label: bi('btn.cancel'), value: null }, { label: bi('btn.submit_acceptance'), kind: 'primary', read: (wr) => $('#sv', wr).value }]
+        actions: [{ label: bi('btn.cancel'), value: null }, { label: bi(submitKey), kind: 'primary', read: (wr) => $('#sv', wr).value }]
       });
       if (severity === null) return;
       if (!severity) { toast(bi('rp.severity_required'), 'err'); return; }
@@ -900,7 +911,16 @@ export async function renderWorkOrder(view, ctx) {
     }
     busy(btn, false);
     if (res.ok && res.data && res.data.repair) toast(bi('mt.repair_created_toast', { C: res.data.repair.repair_code }), 'ok');
-    await afterWrite(res);
+    else if (res.ok && res.data && res.data.generated_work_order) toast(bi('mt.wo_generated', { C: res.data.generated_work_order.work_order_code }), 'ok');
+    await afterWrite(res, res.ok && res.data && res.data.status === 'COMPLETED' ? 'mt.completed_toast' : null);
+  });
+  // Phiếu cũ Chờ nghiệm thu (lúc còn bắt duyệt): Hoàn thành luôn (máy chủ không bắt duyệt nhận maintenance.submit lần nữa)
+  on('wo-finish', async (ev) => {
+    const btn = ev.currentTarget;
+    busy(btn, true);
+    const res = await writeOnline('maintenance.submit', { work_order_id: w.work_order_id }, { expected_version: base.record_version });
+    busy(btn, false);
+    await afterWrite(res, 'mt.completed_toast');
   });
   on('wo-replace', async () => { if (await replaceDialog('WO', w)) repaint(); });
   on('wo-assign', async () => { if (await assignDialog(w)) repaint(); });

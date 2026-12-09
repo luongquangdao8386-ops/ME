@@ -5,7 +5,7 @@
  * ===================================================================== */
 
 var APP_ID = 'ME';
-var SERVER_VERSION = '1.0.0-d4.50';
+var SERVER_VERSION = '1.0.0-d4.51';
 var API_CONTRACT_VERSION = '1.0';
 var SCHEMA_VERSION = '1.5.8';  // 1.5.0 = Đợt 1; 1.5.2 = thêm 10 sheet Đợt 2; 1.5.3 = thêm 10 sheet Đợt 3; 1.5.4 = thêm ResetRuns, ResetFiles (Đợt 4);
                                // 1.5.5 = kế hoạch năm: MaintenancePlans.plan_group_id + sheet AnnualPlans ("đợt" 5, d4.18);
@@ -97,6 +97,10 @@ var SETTINGS_DEFAULTS = [
   ['self_approval_exceptions', 'JSON', [], true, 1, 'Ngoại lệ tự duyệt', '自审批例外'],
   // d4.34 (người dùng yêu cầu 05/11/2026): cấp Quản trị (4) được tự duyệt/nghiệm thu/xác minh việc của chính mình; cấp 1–3 giữ quy tắc không tự duyệt
   ['admin_self_approval', 'BOOL', true, true, 1, 'Quản trị được tự duyệt việc của mình', '管理员可审批本人事项'],
+  // d4.51 (M&E – Đơn giản duyệt, người dùng chốt 05/12/2026): Tắt (mặc định) = lưu là có hiệu lực — nhân viên tự hoàn thành phiếu
+  // bảo trì/sửa chữa, đề nghị vật tư, lượng dùng, kiểm định, gia hạn HĐ, dịch vụ HĐ, bản vẽ, xác minh lộ điện… không gửi/duyệt;
+  // Bật = luồng gửi → duyệt/nghiệm thu như trước (không tự duyệt)
+  ['approval_required', 'BOOL', false, true, 1, 'Bắt buộc gửi duyệt / nghiệm thu (Tắt = lưu là có hiệu lực)', '必须提交审批/验收（关闭=保存即生效）'],
   // Đợt 2: phiếu bảo trì theo lịch được tạo trước hạn N ngày (đề xuất mặc định, phiên Đợt 2)
   ['wo_generate_days_ahead', 'INT', 7, true, 2, 'Tạo phiếu bảo trì trước hạn (ngày)', '提前生成保养工单（天）'],
   // d4.47 (Tách điện nước – Phiên 3): bỏ meter_boundary_window_hours, reading_self_edit_hours, meter_loss_tolerance; dòng cũ trong sheet

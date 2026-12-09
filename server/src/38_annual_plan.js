@@ -195,12 +195,17 @@ function annualPlanSubmit_(ctx) {
       if (Number(row.revision) > 1 && !trimStr_(row.change_reason_vi) && !trimStr_(row.change_reason_zh)) throw validationError_([fieldError_('change_reason', 'REQUIRED')]);
       row.status = 'SUBMITTED';
       row.submitted_by = ctx.user.user_id; row.submitted_at = isoVN_(now_());
+      // d4.51: không bắt duyệt → gửi là ban hành (mã KHN, bản đã duyệt trước cùng năm → SUPERSEDED)
+      var off = approvalOff_();
+      var writes = [];
+      if (off) annualApproveWrites_(ctx, readRows_('AnnualPlans'), cur, row, writes, row.submitted_at);
       cUpdate_(ctx, row);
+      writes.unshift({ sheet: 'AnnualPlans', mode: 'update', row: row });
       return {
-        writes: [{ sheet: 'AnnualPlans', mode: 'update', row: row }],
-        result: { entity_type: 'ANNUAL_PLAN', entity_id: row.annual_plan_id, status: row.status, record_version: row.record_version, record: projectRow_(ctx, row, 'AnnualPlans') },
+        writes: writes,
+        result: { entity_type: 'ANNUAL_PLAN', entity_id: row.annual_plan_id, status: row.status, display_code: row.annual_plan_code || undefined, record_version: row.record_version, record: projectRow_(ctx, row, 'AnnualPlans') },
         record_version: row.record_version,
-        audit: { entity_type: 'ANNUAL_PLAN', entity_id: row.annual_plan_id, before_json: { status: cur.status }, after_json: { status: row.status, year: row.year, revision: row.revision } }
+        audit: { entity_type: 'ANNUAL_PLAN', entity_id: row.annual_plan_id, before_json: { status: cur.status }, after_json: { status: row.status, code: off ? row.annual_plan_code : undefined, year: row.year, revision: row.revision }, auth_basis: off ? 'APPROVAL_OFF' : undefined }
       };
     }
   });
@@ -210,6 +215,21 @@ function annualPlanSubmit_(ctx) {
  * annual_plan.approve {annual_plan_id, decision: APPROVE | RETURN, reason}: C3/C4 + PIN, không tự duyệt (người tạo, người lập,
  * người gửi). Duyệt: cấp mã KHN-<năm>-<lần>, lần đã duyệt trước của năm → SUPERSEDED. Trả lại: bắt lý do.
  */
+/** Kế hoạch năm → Đã duyệt (duyệt, hoặc gửi khi không bắt duyệt — d4.51): lần ban hành + mã KHN, bản đã duyệt trước cùng năm → SUPERSEDED */
+function annualApproveWrites_(ctx, all, cur, row, writes, nowIso) {
+  row.revision = annualNextRevision_(all, Number(cur.year));
+  row.annual_plan_code = 'KHN-' + cur.year + '-' + annualPad2_(row.revision);
+  row.status = 'APPROVED';
+  row.approved_by = ctx.user.user_id; row.approved_at = nowIso;
+  all.forEach(function (r) {
+    if (r.annual_plan_id === cur.annual_plan_id || r.archived_at || Number(r.year) !== Number(cur.year) || r.status !== 'APPROVED') return;
+    var old = clone_(r); delete old.__row;
+    old.status = 'SUPERSEDED';
+    cUpdate_(ctx, old);
+    writes.push({ sheet: 'AnnualPlans', mode: 'update', row: old });
+  });
+}
+
 function annualPlanApprove_(ctx) {
   var p = ctx.req.payload || {};
   var errs = [];
@@ -234,17 +254,7 @@ function annualPlanApprove_(ctx) {
         row.return_reason = annualStr_(trimStr_(p.reason), 500);
         row.returned_by = ctx.user.user_id; row.returned_at = nowIso;
       } else {
-        row.revision = annualNextRevision_(all, Number(cur.year));
-        row.annual_plan_code = 'KHN-' + cur.year + '-' + annualPad2_(row.revision);
-        row.status = 'APPROVED';
-        row.approved_by = ctx.user.user_id; row.approved_at = nowIso;
-        all.forEach(function (r) {
-          if (r.annual_plan_id === cur.annual_plan_id || r.archived_at || Number(r.year) !== Number(cur.year) || r.status !== 'APPROVED') return;
-          var old = clone_(r); delete old.__row;
-          old.status = 'SUPERSEDED';
-          cUpdate_(ctx, old);
-          writes.push({ sheet: 'AnnualPlans', mode: 'update', row: old });
-        });
+        annualApproveWrites_(ctx, all, cur, row, writes, nowIso);
       }
       cUpdate_(ctx, row);
       writes.unshift({ sheet: 'AnnualPlans', mode: 'update', row: row });

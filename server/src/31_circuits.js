@@ -139,9 +139,12 @@ var PANEL_NUM_FIELDS_ = ['supply_voltage', 'rated_current'];
 var CIRCUIT_NUM_FIELDS_ = ['voltage', 'breaker_rating_a', 'cable_length_m'];
 var CIRCUIT_TEXT_FIELDS_ = ['breaker_model', 'protection_setting', 'cable_type'];
 
-function clearVerify_(row, kind) {
-  row.verified_by = '';
-  if (kind === 'PANEL') row.last_verified_at = ''; else row.verified_at = '';
+/** Sửa dữ liệu kỹ thuật → mất xác minh; không bắt duyệt (d4.51) → người lưu là người xác minh */
+function clearVerify_(row, kind, ctx) {
+  var off = ctx && approvalOff_();
+  var at = off ? isoVN_(now_()) : '';
+  row.verified_by = off ? ctx.user.user_id : '';
+  if (kind === 'PANEL') row.last_verified_at = at; else row.verified_at = at;
 }
 
 /** Tủ đổi khu vực theo thiết bị đã nối (B2): gọi khi lưu thiết bị (dưới khóa) */
@@ -238,7 +241,7 @@ function panelSave_(ctx, p) {
           if ((g.loadsByPanel[row.panel_id] || []).length) e2.push(fieldError_('panel_type', 'PANEL_SOURCE_FED'));
         }
         if (e2.length) throw validationError_(e2);
-        clearVerify_(row, 'PANEL');
+        clearVerify_(row, 'PANEL', ctx);
       }
       if (add) {
         qrKey = allocQrKey_();
@@ -337,7 +340,7 @@ function circuitSave_(ctx, p) {
         var g = circuitGraph_(over);
         var above = row.upstream_circuit_id ? 'C:' + row.upstream_circuit_id : 'P:' + row.panel_id;
         if (reaches_(g, above, 'C:' + row.circuit_id)) throw validationError_([fieldError_(row.upstream_circuit_id ? 'upstream_circuit_id' : 'panel_id', 'CIRCUIT_LOOP')]);
-        clearVerify_(row, 'CIRCUIT');
+        clearVerify_(row, 'CIRCUIT', ctx);
       }
       if (add) {
         qrKey = allocQrKey_();
@@ -427,8 +430,8 @@ function loadSave_(ctx, p) {
         }
       }
       // Phụ tải là dữ liệu kỹ thuật của lộ: đổi thì lộ mất xác minh
-      if (circ.verified_by || circ.verified_at) {
-        var c2 = clone_(circ); delete c2.__row; clearVerify_(c2, 'CIRCUIT'); cUpdate_(ctx, c2);
+      if (circ.verified_by || circ.verified_at || approvalOff_()) {
+        var c2 = clone_(circ); delete c2.__row; clearVerify_(c2, 'CIRCUIT', ctx); cUpdate_(ctx, c2);
         writes.push({ sheet: 'Circuits', mode: 'update', row: c2 });
       }
       if (!add) cUpdate_(ctx, row);
@@ -498,7 +501,22 @@ function circuitDrawingUpload_(ctx) {
     if (d.kind === 'DRAWING' && d.entity_type === p.entity_type && Number(d.file_version) >= ver) ver = Number(d.file_version) + 1;
   });
   var opts = { action: 'circuit.drawing.upload', extra: { approval_status: 'DRAFT', approved_by: '', approved_at: '', file_version: ver } };
+  // d4.51: không bắt duyệt → tải lên là bản vẽ hiện hành (bản đã duyệt trước → SUPERSEDED)
+  if (approvalOff_()) {
+    opts.extra.approval_status = 'APPROVED'; opts.extra.approved_by = ctx.user.user_id; opts.extra.approved_at = isoVN_(now_());
+    opts.after = function (c, row, writes) { drawingSupersedeWrites_(c, row, writes); };
+    opts.auth_basis = 'APPROVAL_OFF';
+  }
   return p.external_url !== undefined && p.content_b64 === undefined ? docAddLink_(ctx, opts) : docUpload_(ctx, opts);
+}
+
+/** Bản vẽ đã duyệt khác của cùng tủ/lộ → SUPERSEDED */
+function drawingSupersedeWrites_(ctx, d, writes) {
+  findAll_('Documents', 'entity_id', d.entity_id).forEach(function (o) {
+    if (o.document_id === d.document_id || o.kind !== 'DRAWING' || o.entity_type !== d.entity_type || o.approval_status !== 'APPROVED' || !o.active) return;
+    var o2 = clone_(o); delete o2.__row; o2.approval_status = 'SUPERSEDED'; cUpdate_(ctx, o2);
+    writes.push({ sheet: 'Documents', mode: 'update', row: o2 });
+  });
 }
 
 /**
@@ -527,11 +545,7 @@ function circuitDrawingApprove_(ctx) {
         row.approval_status = 'REJECTED';
       } else {
         row.approval_status = 'APPROVED'; row.approved_by = ctx.user.user_id; row.approved_at = nowIso;
-        findAll_('Documents', 'entity_id', d.entity_id).forEach(function (o) {
-          if (o.document_id === d.document_id || o.kind !== 'DRAWING' || o.entity_type !== d.entity_type || o.approval_status !== 'APPROVED' || !o.active) return;
-          var o2 = clone_(o); delete o2.__row; o2.approval_status = 'SUPERSEDED'; cUpdate_(ctx, o2);
-          writes.push({ sheet: 'Documents', mode: 'update', row: o2 });
-        });
+        drawingSupersedeWrites_(ctx, row, writes);
       }
       cUpdate_(ctx, row);
       writes.unshift({ sheet: 'Documents', mode: 'update', row: row });

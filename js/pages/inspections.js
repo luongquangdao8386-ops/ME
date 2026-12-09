@@ -4,7 +4,7 @@ import { ICON, toast, dialog, h, $, $$, setViewHtml, wireSearch, freshFilters, l
 import { excelLink } from '../excel-link.js';
 import { reportLink } from '../report-link.js';
 import { isWide } from '../shell.js';
-import { recs, byId, mapOf, can, canSync, boot, roleLevel, dueInfo, requirementRecordStatus, costModules, today, adminSelf } from '../data.js';
+import { recs, byId, mapOf, can, canSync, boot, roleLevel, dueInfo, requirementRecordStatus, costModules, today, adminSelf, approvalOff } from '../data.js';
 import { navigate, back } from '../router.js';
 import { afterCommit, syncNow } from '../app.js';
 import { enqueue, queueItems } from '../sync.js';
@@ -255,8 +255,8 @@ export async function renderInspectionRecord(view, ctx) {
     <div class="rec-top"><span class="code big">${esc(i.inspection_code)}</span>${badge('cert_status.' + i.status)}</div>
     ${r ? `<p><a href="#/inspections/${esc(r.requirement_id)}">${esc(r.requirement_code)}</a></p>` : ''}
     ${certBlock(i, vendors)}
-    ${i.submitted_by_name ? `<p class="muted small">${bi('btn.submit_review')}: ${esc(i.submitted_by_name)} · ${esc(fmtDateTime(i.submitted_at))}</p>` : ''}
-    ${i.approved_by_name ? `<p class="muted small">${bi('btn.approve')}: ${esc(i.approved_by_name)} · ${esc(fmtDateTime(i.approved_at))}</p>` : ''}
+    ${i.submitted_by_name ? `<p class="muted small">${bi(approvalOff() ? 'in.submitted_by' : 'btn.submit_review')}: ${esc(i.submitted_by_name)} · ${esc(fmtDateTime(i.submitted_at))}</p>` : ''}
+    ${i.approved_by_name && !(approvalOff() && i.approved_by === i.submitted_by) ? `<p class="muted small">${bi('btn.approve')}: ${esc(i.approved_by_name)} · ${esc(fmtDateTime(i.approved_at))}</p>` : ''}
     ${canApprove ? `<div class="row"><button type="button" class="btn small primary" id="ir-appr">${ICON.check}<span>${bi('btn.approve')}</span></button><button type="button" class="btn small" id="ir-rej">${bi('btn.reject')}</button></div>` : ''}
   </section>
   <section class="card tab-body"><h3>${bi('in.attachments')}</h3><div id="ir-docs"></div></section>`;

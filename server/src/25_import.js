@@ -889,7 +889,7 @@ function importCommit_(ctx) {
     var nowIso = isoVN_(now_());
     if (b.status === 'READY' || b.status === 'PENDING_APPROVAL') {
       if (b.status === 'READY' && b.imported_by !== ctx.user.user_id) throw validationError_([fieldError_('import_batch_id', 'INVALID_VALUE')]);
-      if (sensitive && b.imported_by === ctx.user.user_id && !adminSelfOk_(ctx)) throw apiError_('FORBIDDEN');
+      if (sensitive && b.imported_by === ctx.user.user_id && !adminSelfOk_(ctx) && !approvalOff_()) throw apiError_('FORBIDDEN');
       writeCells_('ImportBatches', b.__row, { status: 'COMMITTING', approved_by: ctx.user.user_id, committing_session_id: ctx.sid, commit_started_at: nowIso, updated_at: nowIso, record_version: (b.record_version || 1) + 1 });
     } else if (b.status === 'COMMITTING' || b.status === 'PARTIAL') {
       if (b.approved_by !== ctx.user.user_id) throw apiError_('FORBIDDEN');
@@ -1008,7 +1008,8 @@ function importCommit_(ctx) {
     writeCells_('ImportBatches', b.__row, upd);
     if (!left) writeAudit_({ user_id: ctx.user.user_id, device_id: ctx.req.device_id, action: 'import.commit', entity_type: 'IMPORT_BATCH', entity_id: b.import_batch_id,
       before_json: { imported_by: b.imported_by, total_rows: b.total_rows }, after_json: { status: status, committed: rows.length - failed - left, failed: failed, sensitive: sensitive, template: b.module },
-      operation_id: ctx.req.operation_id || '', import_batch_id: b.import_batch_id, auth_basis: authBasis_(ctx) });
+      operation_id: ctx.req.operation_id || '', import_batch_id: b.import_batch_id,
+      auth_basis: sensitive && b.imported_by === ctx.user.user_id && approvalOff_() && !adminSelfOk_(ctx) ? 'APPROVAL_OFF' : authBasis_(ctx) });
     Object.keys(upd).forEach(function (k) { b[k] = upd[k]; });
     return b;
   });

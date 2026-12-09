@@ -55,7 +55,12 @@ export async function costModules() {
 
 export function roleLevel() { return Number(session.user && session.user.role_level) || 0; }
 /** d4.34: cấp Quản trị tự duyệt/nghiệm thu/xác minh được việc của mình (máy chủ ≥ d4.34 gửi Settings admin_self_approval; máy chủ cũ không gửi → như trước) */
-export function adminSelf() { return roleLevel() === 4 && !!(session.settings && session.settings.admin_self_approval === true); }
+export function adminSelf() { return approvalOff() || (roleLevel() === 4 && !!(session.settings && session.settings.admin_self_approval === true)); }
+/**
+ * d4.51: không bắt gửi duyệt/nghiệm thu (Settings approval_required Tắt — mặc định): lưu là có hiệu lực, người làm bấm Hoàn thành.
+ * Máy chủ cũ không gửi khóa này → như trước (bắt duyệt).
+ */
+export function approvalOff() { return !!(session.settings && session.settings.approval_required === false); }
 export function isOwner() { return !!(session.user && session.user.is_system_owner && roleLevel() === 4); }
 
 /* ---------------- Ngày (giờ Việt Nam, ngày lịch) ---------------- */

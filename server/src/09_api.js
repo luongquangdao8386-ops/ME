@@ -180,7 +180,9 @@ var PIN_WAIVERS_ = {
 /** Thao tác làm đổi hạn: ghi xong thì tính lại Alerts ngay (không đợi trigger hằng ngày) */
 var DUE_ACTIONS_ = {
   'inspection.approve': 1, 'inspection.revoke': 1, 'inspection.requirement.edit': 1,
-  'contract.create': 1, 'contract.edit': 1, 'contract.editTerms': 1, 'contract.archive': 1, 'contract.close': 1, 'contract.renewal.approve': 1
+  'contract.create': 1, 'contract.edit': 1, 'contract.editTerms': 1, 'contract.archive': 1, 'contract.close': 1, 'contract.renewal.approve': 1,
+  // d4.51: không bắt duyệt → nộp/gửi là có hiệu lực, hạn đổi ngay
+  'inspection.submit': 'OFF', 'contract.renewal.submit': 'OFF'
 };
 
 /** Action không cần phiên (chỉ qua bước 1 và 3 của 4.2) */
@@ -379,7 +381,7 @@ function dispatchInner_(req, viaPush) {
   if (def.net === 'pin' && !verifyReauth_(ctx, req.reauth_token) && !(PIN_WAIVERS_[req.action] && PIN_WAIVERS_[req.action](ctx))) throw apiError_('REAUTH_REQUIRED');
   ctx.viaPush = !!viaPush;
   var out = HANDLERS_[req.action](ctx);
-  if (DUE_ACTIONS_[req.action] && out && out.ok) afterDueChange_();
+  if (DUE_ACTIONS_[req.action] && (DUE_ACTIONS_[req.action] !== 'OFF' || approvalOff_()) && out && out.ok) afterDueChange_();
   if (out && out.__envelope) return out.__envelope; // sync.push: phản hồi giống action gốc
   var env = out && out.state === 'COMMITTED' && out.ok ? envelope_(req, out)
     : envelope_(req, { ok: true, code: 'OK', data: out, sync_cursor: out && out.sync_cursor ? String(out.sync_cursor) : null });

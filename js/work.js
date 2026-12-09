@@ -1,7 +1,7 @@
 // Phiếu công việc Đợt 2 (bảo trì, sửa chữa): gộp nháp trên máy lên bản máy chủ, điều kiện Gửi nghiệm thu (5.1.1, C8),
 // danh sách Công việc (5.2), quyền phía client (chỉ để ẩn/hiện nút; máy chủ kiểm lại)
 import { session, bi, badge, esc, nameText, fmtNumber } from './core.js';
-import { recs, mapOf, can, today, daysBetween, adminSelf } from './data.js';
+import { recs, mapOf, can, today, daysBetween, adminSelf, approvalOff } from './data.js';
 import { queueItems, enqueue } from './sync.js';
 
 export const WO_OPEN = new Set(['DRAFT', 'ASSIGNED', 'IN_PROGRESS', 'PENDING_ACCEPTANCE']);
@@ -33,7 +33,11 @@ export function overlayWorkOrder(wo, results, ops) {
   for (const o of open) {
     const p = o.payload || {};
     if (o.action === 'maintenance.execute') {
-      if (w.status === 'ASSIGNED') w.status = 'IN_PROGRESS';
+      // d4.51: không bắt duyệt → phiếu Nháp cũng bắt đầu làm được, người bắt đầu nhận việc nếu chưa giao
+      if (w.status === 'ASSIGNED' || (approvalOff() && w.status === 'DRAFT')) {
+        w.status = 'IN_PROGRESS';
+        if (approvalOff() && !w.assignee_user_id) { w.assignee_user_id = o.user_id || uid(); w.assignee_name = (session.user && session.user.display_name) || ''; }
+      }
       for (const k of ['start_at', 'end_at', 'downtime_start_at', 'downtime_end_at', 'downtime_note', 'labor_minutes', 'operating_hours', 'overall_result', 'result_vi', 'result_zh']) {
         if (p[k] !== undefined) w[k] = p[k];
       }
@@ -45,7 +49,7 @@ export function overlayWorkOrder(wo, results, ops) {
       }
       w._local = true;
     }
-    if (o.action === 'maintenance.submit') { w.status = 'PENDING_ACCEPTANCE'; w._local = true; w._local_submit = true; }
+    if (o.action === 'maintenance.submit') { w.status = approvalOff() ? 'COMPLETED' : 'PENDING_ACCEPTANCE'; w._local = true; w._local_submit = true; }
   }
   return {
     wo: w, results: rs, local: open.length > 0, pending: open,
@@ -62,7 +66,10 @@ export function overlayRepair(rep, tasks, ops) {
   for (const o of open) {
     const p = o.payload || {};
     if (o.action === 'repair.editReport' || o.action === 'repair.process') {
-      if (o.action === 'repair.process' && r.status === 'ASSIGNED') r.status = 'IN_PROGRESS';
+      if (o.action === 'repair.process' && (r.status === 'ASSIGNED' || (approvalOff() && r.status === 'REPORTED'))) {
+        r.status = 'IN_PROGRESS';
+        if (approvalOff() && !r.assignee_user_id) { r.assignee_user_id = o.user_id || uid(); r.assignee_name = (session.user && session.user.display_name) || ''; }
+      }
       for (const [k, v] of Object.entries(p)) if (k !== 'repair_id' && k !== 'tasks') r[k] = v;
       for (const t of p.tasks || []) {
         const cur = ts.find((x) => x.repair_task_id === t.repair_task_id);
@@ -71,7 +78,7 @@ export function overlayRepair(rep, tasks, ops) {
       }
       r._local = true;
     }
-    if (o.action === 'repair.submit') { r.status = 'PENDING_ACCEPTANCE'; r._local = true; r._local_submit = true; }
+    if (o.action === 'repair.submit') { r.status = approvalOff() ? 'COMPLETED' : 'PENDING_ACCEPTANCE'; r._local = true; r._local_submit = true; }
   }
   return { repair: r, tasks: ts.filter((t) => !t._removed), local: open.length > 0, pending: open, blocked: open.some((o) => o.blocked), rejected: mine.filter((o) => o.state === 'REJECTED' || o.state === 'CONFLICT') };
 }
@@ -291,7 +298,9 @@ export async function workItems({ mine = false, kinds = ['WO', 'REPAIR'] } = {})
     for (const w0 of [...(await recs('WORK_ORDER')), ...loc.wos]) {
       if (!WO_OPEN.has(w0.status)) continue;
       const w = w0._local ? w0 : overlayWorkOrder(w0, [], ops).wo;
-      if (mine && w.assignee_user_id !== u && w.created_by !== u) continue;
+      if (!WO_OPEN.has(w.status)) continue; // Hoàn thành trên máy, chờ gửi
+      // d4.51: không bắt duyệt → phiếu chưa giao ai là việc chung, hiện trong "Của tôi" để ai cũng nhận làm
+      if (mine && w.assignee_user_id !== u && w.created_by !== u && !(approvalOff() && !w.assignee_user_id)) continue;
       const e = eqs.get(w.equipment_id);
       out.push({ kind: 'WO', id: w.work_order_id, code: w.work_order_code, rec: w, eq: e, loc: e ? locs.get(e.location_id) : null, date: w.due_date, group: groupOf('WO', w), href: '/maintenance/wo/' + w.work_order_id, local: !!w._local });
     }
@@ -300,8 +309,9 @@ export async function workItems({ mine = false, kinds = ['WO', 'REPAIR'] } = {})
     for (const r0 of [...(await recs('REPAIR')), ...loc.reps]) {
       if (!REPAIR_OPEN.has(r0.status)) continue;
       const r = overlayRepair(r0, [], ops).repair;
+      if (!REPAIR_OPEN.has(r.status)) continue;
       const assignees = [r.assignee_user_id, ...tasks.filter((t) => t.repair_id === r.repair_id).map((t) => t.assignee_user_id)];
-      if (mine && !assignees.includes(u) && r.reported_by !== u) continue;
+      if (mine && !assignees.includes(u) && r.reported_by !== u && !(approvalOff() && !r.assignee_user_id)) continue;
       const e = eqs.get(r.equipment_id);
       out.push({ kind: 'REPAIR', id: r.repair_id, code: r.repair_code, rec: r, eq: e, loc: e ? locs.get(e.location_id) : null, date: String(r.reported_at || '').slice(0, 10), group: groupOf('REPAIR', r), href: '/repairs/' + r.repair_id, local: !!r._local });
     }

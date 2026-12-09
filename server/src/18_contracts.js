@@ -390,13 +390,31 @@ function contractRenewalSubmit_(ctx) {
       if (!cur.end_date) throw validationError_([fieldError_('end_date', 'REQUIRED')]);
       var row = clone_(cur); delete row.__row;
       row.status = 'PENDING_APPROVAL'; row.submitted_by = ctx.user.user_id; row.submitted_at = isoVN_(now_());
+      // d4.51: không bắt duyệt → gửi là có hiệu lực (phiên mới hiện hành ngay)
+      var off = approvalOff_();
+      var writes = [];
+      if (off) renewalApplyWrites_(ctx, cur, row, writes, row.submitted_at);
       cUpdate_(ctx, row);
+      writes.unshift({ sheet: 'Contracts', mode: 'update', row: row });
       return {
-        writes: [{ sheet: 'Contracts', mode: 'update', row: row }], result: contractResult_(ctx, row), record_version: row.record_version,
-        audit: { entity_type: 'CONTRACT', entity_id: row.contract_id, before_json: { status: cur.status }, after_json: { status: 'PENDING_APPROVAL' } }
+        writes: writes, result: contractResult_(ctx, row), record_version: row.record_version,
+        audit: { entity_type: 'CONTRACT', entity_id: row.contract_id, before_json: { status: cur.status }, after_json: { status: row.status, end_date: off ? row.end_date : undefined, due_revision: off ? row.due_revision : undefined }, auth_basis: off ? 'APPROVAL_OFF' : undefined }
       };
     }
   });
+}
+
+/** Phiên gia hạn → hiện hành (duyệt, hoặc gửi khi không bắt duyệt — d4.51): phiên cũ SUPERSEDED, tem QR trỏ sang phiên mới */
+function renewalApplyWrites_(ctx, cur, row, writes, nowIso) {
+  var prev = findOne_('Contracts', 'contract_id', cur.previous_contract_id);
+  if (!prev || prev.lifecycle_status !== 'ACTIVE') throw validationError_([fieldError_('previous_contract_id', 'INVALID_VALUE')]);
+  row.status = 'APPROVED'; row.lifecycle_status = 'ACTIVE'; row.approved_by = ctx.user.user_id; row.approved_at = nowIso;
+  row.due_revision = contractDueRevision_(row);
+  var pv = clone_(prev); delete pv.__row;
+  pv.lifecycle_status = 'SUPERSEDED'; cUpdate_(ctx, pv);
+  writes.push({ sheet: 'Contracts', mode: 'update', row: pv });
+  var qr = findOne_('QrRegistry', 'entity_id', prev.contract_id);
+  if (qr) { var q2 = clone_(qr); delete q2.__row; q2.entity_id = row.contract_id; q2.label_vi = row.title_vi; q2.label_zh = row.title_zh; writes.push({ sheet: 'QrRegistry', mode: 'update', row: q2 }); }
 }
 
 /**
@@ -424,16 +442,7 @@ function contractRenewalApprove_(ctx) {
       if (p.decision === 'REJECT') {
         row.status = 'REJECTED';
       } else {
-        var prev = findOne_('Contracts', 'contract_id', cur.previous_contract_id);
-        if (!prev || prev.lifecycle_status !== 'ACTIVE') throw validationError_([fieldError_('previous_contract_id', 'INVALID_VALUE')]);
-        var nowIso = isoVN_(now_());
-        row.status = 'APPROVED'; row.lifecycle_status = 'ACTIVE'; row.approved_by = ctx.user.user_id; row.approved_at = nowIso;
-        row.due_revision = contractDueRevision_(row);
-        var pv = clone_(prev); delete pv.__row;
-        pv.lifecycle_status = 'SUPERSEDED'; cUpdate_(ctx, pv);
-        writes.push({ sheet: 'Contracts', mode: 'update', row: pv });
-        var qr = findOne_('QrRegistry', 'entity_id', prev.contract_id);
-        if (qr) { var q2 = clone_(qr); delete q2.__row; q2.entity_id = row.contract_id; q2.label_vi = row.title_vi; q2.label_zh = row.title_zh; writes.push({ sheet: 'QrRegistry', mode: 'update', row: q2 }); }
+        renewalApplyWrites_(ctx, cur, row, writes, isoVN_(now_()));
       }
       cUpdate_(ctx, row);
       writes.unshift({ sheet: 'Contracts', mode: 'update', row: row });
@@ -469,13 +478,15 @@ function contractServiceRecord_(ctx) {
   return executeWrite_(ctx, {
     entity_type: 'CONTRACT_SERVICE', entity_id: p.service_id,
     build: function () {
+      // d4.51: không bắt duyệt → ghi kết quả là đã nghiệm thu (vẫn sửa được)
+      var off = approvalOff_();
       var cur = findOne_('ContractServices', 'service_id', p.service_id);
       var contractId = cur ? cur.contract_id : p.contract_id;
       var c = findOne_('Contracts', 'contract_id', contractId);
       if (!c || c.archived_at || c.lifecycle_status !== 'ACTIVE') throw validationError_([fieldError_('contract_id', 'NOT_FOUND')]);
       if (cur) {
         assertVersion_(ctx, cur, 'CONTRACT_SERVICE', 'ContractServices');
-        if (cur.status === 'ACCEPTED') throw validationError_([fieldError_('service_id', 'INVALID_VALUE')]);
+        if (cur.status === 'ACCEPTED' && !off) throw validationError_([fieldError_('service_id', 'INVALID_VALUE')]);
       }
       if (p.contract_equipment_id) {
         var ce = findOne_('ContractEquipment', 'contract_equipment_id', p.contract_equipment_id);
@@ -491,13 +502,14 @@ function contractServiceRecord_(ctx) {
       if (p.vendor_contact !== undefined) row.vendor_contact = trimStr_(p.vendor_contact).slice(0, 120);
       if (p.cost !== undefined) { row.cost = p.cost === '' || p.cost === null ? '' : Number(p.cost); row.currency = row.cost === '' ? '' : (p.currency || setting_('default_currency')); }
       row.status = 'DONE';
+      if (off) { row.status = 'ACCEPTED'; row.accepted_by = ctx.user.user_id; row.accepted_at = isoVN_(now_()); }
       if (cur) cUpdate_(ctx, row); else cNew_(ctx, row);
       var writes = [{ sheet: 'ContractServices', mode: cur ? 'update' : 'insert', row: row }];
       return {
         writes: writes,
         result: { entity_type: 'CONTRACT_SERVICE', entity_id: row.service_id, record_version: row.record_version, record: projectRow_(ctx, row, 'ContractServices') },
         record_version: row.record_version,
-        audit: { entity_type: 'CONTRACT', entity_id: contractId, before_json: before, after_json: { service_id: row.service_id, performed_at: row.performed_at, status: 'DONE' } }
+        audit: { entity_type: 'CONTRACT', entity_id: contractId, before_json: before, after_json: { service_id: row.service_id, performed_at: row.performed_at, status: row.status }, auth_basis: off ? 'APPROVAL_OFF' : undefined }
       };
     }
   });

@@ -4,7 +4,7 @@
 import { bi, biText, esc, api, fmtDate, fmtDateTime, fmtNumber, badge, biName, nameText, uuid, resMsg, session } from '../core.js';
 import { ICON, toast, toTop, dialog, $, $$, setViewHtml, wireSearch, freshFilters } from '../ui.js';
 import { isWide } from '../shell.js';
-import { recs, byId, mapOf, can, invalidate, adminSelf } from '../data.js';
+import { recs, byId, mapOf, can, invalidate, adminSelf, approvalOff } from '../data.js';
 import { upsertLocal } from '../sync.js';
 import { navigate, back } from '../router.js';
 import { afterCommit } from '../app.js';
@@ -508,7 +508,7 @@ async function drawingsHtml(type, id, p) {
     : `<p class="muted">${bi('doc.none')}</p>`}
     ${p.upload ? `<div class="row upload-row"><label class="btn small file${online ? '' : ' disabled'}">${ICON.upload}<span>${bi('ci.drawing_upload')}</span><input type="file" accept="application/pdf,image/jpeg,image/png" data-dr-up="1" hidden ${online ? '' : 'disabled'}></label>
       <button type="button" class="btn small" data-dr-link="1" ${online ? '' : 'disabled'}>${ICON.link}<span>${bi('ci.drawing_link')}</span></button></div>
-      <p class="muted small">${bi('ci.drawing_note')}</p>` : ''}
+      <p class="muted small">${bi(approvalOff() ? 'ci.drawing_note_off' : 'ci.drawing_note')}</p>` : ''}
     <div class="up-status muted small" aria-live="polite"></div>`;
 }
 

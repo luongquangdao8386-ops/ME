@@ -77,12 +77,14 @@ function matreqCreate_(ctx) {
       authWork_(ctx, 'matreq.create', wk, cur ? cur.requested_by : ctx.user.user_id);
       if (WORK_FINAL_[wk.work.status]) throw validationError_([fieldError_('work_id', 'STATUS_INVALID')]);
       var nowIso = isoVN_(now_());
+      var off = approvalOff_();
       var su = {};
       var row, before = null;
       if (cur) {
         assertVersion_(ctx, cur, 'MATERIAL_REQUEST', 'MaterialRequests');
-        if (cur.status !== 'DRAFT') throw validationError_([fieldError_('request_id', 'STATUS_INVALID')]);
-        if (ctx.auth.conds.length && cur.requested_by !== ctx.user.user_id) throw apiError_('FORBIDDEN');
+        // d4.51: không bắt duyệt → đề nghị lưu là Đã duyệt, vẫn sửa được khi phiếu còn mở
+        if (cur.status !== 'DRAFT' && !(off && cur.status === 'APPROVED')) throw validationError_([fieldError_('request_id', 'STATUS_INVALID')]);
+        if (Number(ctx.user.role_level) < 3 && cur.requested_by !== ctx.user.user_id) throw apiError_('FORBIDDEN');
         before = { needed_at: cur.needed_at, note_vi: cur.note_vi };
         row = clone_(cur); delete row.__row;
       } else {
@@ -131,13 +133,20 @@ function matreqCreate_(ctx) {
       });
       if (e2.length) throw validationError_(e2);
       if (!cur && active < 1) throw validationError_([fieldError_('lines', 'REQUIRED')]);
+      if (off) {
+        // Lưu là có hiệu lực: Đã duyệt, SL duyệt = SL đề nghị (người duyệt = người lưu)
+        if (cur && active < 1) throw validationError_([fieldError_('lines', 'REQUIRED')]);
+        if (row.status !== 'APPROVED') { row.submitted_at = row.submitted_at || nowIso; }
+        row.status = 'APPROVED'; row.approved_by = ctx.user.user_id; row.approved_at = nowIso;
+        matreqApproveLines_(ctx, row.request_id, writes);
+      }
       if (cur) cUpdate_(ctx, row); else cNew_(ctx, row);
       writes.unshift({ sheet: 'MaterialRequests', mode: cur ? 'update' : 'insert', row: row });
       return {
         writes: writes, state: su,
-        result: { entity_type: 'MATERIAL_REQUEST', entity_id: row.request_id, display_code: row.request_code, record_version: row.record_version, record: projectRow_(ctx, row, 'MaterialRequests') },
+        result: { entity_type: 'MATERIAL_REQUEST', entity_id: row.request_id, display_code: row.request_code, status: row.status, record_version: row.record_version, record: projectRow_(ctx, row, 'MaterialRequests') },
         record_version: row.record_version,
-        audit: { entity_type: wk.wt.entity, entity_id: row.work_id, before_json: before, after_json: { request_id: row.request_id, request_code: row.request_code, lines: active } }
+        audit: { entity_type: wk.wt.entity, entity_id: row.work_id, before_json: before, after_json: { request_id: row.request_id, request_code: row.request_code, lines: active, status: row.status }, auth_basis: off ? 'APPROVAL_OFF' : undefined }
       };
     }
   });
@@ -164,7 +173,27 @@ function setRequestStatus_(ctx, req, status, writes, extra) {
   });
 }
 
-/** matreq.submit {request_id}: Nháp → Chờ duyệt (người đề nghị, C3/C4) */
+/**
+ * d4.51: dòng đề nghị theo đề nghị Đã duyệt khi không bắt duyệt — mọi dòng còn hiệu lực (dòng vừa sửa nằm trong writes, dòng khác đọc
+ * từ sheet) thành APPROVED với SL duyệt = SL đề nghị.
+ */
+function matreqApproveLines_(ctx, requestId, writes) {
+  var seen = {};
+  writes.forEach(function (x) {
+    if (x.sheet !== 'MaterialRequestLines') return;
+    seen[x.row.request_line_id] = 1;
+    if (x.row.archived_at) return;
+    x.row.status = 'APPROVED'; x.row.approved_qty = Number(x.row.requested_qty);
+  });
+  requestLines_(requestId).forEach(function (l) {
+    if (seen[l.request_line_id] || (l.status === 'APPROVED' && Number(l.approved_qty) === Number(l.requested_qty))) return;
+    var l2 = clone_(l); delete l2.__row; l2.status = 'APPROVED'; l2.approved_qty = Number(l.requested_qty);
+    cUpdate_(ctx, l2);
+    writes.push({ sheet: 'MaterialRequestLines', mode: 'update', row: l2 });
+  });
+}
+
+/** matreq.submit {request_id}: Nháp → Chờ duyệt (người đề nghị, C3/C4); d4.51 không bắt duyệt → Đã duyệt luôn */
 function matreqSubmit_(ctx) {
   var p = ctx.req.payload || {};
   var r0 = matreqOrThrow_(p.request_id);
@@ -180,15 +209,19 @@ function matreqSubmit_(ctx) {
       if (!requestLines_(r.request_id).length) throw validationError_([fieldError_('lines', 'REQUIRED')]);
       if (WORK_FINAL_[wk.work.status]) throw validationError_([fieldError_('work_id', 'STATUS_INVALID')]);
       var row = clone_(r); delete row.__row;
-      row.status = 'PENDING_APPROVAL'; row.submitted_at = isoVN_(now_());
+      var off = approvalOff_();
+      var nowIso = isoVN_(now_());
+      row.status = off ? 'APPROVED' : 'PENDING_APPROVAL'; row.submitted_at = nowIso;
+      if (off) { row.approved_by = ctx.user.user_id; row.approved_at = nowIso; }
       cUpdate_(ctx, row);
       var writes = [{ sheet: 'MaterialRequests', mode: 'update', row: row }];
-      setRequestStatus_(ctx, r, 'PENDING_APPROVAL', writes);
+      if (off) setRequestStatus_(ctx, r, 'APPROVED', writes, function (l2) { l2.approved_qty = Number(l2.requested_qty); });
+      else setRequestStatus_(ctx, r, 'PENDING_APPROVAL', writes);
       return {
         writes: writes,
-        result: { entity_type: 'MATERIAL_REQUEST', entity_id: row.request_id, display_code: row.request_code, record_version: row.record_version, record: projectRow_(ctx, row, 'MaterialRequests') },
+        result: { entity_type: 'MATERIAL_REQUEST', entity_id: row.request_id, display_code: row.request_code, status: row.status, record_version: row.record_version, record: projectRow_(ctx, row, 'MaterialRequests') },
         record_version: row.record_version,
-        audit: { entity_type: wk.wt.entity, entity_id: r.work_id, before_json: { request_id: r.request_id, status: 'DRAFT' }, after_json: { status: row.status } }
+        audit: { entity_type: wk.wt.entity, entity_id: r.work_id, before_json: { request_id: r.request_id, status: 'DRAFT' }, after_json: { status: row.status }, auth_basis: off ? 'APPROVAL_OFF' : undefined }
       };
     }
   });
@@ -315,8 +348,10 @@ function usageRecord_(ctx) {
     build: function () {
       var wk = workOrThrow_(p.work_type, p.work_id);
       authWork_(ctx, 'usage.record', wk, null);
-      var lvl2 = ctx.auth.conds.length > 0;
-      var okStatus = lvl2 ? ['ASSIGNED', 'IN_PROGRESS'] : ['ASSIGNED', 'IN_PROGRESS', 'PENDING_ACCEPTANCE'];
+      var lvl2 = Number(ctx.user.role_level) < 3;
+      var off = approvalOff_();
+      // d4.51: không bắt duyệt → ghi lượng dùng khi phiếu còn mở (kể cả Nháp/Mới báo), dòng lưu là Đã xác nhận
+      var okStatus = off ? Object.keys(p.work_type === 'REPAIR' ? REPAIR_OPEN_ : WO_OPEN_) : (lvl2 ? ['ASSIGNED', 'IN_PROGRESS'] : ['ASSIGNED', 'IN_PROGRESS', 'PENDING_ACCEPTANCE']);
       if (okStatus.indexOf(wk.work.status) < 0) throw validationError_([fieldError_('work_id', 'STATUS_INVALID')]);
       var nowIso = isoVN_(now_());
       var writes = [], e2 = [];
@@ -325,7 +360,7 @@ function usageRecord_(ctx) {
         var cu = findOne_('MaterialUsageLines', 'usage_line_id', l.usage_line_id);
         if (cu && (cu.work_id !== p.work_id || cu.work_type !== wk.wt.entity || cu.archived_at)) { e2.push(fieldError_(f, 'NOT_FOUND')); return; }
         if (cu) {
-          if (cu.status === 'CONFIRMED') { e2.push(fieldError_(f, 'STATUS_INVALID')); return; }
+          if (cu.status === 'CONFIRMED' && !off) { e2.push(fieldError_(f, 'STATUS_INVALID')); return; }
           if (lvl2 && cu.recorded_by !== ctx.user.user_id) { e2.push(fieldError_(f, 'INVALID_VALUE')); return; }
           if (l.expected_version !== undefined && Number(l.expected_version) !== Number(cu.record_version)) {
             throw apiError_('VERSION_CONFLICT', { entity_type: 'MATERIAL_USAGE', server: projectRow_(ctx, cu, 'MaterialUsageLines'), server_version: cu.record_version });
@@ -357,7 +392,8 @@ function usageRecord_(ctx) {
         u2.material_id = matId; u2.unit = mat.base_unit || '';
         u2.actual_used_qty = used === null ? 0 : used; u2.scrap_qty = scrap === null ? 0 : scrap;
         if (l.request_line_id !== undefined) u2.request_line_id = l.request_line_id || '';
-        u2.status = 'PENDING_CONFIRMATION';
+        if (off) { u2.status = 'CONFIRMED'; u2.confirmed_by = ctx.user.user_id; u2.confirmed_at = nowIso; }
+        else u2.status = 'PENDING_CONFIRMATION';
         var tr = trs[l.usage_line_id];
         if (tr) { u2.note_vi = tr.values.note_vi; u2.note_zh = tr.values.note_zh; u2.i18n_meta = Object.assign({}, u2.i18n_meta || {}, tr.meta); }
         if (cu) cUpdate_(ctx, u2); else cNew_(ctx, u2);
@@ -370,7 +406,7 @@ function usageRecord_(ctx) {
           entity_type: wk.wt.entity, entity_id: p.work_id, record_version: null,
           lines: writes.map(function (x) { return projectRow_(ctx, x.row, 'MaterialUsageLines'); })
         },
-        audit: { entity_type: wk.wt.entity, entity_id: p.work_id, before_json: null, after_json: { usage_lines: writes.map(function (x) { return { id: x.row.usage_line_id, used: x.row.actual_used_qty, scrap: x.row.scrap_qty, removed: !!x.row.archived_at }; }) } }
+        audit: { entity_type: wk.wt.entity, entity_id: p.work_id, before_json: null, after_json: { usage_lines: writes.map(function (x) { return { id: x.row.usage_line_id, used: x.row.actual_used_qty, scrap: x.row.scrap_qty, removed: !!x.row.archived_at, status: x.row.status }; }) }, auth_basis: off ? 'APPROVAL_OFF' : undefined }
       };
     }
   });
@@ -405,7 +441,7 @@ function usageConfirm_(ctx) {
       pick.forEach(function (u) {
         if (u.status !== 'PENDING_CONFIRMATION') { if (ids) throw validationError_([fieldError_('usage_lines[' + u.usage_line_id + ']', 'STATUS_INVALID')]); return; }
         if (u.recorded_by === ctx.user.user_id) {
-          if (ids || adminSelfOk_(ctx)) basis = assertNotSelf_(ctx, 'usage.confirm', [u.recorded_by]);
+          if (ids || adminSelfOk_(ctx) || approvalOff_()) basis = assertNotSelf_(ctx, 'usage.confirm', [u.recorded_by]);
           else { skipped.push(u.usage_line_id); return; }
         }
         var u2 = clone_(u); delete u2.__row;
@@ -531,8 +567,10 @@ function partReplace_(ctx) {
     build: function () {
       var wk = workOrThrow_(p.work_type, p.work_id);
       var lvl2 = ctx.auth && ctx.auth.conds.length > 0;
+      var off = approvalOff_();
       if (lvl2 && wk.assignees.indexOf(ctx.user.user_id) < 0) throw apiError_('FORBIDDEN');
-      var okStatus = lvl2 ? ['ASSIGNED', 'IN_PROGRESS'] : ['ASSIGNED', 'IN_PROGRESS', 'PENDING_ACCEPTANCE'];
+      // d4.51: không bắt duyệt → thay linh kiện khi phiếu còn mở; liên kết mới do cấp 2 lắp có hiệu lực luôn
+      var okStatus = off ? Object.keys(p.work_type === 'REPAIR' ? REPAIR_OPEN_ : WO_OPEN_) : (lvl2 ? ['ASSIGNED', 'IN_PROGRESS'] : ['ASSIGNED', 'IN_PROGRESS', 'PENDING_ACCEPTANCE']);
       if (okStatus.indexOf(wk.work.status) < 0) throw validationError_([fieldError_('work_id', 'STATUS_INVALID')]);
       if (findRowNums_('EquipmentPartEvents', 'event_id', p.event_id).length) throw validationError_([fieldError_('event_id', 'ID_EXISTS')]);
       var eqId = wk.work.equipment_id;
@@ -567,7 +605,7 @@ function partReplace_(ctx) {
           equipment_part_id: nid, equipment_id: eqId, material_id: newMat.material_id,
           installed_qty: old ? old.installed_qty : qty, unit: newMat.base_unit || '',
           function_vi: old ? old.function_vi : '', function_zh: old ? old.function_zh : '', alternate_part_id: '', compatibility_note: '',
-          approved_by: Number(ctx.user.role_level) >= 3 ? ctx.user.user_id : '',
+          approved_by: Number(ctx.user.role_level) >= 3 || off ? ctx.user.user_id : '',
           position_vi: old ? old.position_vi : tr.values.position_vi, position_zh: old ? old.position_zh : tr.values.position_zh,
           effective_from: at.slice(0, 10), removed_at: '', i18n_meta: old && old.i18n_meta ? old.i18n_meta : (tr.meta.position ? { position: tr.meta.position } : {})
         });

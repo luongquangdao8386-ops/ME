@@ -3,7 +3,7 @@ import { bi, biText, esc, fmtDate, fmtDateTime, badge } from '../core.js';
 import { ICON, toTop, $, $$, setViewHtml, wireSearch, freshFilters, listChunk, wireMore } from '../ui.js';
 import { isWide } from '../shell.js';
 import { navigate } from '../router.js';
-import { can, roleLevel } from '../data.js';
+import { can, roleLevel, approvalOff } from '../data.js';
 import { workItems, statusBadge, prioBadges, workTitle, eqText, pendingForMe, pendingPanelHtml } from '../work.js';
 
 const GROUPS = ['OVERDUE', 'TODAY', 'UPCOMING', 'PENDING_ACCEPTANCE'];
@@ -31,6 +31,8 @@ export async function renderWork(view, ctx) {
   const q = filt.q.trim().toLowerCase();
   if (q) items = items.filter((x) => [x.code, x.eq && x.eq.equipment_code, x.eq && x.eq.name_vi, x.eq && x.eq.name_zh, x.rec.title_vi, x.rec.title_zh, x.rec.symptom_vi, x.rec.symptom_zh].join(' ').normalize('NFC').toLowerCase().includes(q));
   const count = (g) => items.filter((x) => x.group === g).length;
+  // d4.51: không bắt nghiệm thu → bỏ nhóm Chờ nghiệm thu (còn phiếu cũ đang chờ thì vẫn hiện để đóng)
+  const groups = GROUPS.filter((g) => g !== 'PENDING_ACCEPTANCE' || !approvalOff() || count(g));
   const toolbar = `<div class="toolbar">
     <div class="search"><span>${ICON.search}</span><input id="wk-q" type="search" value="${esc(filt.q)}" placeholder="${esc(biText('wk.search_placeholder'))}" autocomplete="off"></div>
     <div class="chips">
@@ -62,7 +64,7 @@ export async function renderWork(view, ctx) {
         <td>${statusBadge(x.kind, x.rec.status)} ${x.local ? `<span class="badge t-amber">${bi('sync.local_saved')}</span>` : ''}</td></tr>`).join('')}</tbody></table></div>
       ${items.length > PAGE ? `<div class="row pager"><button type="button" class="btn small" id="wk-prev" ${filt.page ? '' : 'disabled'}>‹</button><span class="muted small">${filt.page + 1} / ${Math.ceil(items.length / PAGE)}</span><button type="button" class="btn small" id="wk-next" ${(filt.page + 1) * PAGE < items.length ? '' : 'disabled'}>›</button></div>` : ''}`;
   } else {
-    body = GROUPS.map((g) => {
+    body = groups.map((g) => {
       const all = items.filter((x) => x.group === g);
       if (!all.length) return '';
       const { shown: list, more } = listChunk('wk-' + g, all, JSON.stringify(filt));
@@ -76,7 +78,7 @@ export async function renderWork(view, ctx) {
     }).join('');
   }
   // Việc chờ tôi nghiệm thu/duyệt (C3/C4) lên đầu — số trên nút Công việc chỉ tới đây
-  setViewHtml(view, pendingPanelHtml(await pendingForMe()) + toolbar + `<div class="wk-counts muted small">${GROUPS.map((g) => `${bi('wk.group.' + g)}: <strong>${count(g)}</strong>`).join(' · ')}</div>` + body);
+  setViewHtml(view, pendingPanelHtml(await pendingForMe()) + toolbar + `<div class="wk-counts muted small">${groups.map((g) => `${bi('wk.group.' + g)}: <strong>${count(g)}</strong>`).join(' · ')}</div>` + body);
   const again = () => renderWork(view, ctx);
   wireMore(view, again);
   wireSearch(view, '#wk-q', (v) => { filt.q = v; filt.page = 0; }, again);

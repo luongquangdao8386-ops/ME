@@ -215,13 +215,16 @@ function repairProcess_(ctx) {
       var r = repairOrThrow_(p.repair_id);
       assertRepairAssignee_(ctx, r);
       assertVersion_(ctx, r, 'REPAIR', 'Repairs');
-      assertStatus_(r, ['ASSIGNED', 'IN_PROGRESS']);
+      var off = approvalOff_();
+      assertStatus_(r, off ? ['REPORTED', 'ASSIGNED', 'IN_PROGRESS'] : ['ASSIGNED', 'IN_PROGRESS']);
       var e2 = [];
       if (p.root_cause_code !== undefined && !causeOk_(trimStr_(p.root_cause_code))) e2.push(fieldError_('root_cause_code', 'NOT_FOUND'));
       if (p.vendor_id && !findRowNums_('Vendors', 'vendor_id', p.vendor_id).length) e2.push(fieldError_('vendor_id', 'NOT_FOUND'));
       var row = clone_(r); delete row.__row;
       var nowIso = isoVN_(now_());
-      if (r.status === 'ASSIGNED') { row.status = 'IN_PROGRESS'; if (!p.repair_start_at && !row.repair_start_at) row.repair_start_at = nowIso; }
+      if (r.status === 'ASSIGNED' || r.status === 'REPORTED') { row.status = 'IN_PROGRESS'; if (!p.repair_start_at && !row.repair_start_at) row.repair_start_at = nowIso; }
+      // d4.51: không bắt duyệt → phiếu chưa phân công thì người bắt đầu sửa là người phụ trách (ai thấy cũng báo, người sửa tự đóng)
+      if (off && !row.assignee_user_id) { row.assignee_user_id = ctx.user.user_id; if (!row.assigned_at) row.assigned_at = nowIso; }
       REPAIR_TIME_FIELDS_.forEach(function (f) { if (p[f] !== undefined) row[f] = p[f] ? normTime_(p[f]) : ''; });
       if (p.downtime_note !== undefined) row.downtime_note = trimStr_(p.downtime_note);
       if (p.root_cause_code !== undefined) row.root_cause_code = trimStr_(p.root_cause_code);
@@ -309,7 +312,10 @@ function repairSubmitErrors_(r, tasks, expect) {
   return errs;
 }
 
-/** repair.submit {repair_id, expect?}: Đang xử lý → Chờ nghiệm thu; hàng chờ offline được, máy chủ kiểm lại lúc đồng bộ */
+/**
+ * repair.submit {repair_id, expect?}: Đang xử lý → Chờ nghiệm thu; hàng chờ offline được, máy chủ kiểm lại lúc đồng bộ.
+ * d4.51: không bắt duyệt → Hoàn thành luôn (người sửa tự đóng; người xác nhận = người bấm), phiếu cũ đang Chờ nghiệm thu đóng được.
+ */
 function repairSubmit_(ctx) {
   var p = ctx.req.payload || {};
   var r0 = repairOrThrow_(p.repair_id);
@@ -320,19 +326,31 @@ function repairSubmit_(ctx) {
       var r = repairOrThrow_(p.repair_id);
       assertRepairAssignee_(ctx, r);
       assertVersion_(ctx, r, 'REPAIR', 'Repairs');
-      assertStatus_(r, ['IN_PROGRESS']);
+      var off = approvalOff_();
+      assertStatus_(r, off ? ['IN_PROGRESS', 'PENDING_ACCEPTANCE'] : ['IN_PROGRESS']);
       var tasks = findAll_('RepairTasks', 'repair_id', r.repair_id).filter(function (t) { return !t.archived_at; });
       var errs = repairSubmitErrors_(r, tasks, p.expect);
       if (errs.length) throw validationError_(errs);
       var row = clone_(r); delete row.__row;
-      row.status = 'PENDING_ACCEPTANCE';
-      row.submitted_by = ctx.user.user_id; row.submitted_at = isoVN_(now_());
+      var nowIso = isoVN_(now_());
+      var writes = [];
+      var usageDone = [];
+      if (r.status === 'IN_PROGRESS' || !row.submitted_by) { row.submitted_by = ctx.user.user_id; row.submitted_at = nowIso; }
+      if (off) {
+        if (!row.assignee_user_id) row.assignee_user_id = ctx.user.user_id;
+        row.status = 'COMPLETED'; row.acceptance_result = 'PASS';
+        row.approved_by = ctx.user.user_id; row.approved_at = nowIso;
+        usageConfirmOpen_(ctx, 'REPAIR', r.repair_id, writes, nowIso, usageDone, []);
+      } else {
+        row.status = 'PENDING_ACCEPTANCE';
+      }
       cUpdate_(ctx, row);
+      writes.unshift({ sheet: 'Repairs', mode: 'update', row: row });
       return {
-        writes: [{ sheet: 'Repairs', mode: 'update', row: row }],
-        result: { entity_type: 'REPAIR', entity_id: row.repair_id, display_code: row.repair_code, record_version: row.record_version, record: projectRow_(ctx, row, 'Repairs') },
+        writes: writes,
+        result: { entity_type: 'REPAIR', entity_id: row.repair_id, display_code: row.repair_code, status: row.status, record_version: row.record_version, record: projectRow_(ctx, row, 'Repairs'), usage_confirmed: off ? usageDone : undefined },
         record_version: row.record_version,
-        audit: { entity_type: 'REPAIR', entity_id: row.repair_id, before_json: { status: 'IN_PROGRESS' }, after_json: { status: row.status } }
+        audit: { entity_type: 'REPAIR', entity_id: row.repair_id, before_json: { status: r.status }, after_json: { status: row.status, usage_confirmed: usageDone.length || undefined }, auth_basis: off ? 'APPROVAL_OFF' : undefined }
       };
     }
   });
@@ -369,17 +387,7 @@ function repairAccept_(ctx) {
       } else {
         row.status = 'COMPLETED';
         row.approved_by = ctx.user.user_id; row.approved_at = nowIso;
-        if (p.confirm_usage) {
-          findAll_('MaterialUsageLines', 'work_id', r.repair_id).forEach(function (u) {
-            if (u.work_type !== 'REPAIR' || u.archived_at || u.status !== 'PENDING_CONFIRMATION') return;
-            if (u.recorded_by === ctx.user.user_id && !adminSelfOk_(ctx)) { usageSkipped.push(u.usage_line_id); return; }
-            var u2 = clone_(u); delete u2.__row;
-            u2.status = 'CONFIRMED'; u2.confirmed_by = ctx.user.user_id; u2.confirmed_at = nowIso;
-            cUpdate_(ctx, u2);
-            writes.push({ sheet: 'MaterialUsageLines', mode: 'update', row: u2 });
-            usageDone.push(u.usage_line_id);
-          });
-        }
+        if (p.confirm_usage) usageConfirmOpen_(ctx, 'REPAIR', r.repair_id, writes, nowIso, usageDone, usageSkipped);
       }
       cUpdate_(ctx, row);
       writes.unshift({ sheet: 'Repairs', mode: 'update', row: row });

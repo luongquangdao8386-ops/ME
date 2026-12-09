@@ -2,7 +2,7 @@
 // Chưa kết nối kho: không gửi kho/xuất kho, không trừ tồn; chi phí nhập tay ghi "Tham khảo" (1.4 §5.4, phụ lục 4.4.5, 4.5)
 import { bi, biText, esc, fmtDate, fmtDateTime, fmtNumber, badge, nameText, uuid } from '../core.js';
 import { ICON, toast, dialog, h, $, $$ } from '../ui.js';
-import { recs, mapOf, can, costModules, adminSelf } from '../data.js';
+import { recs, mapOf, can, costModules, adminSelf, approvalOff } from '../data.js';
 import { afterCommit } from '../app.js';
 import { enqueue } from '../sync.js';
 import { writeOnline, writeWithPin, busy, evBtn, oneLang, parseNumberInput, wireForm, readField, showErrors, dateInput, textInput } from '../form.js';
@@ -37,28 +37,32 @@ export async function workMatData(kind, work) {
   const reqs = (await recs('MATERIAL_REQUEST')).filter((r) => r.work_type === wt && r.work_id === wid).map((r) => ({ ...r }));
   const lines = (await recs('MATERIAL_REQUEST_LINE')).filter((l) => reqs.some((r) => r.request_id === l.request_id)).map((l) => ({ ...l }));
   const usage = (await recs('MATERIAL_USAGE')).filter((u) => u.work_type === wt && u.work_id === wid).map((u) => ({ ...u }));
+  // d4.51: không bắt duyệt → đề nghị lưu là Đã duyệt, lượng dùng lưu là Đã xác nhận (máy chủ làm y như vậy)
+  const off = approvalOff();
   for (const o of ops) {
     if (o.state === 'REJECTED' || o.state === 'CONFLICT') continue;
     const p = o.payload || {};
     if (o.action === 'matreq.create' && (p.work_id === wid || reqs.some((r) => r.request_id === p.request_id))) {
       let r = reqs.find((x) => x.request_id === p.request_id);
-      if (!r) { r = { request_id: p.request_id, request_code: '', work_type: wt, work_id: wid, status: 'DRAFT', requested_by: uid(), requested_at: o.local_created_at, record_version: 0 }; reqs.push(r); }
+      if (!r) { r = { request_id: p.request_id, request_code: '', work_type: wt, work_id: wid, status: off ? 'APPROVED' : 'DRAFT', requested_by: uid(), requested_at: o.local_created_at, record_version: 0 }; reqs.push(r); }
       if (p.needed_at !== undefined) r.needed_at = p.needed_at;
       if (p.note_vi !== undefined || p.note_zh !== undefined) { r.note_vi = p.note_vi || ''; r.note_zh = p.note_zh || ''; }
       r._local = true;
       for (const l of p.lines || []) {
         const cur = lines.find((x) => x.request_line_id === l.request_line_id);
         if (l.remove) { if (cur) cur._removed = true; continue; }
-        if (cur) Object.assign(cur, l, { _local: true }); else lines.push({ ...l, request_id: p.request_id, status: 'DRAFT', _local: true });
+        const ap = off && l.requested_qty !== undefined ? { approved_qty: l.requested_qty } : {};
+        if (cur) Object.assign(cur, l, ap, { _local: true }); else lines.push({ ...l, ...ap, request_id: p.request_id, status: off ? 'APPROVED' : 'DRAFT', _local: true });
       }
     }
-    if (o.action === 'matreq.submit') { const r = reqs.find((x) => x.request_id === p.request_id); if (r) { r.status = 'PENDING_APPROVAL'; r._local = true; } }
+    if (o.action === 'matreq.submit') { const r = reqs.find((x) => x.request_id === p.request_id); if (r) { r.status = off ? 'APPROVED' : 'PENDING_APPROVAL'; r._local = true; } }
     if (o.action === 'usage.record' && p.work_id === wid) {
       for (const l of p.lines || []) {
         const cur = usage.find((x) => x.usage_line_id === l.usage_line_id);
         if (l.remove) { if (cur) cur._removed = true; continue; }
-        if (cur) Object.assign(cur, l, { status: 'PENDING_CONFIRMATION', _local: true });
-        else usage.push({ ...l, work_type: wt, work_id: wid, status: 'PENDING_CONFIRMATION', recorded_by: uid(), recorded_at: o.local_created_at, _local: true });
+        const ust = off ? 'CONFIRMED' : 'PENDING_CONFIRMATION';
+        if (cur) Object.assign(cur, l, { status: ust, _local: true });
+        else usage.push({ ...l, work_type: wt, work_id: wid, status: ust, recorded_by: uid(), recorded_at: o.local_created_at, _local: true });
       }
     }
   }
@@ -85,8 +89,9 @@ export async function workMatHtml(kind, work) {
   const asg = await isWorkAssignee(kind, work);
   const open = workOpen(kind, work);
   const online = navigator.onLine;
-  const canReq = open && (await can('matreq.create')) && (lead || asg);
-  const canUse = (await can('usage.record')) && (lead ? ['ASSIGNED', 'IN_PROGRESS', 'PENDING_ACCEPTANCE'] : ['ASSIGNED', 'IN_PROGRESS']).includes(work.status) && (lead || asg);
+  const off = approvalOff();
+  const canReq = open && (await can('matreq.create')) && (lead || asg || off);
+  const canUse = (await can('usage.record')) && (off ? open : (lead ? ['ASSIGNED', 'IN_PROGRESS', 'PENDING_ACCEPTANCE'] : ['ASSIGNED', 'IN_PROGRESS']).includes(work.status)) && (lead || asg || off);
   const canConfirm = await can('usage.confirm');
   const canApprove = await can('matreq.approve');
   const canCost = (await can('work.cost.edit')) && showCost;
@@ -103,15 +108,15 @@ export async function workMatHtml(kind, work) {
         <tbody>${ls.map((l) => `<tr><td>${matName(l.material_id)}</td><td class="num">${qtyText(l.requested_qty, l.unit || (mats.get(l.material_id) || {}).base_unit)}</td><td class="num">${l.approved_qty === '' || l.approved_qty === null || l.approved_qty === undefined ? '' : qtyText(l.approved_qty, l.unit)}</td></tr>`).join('')}</tbody></table>
       ${r.reject_reason ? `<div class="small err">${bi('mat.reject_reason')}: ${esc(r.reject_reason)}</div>` : ''}
       <div class="row">
-        ${r.status === 'DRAFT' && canReq && (mine || lead) ? `<button type="button" class="btn tiny" data-req-edit="${esc(r.request_id)}">${ICON.edit}<span>${bi('btn.edit')}</span></button>` : ''}
-        ${r.status === 'DRAFT' && (mine || lead) && !r._local_submit ? `<button type="button" class="btn tiny primary" data-req-submit="${esc(r.request_id)}">${bi('btn.submit_review')}</button>` : ''}
+        ${(r.status === 'DRAFT' || (off && r.status === 'APPROVED')) && canReq && (mine || lead) ? `<button type="button" class="btn tiny" data-req-edit="${esc(r.request_id)}">${ICON.edit}<span>${bi('btn.edit')}</span></button>` : ''}
+        ${r.status === 'DRAFT' && (mine || lead) && !r._local_submit ? `<button type="button" class="btn tiny primary" data-req-submit="${esc(r.request_id)}">${bi(off ? 'mat.req_finalize' : 'btn.submit_review')}</button>` : ''}
         ${r.status === 'PENDING_APPROVAL' && !r._local && canApprove && (adminSelf() || (!mine && r.created_by !== uid())) ? `<button type="button" class="btn tiny primary" data-req-appr="${esc(r.request_id)}" ${online ? '' : 'disabled'}>${ICON.check}<span>${bi('btn.approve')}</span></button>` : ''}
         ${['DRAFT', 'PENDING_APPROVAL', 'APPROVED'].includes(r.status) && !r._local && (mine || lead) ? `<button type="button" class="btn tiny" data-req-cancel="${esc(r.request_id)}" ${online ? '' : 'disabled'}>${bi('btn.cancel_request')}</button>` : ''}
       </div></li>`;
   }).join('') : `<li class="muted">${bi('field.not_set')}</li>`;
   const unitOf = (u) => u.unit || (mats.get(u.material_id) || {}).base_unit;
   const costOf = (u) => (u.manual_unit_cost !== '' && u.manual_unit_cost !== null && u.manual_unit_cost !== undefined ? `${money(u.manual_unit_cost, u.currency)} <span class="badge t-grey">${bi('cost_source.MANUAL_REFERENCE')}</span>` : '');
-  const useEdit = (u) => (canUse && u.status !== 'CONFIRMED' && (lead || u.recorded_by === uid()) ? `<button type="button" class="btn tiny" data-use-edit="${esc(u.usage_line_id)}" aria-label="${esc(biText('btn.edit'))}">${ICON.edit}</button>` : '');
+  const useEdit = (u) => (canUse && (u.status !== 'CONFIRMED' || off) && (lead || u.recorded_by === uid()) ? `<button type="button" class="btn tiny" data-use-edit="${esc(u.usage_line_id)}" aria-label="${esc(biText('btn.edit'))}">${ICON.edit}</button>` : '');
   const useState = (u) => `${badge('usage_status.' + (u.status || 'PENDING_CONFIRMATION'))} ${u._local ? `<span class="badge t-amber">${bi('sync.local_saved')}</span>` : ''}`;
   // iPhone: mỗi dòng một khối (bảng 5 cột quá chật); web: bảng
   const useHtml = !data.usage.length ? `<p class="muted">${bi('field.not_set')}</p>` : isWide()
@@ -292,13 +297,13 @@ async function requestDialog(kind, work, req, reqLines = []) {
   const lines = req ? reqLines : [{ request_line_id: uuid() }];
   const wrap = h(`<div class="modal" role="dialog" aria-modal="true"><div class="modal-card form-card wide-card">
     <h2>${bi(req ? 'mat.req_edit' : 'mat.req_new')}</h2>
-    <p class="muted small">${bi('mat.req_help')}</p>
+    <p class="muted small">${bi(approvalOff() ? 'mat.req_help_off' : 'mat.req_help')}</p>
     <div class="ml-lines">${lines.map((l) => lineRow(opts, l, 'req')).join('')}</div>
     <div class="row"><button type="button" class="btn small" data-x="add">${ICON.plus}<span>${bi('mat.add_line')}</span></button></div>
     ${dateInput('needed_at', 'mat.needed_at', req ? req.needed_at : '')}
     ${textInput('note', 'field.note', req ? (req.note_vi || req.note_zh || '') : '', { maxlength: 300 })}
     <p class="form-err err"></p>
-    <div class="modal-actions"><button type="button" class="btn" data-x="cancel">${bi('btn.cancel')}</button><button type="button" class="btn primary" data-x="save">${bi('btn.save_draft')}</button></div></div></div>`);
+    <div class="modal-actions"><button type="button" class="btn" data-x="cancel">${bi('btn.cancel')}</button><button type="button" class="btn primary" data-x="save">${bi(approvalOff() ? 'btn.save' : 'btn.save_draft')}</button></div></div></div>`);
   document.body.appendChild(wrap);
   wireForm(wrap);
   wireLines(wrap, opts, 'req');
@@ -372,7 +377,7 @@ async function usageDialog(kind, work, line) {
   const lines = line ? [line] : [{ usage_line_id: uuid() }];
   const wrap = h(`<div class="modal" role="dialog" aria-modal="true"><div class="modal-card form-card wide-card">
     <h2>${bi('mat.use_record')}</h2>
-    <p class="muted small">${bi('mat.use_help')}</p>
+    <p class="muted small">${bi(approvalOff() ? 'mat.use_help_off' : 'mat.use_help')}</p>
     <div class="ml-lines">${lines.map((l) => lineRow(opts, l, 'use')).join('')}</div>
     ${line ? '' : `<div class="row"><button type="button" class="btn small" data-x="add">${ICON.plus}<span>${bi('mat.add_line')}</span></button></div>`}
     <p class="form-err err"></p>

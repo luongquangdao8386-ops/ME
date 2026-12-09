@@ -3,7 +3,7 @@
 // dựng). Có bản đã duyệt → KPI "so với bản đã duyệt" tính trên máy từ bản chụp (tải một lần bằng annual_plan.view, giữ trên máy).
 import { bi, biText, esc, fmtDate, fmtDateTime, fmtNumber, uuid, api, resMsg, b64ToBytes } from '../core.js';
 import { toast, dialog, $, $$ } from '../ui.js';
-import { recs, can, today, adminSelf } from '../data.js';
+import { recs, can, today, adminSelf, approvalOff } from '../data.js';
 import { RELEASED_DOT } from '../shell.js';
 import { getMeta, setMeta } from '../sync.js';
 import { afterCommit } from '../app.js';
@@ -134,7 +134,7 @@ export function annualBoxHtml(info) {
       ${open.status === 'SUBMITTED' && (!perms.approve || self) ? `<p class="muted small">${bi(self && perms.approve ? 'ap.self_wait' : 'ap.wait')}</p>` : ''}`);
     const btns = [];
     if (open.status !== 'SUBMITTED' && perms.save) btns.push(`<button type="button" class="btn small" id="ap-resave"${dis}><span>${bi('ap.resave')}</span></button>`);
-    if (open.status !== 'SUBMITTED' && perms.submit) btns.push(`<button type="button" class="btn small primary" id="ap-submit"${dis}><span>${bi('ap.submit')}</span></button>`);
+    if (open.status !== 'SUBMITTED' && perms.submit) btns.push(`<button type="button" class="btn small primary" id="ap-submit"${dis}><span>${bi(approvalOff() ? 'ap.issue' : 'ap.submit')}</span></button>`);
     if (open.status === 'SUBMITTED' && perms.approve && !self) {
       btns.push(`<button type="button" class="btn small primary" id="ap-approve"${dis}><span>${bi('ap.approve')}</span></button>`);
       btns.push(`<button type="button" class="btn small" id="ap-return"${dis}><span>${bi('ap.return')}</span></button>`);
@@ -147,7 +147,7 @@ export function annualBoxHtml(info) {
   }
   if (!online && (perms.save || perms.approve)) parts.push(`<p class="muted small">${bi('sync.need_network')}</p>`);
   return `<div class="ap-box" id="ap-box"><div class="ap-title"><h3>${bi('ap.box_title', { Y: year })}</h3></div>${parts.join('')}
-    <details class="ap-help small"><summary>${bi('ap.help_title')}</summary><p class="muted">${bi('ap.help')}</p></details></div>`;
+    <details class="ap-help small"><summary>${bi('ap.help_title')}</summary><p class="muted">${bi(approvalOff() ? 'ap.help_off' : 'ap.help')}</p></details></div>`;
 }
 
 /** KPI theo bản đã duyệt (hoặc dòng tải/thiếu mạng) */
@@ -220,7 +220,9 @@ export function wireAnnual(view, info, again, getModel, cycleText) {
     busy(btn, true);
     const res = await writeOnline('annual_plan.submit', p, { expected_version: open.record_version });
     busy(btn, false);
-    await done(res, 'ap.submitted_ok');
+    // d4.51: không bắt duyệt → gửi là ban hành luôn (máy chủ trả mã KHN)
+    if (res.ok && res.data && res.data.status === 'APPROVED') await done(res, 'ap.issued_ok', { C: res.data.display_code || '' });
+    else await done(res, 'ap.submitted_ok');
   });
   on('ap-approve', async (ev) => {
     const btn = ev.currentTarget;

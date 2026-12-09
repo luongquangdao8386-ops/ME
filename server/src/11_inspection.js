@@ -185,16 +185,23 @@ function inspectionSubmit_(ctx) {
         status: 'PENDING_APPROVAL', approved_by: '', approved_at: '', supersedes_inspection_id: '',
         submitted_by: ctx.user.user_id, submitted_at: nowIso
       };
+      // d4.51: không bắt duyệt → nộp là có hiệu lực (Đã duyệt, cập nhật hạn hiện hành ngay)
+      var off = approvalOff_();
+      var extra = [], reqAfter = null;
+      if (off) reqAfter = inspectionApproveWrites_(ctx, row, extra, nowIso);
       cNew_(ctx, row);
       return {
         writes: [
           { sheet: 'Inspections', mode: 'insert', row: row },
           { sheet: 'QrRegistry', mode: 'insert', row: qrRow_(qrKey, 'INSPECTION', p.inspection_id, code, '', '') }
-        ],
+        ].concat(extra),
         state: su,
-        result: { entity_type: 'INSPECTION', entity_id: p.inspection_id, display_code: code, qr_key: qrKey, record_version: 1, record: projectRow_(ctx, row, 'Inspections') },
+        result: {
+          entity_type: 'INSPECTION', entity_id: p.inspection_id, display_code: code, qr_key: qrKey, status: row.status, record_version: 1, record: projectRow_(ctx, row, 'Inspections'),
+          requirement: reqAfter ? projectRow_(ctx, reqAfter, 'InspectionRequirements') : null
+        },
         record_version: 1,
-        audit: { entity_type: 'INSPECTION', entity_id: p.inspection_id, before_json: null, after_json: row }
+        audit: { entity_type: 'INSPECTION', entity_id: p.inspection_id, before_json: null, after_json: row, auth_basis: off ? 'APPROVAL_OFF' : undefined }
       };
     }
   });
@@ -208,6 +215,43 @@ function dueFromInspection_(i) {
 }
 
 /* ---------------- Duyệt (IN-02) ---------------- */
+
+/**
+ * Lần kiểm định → Đã duyệt (dùng chung cho duyệt và cho nộp khi không bắt duyệt, d4.51). row là bản ghi sẽ ghi (sửa tại chỗ).
+ * Đạt/Đạt có điều kiện mới hơn lần hiện hành → thay hồ sơ hiện hành (lần cũ SUPERSEDED, hạn + due_revision mới); lần cũ hơn → SUPERSEDED.
+ * Không đạt: Đã duyệt, giữ hạn hiện hành (3.17). Trả yêu cầu sau khi đổi (hoặc null).
+ */
+function inspectionApproveWrites_(ctx, row, writes, nowIso) {
+  var reqAfter = null;
+  row.status = 'APPROVED';
+  row.approved_by = ctx.user.user_id;
+  row.approved_at = nowIso;
+  if (row.result === 'FAIL') return null;
+  var req = findOne_('InspectionRequirements', 'requirement_id', row.requirement_id);
+  if (!req) throw apiError_('NOT_FOUND');
+  var prevId = req.current_inspection_id;
+  // Chỉ thay hồ sơ hiện hành khi lần này mới hơn (không để lần cũ duyệt muộn đè lần mới)
+  var prev = prevId ? findOne_('Inspections', 'inspection_id', prevId) : null;
+  if (!prev || String(prev.inspection_date) <= String(row.inspection_date)) {
+    if (prev && prev.status === 'APPROVED') {
+      var pv = clone_(prev); delete pv.__row;
+      pv.status = 'SUPERSEDED'; cUpdate_(ctx, pv);
+      writes.push({ sheet: 'Inspections', mode: 'update', row: pv });
+      row.supersedes_inspection_id = prev.inspection_id;
+    }
+    var r2 = clone_(req); delete r2.__row;
+    var due = dueFromInspection_(row);
+    r2.current_inspection_id = row.inspection_id;
+    r2.current_due_date = due;
+    r2.due_revision = due ? 'VALID_TO:' + due + ':' + row.inspection_id : '';
+    cUpdate_(ctx, r2);
+    writes.push({ sheet: 'InspectionRequirements', mode: 'update', row: r2 });
+    reqAfter = r2;
+  } else {
+    row.status = 'SUPERSEDED';
+  }
+  return reqAfter;
+}
 
 /**
  * inspection.approve {inspection_id, decision: APPROVE | REJECT, reason}
@@ -236,34 +280,7 @@ function inspectionApprove_(ctx) {
       if (p.decision === 'REJECT') {
         row.status = 'REJECTED';
       } else {
-        row.status = 'APPROVED';
-        row.approved_by = ctx.user.user_id;
-        row.approved_at = nowIso;
-        if (row.result !== 'FAIL') {
-          var req = findOne_('InspectionRequirements', 'requirement_id', row.requirement_id);
-          if (!req) throw apiError_('NOT_FOUND');
-          var prevId = req.current_inspection_id;
-          // Chỉ thay hồ sơ hiện hành khi lần này mới hơn (không để lần cũ duyệt muộn đè lần mới)
-          var prev = prevId ? findOne_('Inspections', 'inspection_id', prevId) : null;
-          if (!prev || String(prev.inspection_date) <= String(row.inspection_date)) {
-            if (prev && prev.status === 'APPROVED') {
-              var pv = clone_(prev); delete pv.__row;
-              pv.status = 'SUPERSEDED'; cUpdate_(ctx, pv);
-              writes.push({ sheet: 'Inspections', mode: 'update', row: pv });
-              row.supersedes_inspection_id = prev.inspection_id;
-            }
-            var r2 = clone_(req); delete r2.__row;
-            var due = dueFromInspection_(row);
-            r2.current_inspection_id = row.inspection_id;
-            r2.current_due_date = due;
-            r2.due_revision = due ? 'VALID_TO:' + due + ':' + row.inspection_id : '';
-            cUpdate_(ctx, r2);
-            writes.push({ sheet: 'InspectionRequirements', mode: 'update', row: r2 });
-            reqAfter = r2;
-          } else {
-            row.status = 'SUPERSEDED';
-          }
-        }
+        reqAfter = inspectionApproveWrites_(ctx, row, writes, nowIso);
       }
       cUpdate_(ctx, row);
       writes.unshift({ sheet: 'Inspections', mode: 'update', row: row });

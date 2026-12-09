@@ -260,8 +260,8 @@ function partLink_(ctx) {
       if (p.alternate_part_id !== undefined) row.alternate_part_id = p.alternate_part_id || '';
       if (p.effective_from !== undefined) row.effective_from = p.effective_from || '';
       if (!row.effective_from) row.effective_from = dateVN_(now_());
-      // C3/C4 gắn hoặc sửa: tự xác nhận; cấp 2 gắn/sửa: chờ C3/C4 xác nhận
-      row.approved_by = lvl >= 3 ? ctx.user.user_id : '';
+      // C3/C4 gắn hoặc sửa: tự xác nhận; cấp 2 gắn/sửa: chờ C3/C4 xác nhận (d4.51: không bắt duyệt → có hiệu lực luôn)
+      row.approved_by = lvl >= 3 || approvalOff_() ? ctx.user.user_id : '';
       if (cur) cUpdate_(ctx, row); else cNew_(ctx, row);
       var ev = partEvent_(ctx, row, cur ? 'EDITED' : 'LINKED');
       return {
@@ -284,7 +284,7 @@ function partUnlink_(ctx) {
     build: function () {
       var cur = findOne_('EquipmentParts', 'equipment_part_id', p.equipment_part_id);
       if (!cur) throw apiError_('NOT_FOUND');
-      if (ctx.auth && ctx.auth.conds.length && (cur.created_by !== ctx.user.user_id || cur.approved_by)) throw apiError_('FORBIDDEN');
+      if (ctx.auth && ctx.auth.conds.length && (cur.created_by !== ctx.user.user_id || (cur.approved_by && !approvalOff_()))) throw apiError_('FORBIDDEN');
       assertVersion_(ctx, cur, 'EQUIPMENT_PART', 'EquipmentParts');
       if (cur.removed_at || cur.archived_at) throw validationError_([fieldError_('equipment_part_id', 'INVALID_VALUE')]);
       var row = clone_(cur);
