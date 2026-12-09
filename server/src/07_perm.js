@@ -15,6 +15,7 @@ var ACTION_TABLE_ = [
   // 4.4.1 Thiết bị
   'equipment.view|equipment|V|Y Y Y Y Y Y Y|cache|1|R',
   'equipment.create|equipment|C|N N N N N Y Y|net|1|W',
+  'equipment.createMany|equipment|C|N N N N N Y Y|net|1|W',
   'equipment.edit|equipment|E|N N N N N Y Y|net|1|W',
   'equipment.archive|equipment|E|N N N N N Y Y|net|1|W',
   'equipment.unarchive|equipment|E|N N N N N Y Y|net|1|W',

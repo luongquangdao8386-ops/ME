@@ -100,6 +100,7 @@ var SUB_MSG = {
   BUILTIN_FIXED: ['Mẫu tích hợp chỉ đổi cột hiển thị, cấp xem, biểu đồ', '内置模板只能修改显示列、可查看级别、图表'],
   // d4.18: kế hoạch theo nhóm, kế hoạch năm
   GROUP_TOO_LARGE: ['Mỗi lần tối đa 100 máy', '每次最多100台设备'],
+  BULK_TOO_LARGE: ['Mỗi lần lưu tối đa 50 thiết bị', '每次最多保存50台设备'],
   EQUIPMENT_DUPLICATE: ['Máy bị chọn hai lần', '设备重复选择'],
   ALREADY_IN_GROUP: ['Máy này đã có kế hoạch trong nhóm', '该设备在本组中已有计划'],
   ANNUAL_PLAN_OPEN: ['Năm này đang có một bản kế hoạch chưa duyệt — mở bản đó để sửa hoặc hủy', '该年度已有未审批的计划——请打开该计划修改或取消'],

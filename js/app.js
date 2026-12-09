@@ -247,6 +247,7 @@ function registerRoutes() {
   route('/poc', testOnly(lazy('./pages/misc.js', 'renderPocPage')), { nav: 'account' });
   route('/equipment', lazy('./pages/equipment.js', 'renderEquipmentList'), { nav: 'equipment' });
   route('/equipment/new', lazy('./pages/equipment.js', 'renderEquipmentForm'), { nav: 'equipment' });
+  route('/equipment/bulk', lazy('./pages/eqbulk.js', 'renderEquipmentBulk'), { nav: 'equipment' });
   route('/equipment/:id', lazy('./pages/equipment.js', 'renderEquipment'), { nav: 'equipment' });
   route('/equipment/:id/edit', lazy('./pages/equipment.js', 'renderEquipmentForm'), { nav: 'equipment' });
   route('/materials', lazy('./pages/materials.js', 'renderMaterialList'), { nav: 'warehouse' });
@@ -341,7 +342,7 @@ function refreshAfterSend(r) {
   if (!app.shell) return;
   const path = currentPath();
   if (path.startsWith('/account')) { refresh(); return; }
-  if (!r || !r.committed || !VIEW_PAGE.test(path) || /\/new$/.test(path) || document.querySelector('.modal')) return;
+  if (!r || !r.committed || !VIEW_PAGE.test(path) || /\/(new|bulk)$/.test(path) || document.querySelector('.modal')) return;
   const a = document.activeElement;
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('.view')) return;
   refresh();

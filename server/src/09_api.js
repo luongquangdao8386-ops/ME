@@ -31,6 +31,7 @@ var HANDLERS_ = {
   'sync.getOperationStatus': function (ctx) { return syncOpStatus_(ctx); },
   'equipment.view': function (ctx) { return equipmentView_(ctx); },
   'equipment.create': function (ctx) { return equipmentCreate_(ctx); },
+  'equipment.createMany': function (ctx) { return equipmentCreateMany_(ctx); },
   'equipment.edit': function (ctx) { return equipmentEdit_(ctx); },
   'equipment.archive': function (ctx) { return equipmentArchive_(ctx); },
   'equipment.unarchive': function (ctx) { return equipmentUnarchive_(ctx); },

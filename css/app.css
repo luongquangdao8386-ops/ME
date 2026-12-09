@@ -1360,3 +1360,41 @@ html.bg-home .home-hero { background-image: var(--bg-home); background-color: #D
 .bg-prev .brand-sub { font-size: 13px; }
 .modal .bg-prev { max-width: 100%; }
 
+
+/* Thêm nhiều thiết bị (d4.49, js/pages/eqbulk.js): web bảng nhiều cột cuộn ngang (cột # dính trái), iPhone mỗi máy một thẻ */
+.bk-head p { margin: 0 0 6px; }
+.bk-table { width: auto; min-width: 100%; }
+.bk-table th { white-space: normal; padding: 6px 6px; }
+.bk-table td { padding: 4px 4px; vertical-align: middle; }
+.bk-table .inp { min-height: 36px; padding: 4px 8px; border-radius: 6px; font-size: 0.875rem; }
+.bk-table td.bk-c { text-align: center; }
+.bk-table th.bk-n, .bk-table td.bk-n { position: sticky; left: 0; z-index: 1; width: 36px; min-width: 36px; text-align: center; color: var(--muted); background: #fff; }
+.bk-table thead th.bk-n { z-index: 3; background: #F2F5F8; }
+.bk-table tr.bad td.bk-n { color: var(--red); font-weight: 700; }
+.bk-table td.bad .inp { border-color: var(--red); background: #FFF5F4; }
+.bk-table td.bk-act { white-space: nowrap; padding: 0 2px; }
+.bk-table td.bk-act .icon-btn { width: 36px; height: 36px; }
+.bk-table td.bk-act .icon-btn svg { width: 18px; height: 18px; }
+.bk-chk { width: 20px; height: 20px; }
+.bk-tools { margin: 10px 0 0; gap: 8px; flex-wrap: wrap; }
+.bk-errlist { margin: 4px 0 0; padding-left: 20px; }
+.bk-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); }
+.bk-root.wide .bk-bar { position: sticky; bottom: 0; z-index: 4; box-shadow: 0 -4px 12px rgba(23, 50, 79, 0.08); }
+.bk-cards { display: grid; gap: 12px; }
+.bk-rc { margin: 0; }
+.bk-rc.bad { border-color: var(--red); }
+.bk-rc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.bk-rc-head > span { display: inline-flex; align-items: center; gap: 4px; }
+.bk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; align-items: end; }
+.bk-f { min-width: 0; }
+.bk-f.full { grid-column: 1 / -1; }
+.bk-f .inp { min-width: 0; max-width: 100%; }
+.bk-f input[type="date"] { -webkit-appearance: none; appearance: none; text-align: left; }
+.bk-f.ck .bk-chk { display: block; margin: 8px 0; width: 24px; height: 24px; }
+.bk-f .inp, .bk-table .inp { width: 100%; min-width: 0; max-width: 100%; }
+.bk-table td .sel { min-height: 36px; padding: 4px 6px; border-radius: 6px; font-size: 0.875rem; }
+.bk-rc-head strong { flex: 1; min-width: 0; }
+.bk-rc-head .btn.tiny { white-space: nowrap; }
+.bk-l { display: block; font-size: 0.75rem; color: var(--graphite); margin-bottom: 3px; }
+.bk-f.bad .inp { border-color: var(--red); background: #FFF5F4; }
+.bk-msg { color: var(--red); font-size: 0.8125rem; margin: 8px 0 0; }

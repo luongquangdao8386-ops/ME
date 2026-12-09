@@ -84,7 +84,7 @@ export async function renderEquipmentList(view, ctx) {
   const rptBtn = await reportLink('RPT_EQUIPMENT', { location_id: filt.location, status: filt.status });
   shell.setScreen({
     title: 'screen.equipment_list', back: params.id && !wide ? '/equipment' : '/',
-    actions: canCreate && !wide ? [{ icon: 'plus', label: biText('btn.add'), onClick: () => navigate('/equipment/new'), disabled: !navigator.onLine }] : []
+    actions: canCreate && !wide ? [{ icon: 'plus', label: biText('btn.add'), onClick: () => navigate('/equipment/bulk'), disabled: !navigator.onLine }] : []
   });
   const rows = await listRows();
   const locs = await mapOf('LOCATION');
@@ -101,7 +101,7 @@ export async function renderEquipmentList(view, ctx) {
       <label class="check inline"><input type="checkbox" id="eq-retired" ${filt.retired ? 'checked' : ''} ${navigator.onLine ? '' : 'disabled'}><span>${bi('field.include_retired')}</span></label>
     </div>
     <div class="row tools">
-      ${canCreate && wide ? `<a class="btn small primary" href="#/equipment/new">${ICON.plus}<span>${bi('btn.add')}</span></a>` : ''}
+      ${canCreate && wide ? `<a class="btn small primary" id="eq-add" href="#/equipment/bulk">${ICON.plus}<span>${bi('btn.add')}</span></a>` : ''}
       ${rptBtn}
       ${canPrint && wide ? `<button type="button" class="btn small" id="eq-print" ${selected.size ? '' : 'disabled'}>${ICON.print}<span>${bi('btn.print_qr')}</span> <span class="count">${selected.size ? '(' + selected.size + ')' : ''}</span></button>` : ''}
       ${excelBtn}
@@ -560,6 +560,7 @@ export async function renderEquipmentForm(view, ctx) {
   const d7 = RELEASED_DOT >= 7;
   const mineHint = (f) => (mine && Object.prototype.hasOwnProperty.call(mine, f) && String(mine[f] ?? '') !== String(rec[f] ?? '') ? `${bi('form.my_value')}: <strong>${esc(mine[f])}</strong>` : '');
   view.innerHTML = `<form class="card form-card" novalidate>
+    ${isNew ? `<p class="muted small"><a href="#/equipment/bulk" id="eq-to-bulk">${bi('screen.equipment_bulk')}</a></p>` : ''}
     ${draft ? `<p class="banner info">${bi('form.draft_restored')} <button type="button" class="btn tiny" id="fd-discard">${bi('form.discard_draft')}</button></p>` : ''}
     ${mine ? `<p class="banner warn">${bi('form.server_loaded')}</p>` : ''}
     <div class="form-grid">
