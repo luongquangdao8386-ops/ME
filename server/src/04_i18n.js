@@ -34,6 +34,12 @@ var MSG = {
 var SUB_MSG = {
   ARCHIVE_TOO_EARLY: ['Chỉ lưu trữ được năm đã kết thúc, từ ngày 01/02 năm sau', '仅可归档已结束的年份，自次年2月1日起'],
   ARCHIVE_DONE: ['Năm này đã lưu trữ', '该年份已归档'],
+  DS_FUTURE_MONTH: ['Tháng này chưa tới', '该月份尚未到来'],
+  DOSSIER_EMPTY: ['Tháng này không có phiếu, kiểm định hay dịch vụ nào để in', '该月没有可打印的工单、检验或服务'],
+  DOSSIER_TOO_BIG: ['Tập quá lớn (hơn 300 mục) — chọn một khu vực hoặc loại thiết bị', '档案过大（超过300项）——请选择区域或设备类别'],
+  JOB_GONE: ['Lượt in đã hết hạn hoặc đã xong — bấm In lại', '打印任务已过期或已完成——请重新打印'],
+  JOB_BUSY: ['Máy chủ còn đang dựng phần trước, chờ một chút', '服务器仍在生成上一部分，请稍候'],
+  JOB_NOT_DONE: ['Chưa dựng xong các phần của tập', '档案各部分尚未生成完毕'],
   ID_INVALID: ['Mã định danh không hợp lệ', '标识无效'],
   ID_EXISTS: ['Mã định danh đã tồn tại', '标识已存在'],
   CODE_DUPLICATE: ['Mã đã được dùng', '编号已被使用'],

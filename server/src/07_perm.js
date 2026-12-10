@@ -106,6 +106,13 @@ var ACTION_TABLE_ = [
   // Bổ sung d4.11: logo công ty trên báo cáo (C4 tải lên/gỡ, có PIN; ai xem được báo cáo thì lấy được logo cho bản xem trước/Excel)
   'report.logo.set|reports|E|N N N N N N Y|pin|3|W',
   'report.logo.get|reports|V|Y Y Y Y Y Y Y|net|3|R',
+  // d4.52 In hồ sơ tháng (một PDF cả tập: mục lục, phiếu BT/SC, kiểm định, dịch vụ nhà thầu; dựng theo lượt, lưu Drive HoSo/YYYY/MM)
+  'dossier.start|reports|X|N N N N N Y Y|net|3|R',
+  'dossier.step|reports|X|N N N N N Y Y|net|3|R',
+  'dossier.finish|reports|X|N N N N N Y Y|net|3|R',
+  'dossier.cancel|reports|X|N N N N N Y Y|net|3|R',
+  'dossier.list|reports|X|N N N N N Y Y|net|3|R',
+  'dossier.get|reports|X|N N N N N Y Y|net|3|R',
   // 4.4.11 Nhập/xuất, QR
   'import.template|*|I|N MC MC MC N Y Y|net|1|R',
   'import.preview|*|I|N MC MC MC N Y Y|net|1|W',

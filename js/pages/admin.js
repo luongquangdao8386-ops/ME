@@ -518,7 +518,8 @@ export async function renderReportLogo(view, { shell }) {
 /** Loại PDF cố định: [khóa trong pdf_form_codes, nhãn, đợt]; '__annual' = Settings annual_plan_form_code (có từ d4.18) */
 const FORM_KINDS = [
   ['__annual', 'fc.annual_plan', 5], ['ANNUAL_MONTH', 'fc.annual_month', 5], ['WORK_ORDER', 'fc.work_order', 3],
-  ['REPAIR', 'fc.repair', 3], ['EQUIPMENT', 'fc.equipment', 3]
+  ['REPAIR', 'fc.repair', 3], ['EQUIPMENT', 'fc.equipment', 3],
+  ['DOSSIER', 'fc.dossier', 3], ['DOSSIER_INSPECTIONS', 'fc.dossier_insp', 3], ['DOSSIER_SERVICES', 'fc.dossier_svc', 3]
 ];
 
 /** Ghi lại cài đặt gửi xuống app sau khi sửa (bộ nhớ + bản bootstrap trên máy) */

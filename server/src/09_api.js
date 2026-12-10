@@ -149,6 +149,12 @@ var HANDLERS_ = {
   'report.logo.get': function (ctx) { return reportLogoGet_(ctx); },
   'report.definition.edit': function (ctx) { return reportDefinitionEdit_(ctx); },
   'export.pdf': function (ctx) { return exportPdf_(ctx); },
+  'dossier.start': function (ctx) { return dossierStart_(ctx); },
+  'dossier.step': function (ctx) { return dossierStep_(ctx); },
+  'dossier.finish': function (ctx) { return dossierFinish_(ctx); },
+  'dossier.cancel': function (ctx) { return dossierCancel_(ctx); },
+  'dossier.list': function (ctx) { return dossierList_(ctx); },
+  'dossier.get': function (ctx) { return dossierGet_(ctx); },
   // Đợt 4: Xóa sạch dữ liệu vận hành (chỉ owner; PIN nhập ngay trong request/resume)
   'system.reset.preview': function (ctx) { return systemResetPreview_(ctx); },
   'system.reset.request': function (ctx) { return systemResetRequest_(ctx); },

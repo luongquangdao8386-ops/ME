@@ -537,26 +537,34 @@ function entityPdf_(o) {
   var footer = [o.title[0] + (o.code ? ' ' + o.code : ''), o.formCode || '', lab_('rpt.generated_at') + ': ' + gen].filter(Boolean).join('   ·   ');
   var pd = pdfStart_({ wide: !!o.wide, footer: footer });
   try {
-    pdfHead_(pd, {
-      vi: o.title[0], zh: o.title[1],
-      codes: [[lab_('ap.form_code'), o.formCode || ''], [lab_('col.code'), o.code || ''], [lab_('rpt.generated_at'), gen]],
-      left: [], right: [[lab_('rpt.prepared_by'), o.preparedName || '']]
-    });
-    if (o.tiles && o.tiles.length) pdfTiles_(pd, o.tiles);
-    pdfHeading_(pd, o.kvTitle || lab_('rpt.info'), 8);
-    pdfKv_(pd, o.kv);
-    (o.tables || []).forEach(function (t) {
-      pdfHeading_(pd, t.title, 10);
-      pdfTable_(pd, t.head, t.rows, t.types, { numbered: !!t.numbered, cellColor: t.cellColor, fontSize: t.fontSize || 8, empty: t.empty });
-      if (t.note) pdfNote_(pd, t.note);
-    });
-    (o.notes || []).forEach(function (n) { pdfNote_(pd, n); });
-    if (o.costNote) pdfNote_(pd, lab_('cost.hidden'));
-    if (o.sign) pdfSignCols_(pd, o.sign);
-    else pdfSign_(pd, o.preparedName || '');
+    entityBody_(pd, o, gen);
   } catch (e) {
     try { DriveApp.getFileById(pd.doc.getId()).setTrashed(true); } catch (e2) { /* bỏ qua */ }
     throw e;
   }
   return pdfFinish_(pd);
+}
+
+/**
+ * Thân một hồ sơ/phiếu vào tài liệu đang dựng (dùng chung cho export.pdf và Hồ sơ tháng d4.52): dải đầu, ô tóm tắt, bảng thông tin,
+ * các bảng, ghi chú, khối ký. o.part = "N/T" (vị trí trong tập) in thêm ở ô mã bên phải.
+ */
+function entityBody_(pd, o, gen) {
+  pdfHead_(pd, {
+    vi: o.title[0], zh: o.title[1],
+    codes: [[lab_('ap.form_code'), o.formCode || ''], [lab_('col.code'), o.code || ''], [lab_('ds.part'), o.part || ''], [lab_('rpt.generated_at'), gen]],
+    left: [], right: [[lab_('rpt.prepared_by'), o.preparedName || '']]
+  });
+  if (o.tiles && o.tiles.length) pdfTiles_(pd, o.tiles);
+  pdfHeading_(pd, o.kvTitle || lab_('rpt.info'), 8);
+  pdfKv_(pd, o.kv);
+  (o.tables || []).forEach(function (t) {
+    pdfHeading_(pd, t.title, 10);
+    pdfTable_(pd, t.head, t.rows, t.types, { numbered: !!t.numbered, cellColor: t.cellColor, fontSize: t.fontSize || 8, empty: t.empty });
+    if (t.note) pdfNote_(pd, t.note);
+  });
+  (o.notes || []).forEach(function (n) { pdfNote_(pd, n); });
+  if (o.costNote) pdfNote_(pd, lab_('cost.hidden'));
+  if (o.sign) pdfSignCols_(pd, o.sign);
+  else pdfSign_(pd, o.preparedName || '');
 }

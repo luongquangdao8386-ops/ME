@@ -1396,3 +1396,24 @@ html.bg-home .home-hero { background-image: var(--bg-home); background-color: #D
 .bk-l { display: block; font-size: 0.75rem; color: var(--graphite); margin-bottom: 3px; }
 .bk-f.bad .inp { border-color: var(--red); background: #FFF5F4; }
 .bk-msg { color: var(--red); font-size: 0.8125rem; margin: 8px 0 0; }
+
+/* d4.52 In hồ sơ tháng: lối vào ở Báo cáo, form chọn tháng, thanh tiến độ, danh sách bản đã lưu */
+.ds-entry { display: flex; align-items: center; gap: 12px; padding: 12px 14px; text-decoration: none; color: var(--text); border-left: 4px solid var(--navy); }
+.ds-entry .rp-ico { background: #EEF3F9; border-radius: 10px; }
+.ds-entry > svg:last-child { color: var(--graphite); width: 18px; height: 18px; flex: none; }
+.ds-entry .rp-text .muted { margin-top: 2px; }
+.ds-in { margin: 4px 0 10px; padding-left: 18px; }
+.ds-grid { margin-top: 6px; }
+@media (min-width: 900px) { .ds-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.ds-drive { margin: 10px 0 4px; }
+.ds-acts { margin-top: 10px; gap: 8px; flex-wrap: wrap; }
+.ds-run { margin-top: 12px; padding: 12px; border: 1px solid var(--line, #C9D3DF); border-radius: 10px; background: #F7F9FC; }
+.ds-run p { margin: 6px 0; }
+.ds-bar { height: 8px; border-radius: 4px; background: #E3E9F0; overflow: hidden; }
+.ds-bar > span { display: block; height: 100%; background: var(--navy); transition: width .3s ease; }
+#ds-slot .banner { margin-top: 12px; }
+.ds-list { margin: 0; padding: 0; list-style: none; }
+.ds-item { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #E6ECF3; }
+.ds-item:last-child { border-bottom: 0; }
+.ds-item-main { flex: 1; min-width: 0; }
+.ds-item .btn { flex: none; }

@@ -235,6 +235,7 @@ function registerRoutes() {
   route('/circuits/c/:id', soonOr(3, lazy('./pages/circuits.js', 'renderCircuit')), { nav: 'circuits' });
   route('/circuits/c/:id/edit', soonOr(3, lazy('./pages/circuits.js', 'renderCircuitForm')), { nav: 'circuits' });
   route('/reports', soonOr(3, lazy('./pages/reports.js', 'renderReports')), { nav: 'reports' });
+  route('/reports/dossier', soonOr(3, lazy('./pages/dossier.js', 'renderDossier')), { nav: 'reports' });
   route('/reports/run/:code', soonOr(3, lazy('./pages/reports.js', 'renderReportRun')), { nav: 'reports' });
   route('/reports/saved/:id', soonOr(3, lazy('./pages/reports.js', 'renderSavedReport')), { nav: 'reports' });
   route('/reports/templates', soonOr(3, lazy('./pages/reports.js', 'renderTemplates')), { nav: 'reports' });

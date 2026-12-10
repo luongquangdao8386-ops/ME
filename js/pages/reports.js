@@ -248,6 +248,9 @@ export async function renderReports(view, ctx) {
   const { shell } = ctx;
   const wide = isWide();
   const canEditTpl = await can('report.definition.edit');
+  // d4.52: lối vào In hồ sơ tháng (một PDF cả tập để ký, cất bìa ISO) — chỉ người in được (Trưởng bộ phận, Quản trị)
+  const dsCard = (await can('dossier.start')) ? `<a class="card ds-entry" href="#/reports/dossier" id="rp-dossier"><span class="rp-ico">${ICON.file}</span>
+    <span class="rp-text"><strong>${bi('ds.screen')}</strong><span class="muted small">${bi('ds.card_hint')}</span></span>${ICON.chevron}</a>` : '';
   shell.setScreen({ title: 'module.reports', back: '/', actions: [] });
   if (!RF.from) { RF.from = monthStart(); RF.to = today(); }
   const defs = (await definitions()).filter((d) => d.active !== false || canEditTpl);
@@ -273,14 +276,14 @@ export async function renderReports(view, ctx) {
     : `<ul class="list">${runs.slice(0, 20).map((r) => `<li><a href="#/reports/saved/${esc(r.report_run_id)}"><span class="code">${esc(r.report_run_code)}</span> ${biName(r, 'title')}</a><div class="muted small">${esc(runPeriod(r))} · ${esc(r.generated_by_name || '')} · ${esc(fmtDateTime(r.generated_at))}</div></li>`).join('')}</ul>`)
     : `<p class="muted">${bi('rpt.no_saved')}</p>`;
   if (!wide) {
-    view.innerHTML = `${filters}
+    view.innerHTML = `${dsCard}${filters}
       <div class="cards rp-list">${shownDefs.map((d) => `<a class="card rp-item${RF.sel === d.code ? ' on' : ''}${d.active === false ? ' dim' : ''}" href="${q(d.code)}" data-code="${esc(d.code)}">
         <span class="rp-ico">${ICON[ICON_OF[DS_MODULE[d.dataset]] || 'reports']}</span><span class="rp-text">${biName(d, 'title')}${d.builtin ? '' : `<span class="muted small">${bi('rpt.custom')}</span>`}</span>${ICON.chevron}</a>`).join('') || `<p class="muted">${bi('field.no_records')}</p>`}</div>
       <section class="card"><div class="card-head"><h2>${bi('rpt.saved')}</h2></div>${savedHtml}</section>
       <p class="muted small">${bi('rpt.note.warehouse')}</p>`;
   } else {
     const sel = shownDefs.find((d) => d.code === RF.sel) || null;
-    view.innerHTML = `${filters}<div class="rp-web">
+    view.innerHTML = `${dsCard}${filters}<div class="rp-web">
       <div class="rp-left"><section class="card"><div class="card-head"><h2>${bi('rpt.templates')}</h2></div>
         <div class="table-wrap"><table class="tbl"><thead><tr><th>${bi('rpt.template')}</th><th>${bi('rpt.group')}</th><th>${bi('rpt.format')}</th><th>${bi('rpt.updated')}</th><th></th></tr></thead>
         <tbody>${shownDefs.map((d) => `<tr class="click${RF.sel === d.code ? ' sel' : ''}" data-code="${esc(d.code)}"><td>${biName(d, 'title')}${d.active === false ? ` ${badge('rpt.inactive')}` : ''}${d.builtin ? '' : `<div class="muted small">${bi('rpt.custom')}</div>`}</td>

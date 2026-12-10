@@ -295,6 +295,8 @@ function makeDrive() {
   const Permission = { VIEW: 'VIEW', EDIT: 'EDIT', COMMENT: 'COMMENT', OWNER: 'OWNER', ORGANIZER: 'ORGANIZER', NONE: 'NONE' };
   const mkFile = (rec) => ({
     getId: () => rec.id, getName: () => rec.name, getSize: () => rec.bytes.length, getMimeType: () => rec.mime,
+    setDescription: (d) => { if (typeof d !== 'string') throw new Error('setDescription cần chuỗi'); rec.description = d; return mkFile(rec); },
+    getDescription: () => (rec.description === undefined ? null : rec.description),
     getBlob: () => new MockBlob(rec.bytes, rec.mime, rec.name),
     getAs: (mime) => {
       const d = drive._docs.get(rec.id);
@@ -486,11 +488,16 @@ function makeDocumentApp(drive) {
     });
     return c;
   }
+  // Element.removeFromParent() (có trong tài liệu Apps Script cho Paragraph, Table, PageBreak): bỏ phần tử khỏi khung chứa
+  function removable(o, el) {
+    el.removeFromParent = () => { const i = o.children.indexOf(el); if (i < 0) fail('phần tử không còn trong khung'); o.children.splice(i, 1); return el; };
+    return el;
+  }
   // Phần chung của khung chứa (thân, đầu/chân trang, ô bảng)
   function container(o) {
     return {
-      appendParagraph: (t) => { const p = makePara(typeof t === 'string' ? t : fail('appendParagraph cần chuỗi')); o.children.push(p); return p; },
-      appendTable: (cells) => { const t = makeTable(cells); o.children.push(t); return t; },
+      appendParagraph: (t) => { const p = makePara(typeof t === 'string' ? t : fail('appendParagraph cần chuỗi')); o.children.push(removable(o, p)); return p; },
+      appendTable: (cells) => { const t = makeTable(cells); o.children.push(removable(o, t)); return t; },
       getChild: (i) => { if (!Number.isInteger(i) || i < 0 || i >= o.children.length) fail('getChild ngoài phạm vi ' + i); return o.children[i]; },
       getNumChildren: () => o.children.length
     };
@@ -511,7 +518,7 @@ function makeDocumentApp(drive) {
         setPageWidth: m('PAGE_WIDTH'), setPageHeight: m('PAGE_HEIGHT'),
         appendImage: (blob) => { const im = makeImage(blob); const p = makePara(''); p.images.push(im); s.children.push(p); return im; },
         // Body.appendPageBreak() (có trong tài liệu Apps Script): ngắt trang
-        appendPageBreak: () => { const pb = { kind: 'pagebreak', st: {}, getType: () => ElementType.PAGE_BREAK, getText: () => '' }; s.children.push(pb); return pb; }
+        appendPageBreak: () => { const pb = { kind: 'pagebreak', st: {}, getType: () => ElementType.PAGE_BREAK, getText: () => '' }; s.children.push(removable(s, pb)); return pb; }
       });
     }
     return s;
@@ -537,17 +544,22 @@ function makeDocumentApp(drive) {
       docs.set(id, rec);
       drive._registerExternal(id, name, 'application/vnd.google-apps.document');
       drive._docs.set(id, rec);
-      const doc = {
-        getId: () => id, getName: () => name, getBody: () => rec.body,
-        addHeader: () => { if (rec.header) fail('đã có đầu trang'); rec.header = makeSection('header'); return rec.header; },
-        addFooter: () => { if (rec.footer) fail('đã có chân trang'); rec.footer = makeSection('footer'); return rec.footer; },
-        getHeader: () => rec.header, getFooter: () => rec.footer,
-        saveAndClose: () => { rec.saved = true; }
-      };
-      return doc;
+      return handle(rec);
     },
+    // DocumentApp.openById (có trong tài liệu Apps Script): mở lại tài liệu đã tạo (dựng PDF nhiều lượt, Hồ sơ tháng d4.52)
+    openById: (id) => { const rec = docs.get(id); if (!rec) fail('openById: không có tài liệu ' + id); if (drive._files.get(id) && drive._files.get(id).trashed) fail('openById: tài liệu đã vào thùng rác'); return handle(rec); },
     _docs: docs
   };
+  function handle(rec) {
+    const id = rec.id, name = rec.name;
+    return {
+      getId: () => id, getName: () => name, getBody: () => rec.body,
+      addHeader: () => { if (rec.header) fail('đã có đầu trang'); rec.header = makeSection('header'); return rec.header; },
+      addFooter: () => { if (rec.footer) fail('đã có chân trang'); rec.footer = makeSection('footer'); return rec.footer; },
+      getHeader: () => rec.header, getFooter: () => rec.footer,
+      saveAndClose: () => { rec.saved = true; }
+    };
+  }
   return app;
 }
 

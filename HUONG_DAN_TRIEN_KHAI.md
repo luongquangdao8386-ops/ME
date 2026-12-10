@@ -66,6 +66,28 @@ Làm trên **máy tính**, trong **hồ sơ Chrome của tài khoản Google M&E
 
 **Bản d4.18 (kế hoạch cho cả loại máy + chốt/duyệt kế hoạch năm) phải nâng máy chủ:** làm **Phần V** (THỬ) → thử theo **Phần V2** → ưng thì nói **"phát hành THẬT"** → **Phần W** (THẬT). Lần này **có** dán `Code.gs`, cấp quyền nếu Google hỏi, **Phiên bản mới**, và **sau cùng** chạy `migrateSchema` (thêm cột `plan_group_id` vào Kế hoạch bảo trì và sheet `AnnualPlans`, schema **1.5.5**). Trước khi `migrateSchema`, app mới vẫn chạy như d4.17 (chưa có nút "Kế hoạch cho cả loại", chưa có khung chốt/duyệt).
 
+## Phần AR — Bản 1.0.0-d4.52: In hồ sơ tháng — một PDF cả tập (10/12/2026)
+
+Báo cáo → thẻ **In hồ sơ tháng** (chỉ Trưởng bộ phận, Quản trị). Chọn **tháng** (tùy chọn **Khu vực**, **Loại thiết bị**) → **In hồ sơ tháng MM/YYYY** → app hiện thanh tiến độ, máy chủ dựng từng phần rồi trả **một tệp PDF** `HoSo_ME_YYYY-MM.pdf` để in, ký, cất bìa ISO:
+
+- **Trang đầu:** dải đầu (mã biểu mẫu nếu đặt `DOSSIER` trong Mã biểu mẫu PDF, số BC-…, giờ lập), ô tóm tắt, **mục lục** (thứ tự từng mục), **việc chưa xong trong tháng** (phiếu bảo trì tới hạn trong tháng chưa làm, sự cố báo trong tháng chưa xong), **ô ký xác nhận cả tập**.
+- **Mỗi phiếu bảo trì / sửa chữa đã xong trong tháng** in từ trang mới, đúng mẫu PDF phiếu như khi in lẻ; ô mã bên phải ghi **Phần N/T**.
+- **Bảng kiểm định – hiệu chuẩn** (ngày kiểm định trong tháng) và **bảng dịch vụ nhà thầu** (ngày làm trong tháng), mỗi bảng một trang mới.
+- Tháng chưa tới không in được; tháng không có gì → báo "không có phiếu…". Tập quá 300 mục → chọn khu vực hoặc loại thiết bị.
+- Máy tính: tệp tự tải về. iPhone: in xong bấm **Mở / Lưu**.
+- Ô **Lưu một bản trên Drive** (mặc định tick): bản PDF lưu riêng tư trong thư mục Drive của app `HoSo/YYYY/MM`. Phần **Hồ sơ đã lưu** bên dưới liệt kê theo năm, bấm **Tải về** để lấy lại.
+- Đang in mà mất mạng một lúc: app tự hỏi lại, không in trùng. Bấm **Dừng** để bỏ. Để màn mở tới khi xong (tập lớn có thể vài phút).
+
+**Việc anh làm (máy chủ THẬT):**
+1. Mở dự án Apps Script `ME_MayChu_THAT` → tệp `Code.gs` → Ctrl+A, Delete.
+2. Mở link `https://raw.githubusercontent.com/luongquangdao8386-ops/ME/main/apps-script/Code.gs` → Ctrl+A, Ctrl+C → dán vào `Code.gs` → **Lưu**.
+3. **Triển khai → Quản lý các bản triển khai → bút chì → Phiên bản: Phiên bản mới** → mô tả `THẬT d4.52` → **Triển khai**. **Không** cần `migrateSchema`. Nếu Google hỏi cấp quyền (Google Docs/Drive) thì bấm cho phép bằng tài khoản Google M&E.
+4. Trên máy tính: Ctrl+Shift+R trang app (iPhone: đóng hẳn app rồi mở lại); Tài khoản → Thông tin: App và Máy chủ đều **1.0.0-d4.52**.
+5. Thử: Báo cáo → **In hồ sơ tháng** → chọn tháng có phiếu đã xong → In → mở tệp PDF xem trang đầu và từng phiếu; xem mục **Hồ sơ đã lưu** có dòng vừa in.
+6. (Tùy chọn) Tài khoản → Quản trị → **Mã biểu mẫu trên PDF**: điền mã cho 3 dòng "Hồ sơ tháng – …" nếu ISO có mã riêng.
+
+Chưa dán Code.gs: thẻ In hồ sơ tháng không hiện (máy chủ cũ chưa có quyền này).
+
 ## Phần AQ — Bản 1.0.0-d4.51: Đơn giản duyệt — lưu là có hiệu lực (09/12/2026)
 
 Cấu hình mới **Bắt buộc gửi duyệt / nghiệm thu** (`approval_required`), **mặc định Tắt**. Khi Tắt (từ lúc dán Code.gs mới):
