@@ -26,7 +26,7 @@ export const SPEC_STD = {
   speed: ['rpm', ['rpm'], 'num'], dimensions: ['mm', ['mm', 'm'], 'text'], weight: ['kg', ['kg', 't'], 'num'],
   throughput: ['kg/h', ['kg/h', 't/h', 'm³/h'], 'num'], rated_capacity_kva: ['kVA', ['kVA'], 'num']
 };
-const UNITS = ['kWh', 'm³', 'kW', 'kVA', 'W', 'HP', 'V', 'kV', 'A', 'Hz', 'bar', 'MPa', 'kPa', 'm³/h', 'L/min', 'L/s', 'rpm', 'kg/h', 't/h', 'mm²', 'mm', 'm', 'kg', 't', '°C', 'h', 'min', '%'];
+const UNITS = ['kWh', 'm³', 'kW', 'kVA', 'W', 'HP', 'V', 'kV', 'A', 'Hz', 'bar', 'MPa', 'kPa', 'm³/h', 'L/min', 'L/s', 'rpm', 'kg/h', 't/h', 'mm²', 'mm', 'm', 'kg', 't', '°C', 'h', 'min', '%', 'MΩ', 'kΩ', 'Ω'];
 
 /** Giá trị + đơn vị (U+00A0 giữa số và đơn vị, 5.4.4) */
 export function fmtQty(v, unit) {

@@ -66,6 +66,25 @@ Làm trên **máy tính**, trong **hồ sơ Chrome của tài khoản Google M&E
 
 **Bản d4.18 (kế hoạch cho cả loại máy + chốt/duyệt kế hoạch năm) phải nâng máy chủ:** làm **Phần V** (THỬ) → thử theo **Phần V2** → ưng thì nói **"phát hành THẬT"** → **Phần W** (THẬT). Lần này **có** dán `Code.gs`, cấp quyền nếu Google hỏi, **Phiên bản mới**, và **sau cùng** chạy `migrateSchema` (thêm cột `plan_group_id` vào Kế hoạch bảo trì và sheet `AnnualPlans`, schema **1.5.5**). Trước khi `migrateSchema`, app mới vẫn chạy như d4.17 (chưa có nút "Kế hoạch cho cả loại", chưa có khung chốt/duyệt).
 
+## Phần AS — Bản 1.0.0-d4.53: Nhập bảo dưỡng định kỳ 2027 (10/12/2026)
+
+36 mục **"Làm ở = M&E"** của *Danh mục hạng mục kiểm tra 2027* (11 biểu KB) thành **29 kế hoạch bảo trì + 29 mẫu checklist (44 bước)**, nhập bằng tệp Excel Claude gửi trong chat (tệp có dữ liệu công ty nên **không** để trong repo):
+
+- `NhapBaoDuong_ME_2027.xlsx` — mẫu **Kế hoạch bảo trì và checklist**. Mỗi hệ thống × mỗi chu kỳ (tháng / quý / 6 tháng / năm) = một kế hoạch có checklist riêng; tên mẫu bắt đầu bằng mã biểu (`KB-05 · Bảo dưỡng quý – Chiller`). Mỗi bước: hạng mục + tiêu chuẩn; dòng *Lưu ý an toàn* của bước ghi **Cách làm** và **Không đạt** (Việt + Trung). Mục có số đo (cách điện, tiếp địa, lệch tâm, điện dung tụ, thời gian chạy có tải) có thêm bước **Ghi số đo** có giới hạn → ngoài giới hạn tự Không đạt. *Lưu ý an toàn* của kế hoạch ghi theo mã lý do M1–M6.
+- Ngày mốc: ngày bảo dưỡng của máy theo lịch Word KH 2027 bên Checksheet, dời khi rơi vào Chủ nhật / lễ / Tết; lần quý (tháng 3·6·9·12), 6 tháng (6·12), năm (12) **trùng ngày** với nhau → dừng máy một lần làm hết. Sheet **Huong dan** của tệp có bảng tra (mã thiết bị, ngày mốc, các ngày năm 2027). Phiếu tự sinh trước hạn 7 ngày.
+- `ThietBi_BaoDuong_ME.xlsx` — mẫu **Thiết bị và thông số**, 11 thiết bị/hệ thống với mã gợi ý (`MNK-01`, `MSHT-01`, `MSL-01`, `BTK-01`, `CHL-01`, `HT-THAPBOM`, `MHA-01`, `HT-MAYPHAT`, `HT-KHITHAI`, `TM-01`, `HT-TUDIEN`). Chỉ nhập khi M&E **chưa có** các máy này.
+- Bản d4.53 thêm đơn vị **MΩ, kΩ, Ω** (gõ `Mohm`, `ohm` cũng được; `mΩ` mili-ôm không bị đổi thành MΩ) cho số đo trong checklist và thông số thiết bị.
+
+**Việc anh làm (máy chủ THẬT):**
+1. Mở dự án Apps Script `ME_MayChu_THAT` → `Code.gs` → Ctrl+A, Delete → mở `https://raw.githubusercontent.com/luongquangdao8386-ops/ME/main/apps-script/Code.gs` → Ctrl+A, Ctrl+C → dán → **Lưu**.
+2. **Triển khai → Quản lý các bản triển khai → bút chì → Phiên bản mới** → mô tả `THẬT d4.53` → **Triển khai**. **Không** cần `migrateSchema`.
+3. Máy tính: Ctrl+Shift+R trang app → Tài khoản → Thông tin: App và Máy chủ **1.0.0-d4.53**.
+4. **Mã thiết bị:** Thiết bị → tìm từng máy. Máy đã có nhưng **mã khác** → mở `NhapBaoDuong_ME_2027.xlsx`, sheet `maintenance_plans`, cột `equipment_code`: Ctrl+H thay mã gợi ý bằng mã thật. Máy **chưa có** → Thiết bị → **Nhập/xuất Excel** → Nhập Excel → chọn `ThietBi_BaoDuong_ME.xlsx` → **Nhập dữ liệu**. Có **nhiều máy cùng loại** (vd 2 máy nén) → chép các dòng kế hoạch của loại đó, đổi mã (dùng chung checklist).
+5. Bảo trì → **Nhập/xuất Excel** (mẫu *Kế hoạch bảo trì và checklist*) → Nhập Excel → chọn `NhapBaoDuong_ME_2027.xlsx` → xem trước phải là **73 dòng thêm mới, 0 lỗi** → **Nhập dữ liệu** (PIN).
+6. Kiểm tra: Bảo trì → Kế hoạch có 29 kế hoạch KH-…; tab **Kế hoạch năm** 2027 có lịch theo tháng; mở một mẫu checklist xem bước + cách làm hai tiếng.
+
+Báo lỗi `Đơn vị không thuộc danh sách cho phép` ở bước số đo = máy chủ chưa d4.53 (làm lại bước 1–2).
+
 ## Phần AR — Bản 1.0.0-d4.52: In hồ sơ tháng — một PDF cả tập (10/12/2026)
 
 Báo cáo → thẻ **In hồ sơ tháng** (chỉ Trưởng bộ phận, Quản trị). Chọn **tháng** (tùy chọn **Khu vực**, **Loại thiết bị**) → **In hồ sơ tháng MM/YYYY** → app hiện thanh tiến độ, máy chủ dựng từng phần rồi trả **một tệp PDF** `HoSo_ME_YYYY-MM.pdf` để in, ký, cất bìa ISO:

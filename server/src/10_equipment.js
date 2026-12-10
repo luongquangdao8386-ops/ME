@@ -307,8 +307,11 @@ var SPEC_STD_ = {
 
 /** Ký hiệu đơn vị chuẩn (5.4.4); bí danh chuẩn hóa không phân biệt hoa thường */
 var UNITS_ = ['kWh', 'm³', 'kW', 'kVA', 'W', 'HP', 'V', 'kV', 'A', 'Hz', 'bar', 'MPa', 'kPa', 'm³/h', 'L/min', 'L/s', 'rpm',
-  'kg/h', 't/h', 'mm²', 'mm', 'm', 'kg', 't', '°C', 'h', 'min', '%', 'cái', 'bộ', 'm²', 'L', 'cuộn', 'hộp'];
-var UNIT_ALIAS_ = { 'm3': 'm³', 'mm2': 'mm²', 'm3/h': 'm³/h', 'm2': 'm²', 'r/min': 'rpm', 'v/ph': 'rpm', 'l': 'L', 'oc': '°C', 'độ c': '°C' };
+  'kg/h', 't/h', 'mm²', 'mm', 'm', 'kg', 't', '°C', 'h', 'min', '%', 'cái', 'bộ', 'm²', 'L', 'cuộn', 'hộp',
+  // d4.53: đo cách điện, tiếp địa trong checklist bảo dưỡng (Nhập bảo dưỡng 2027)
+  'MΩ', 'kΩ', 'Ω'];
+var UNIT_ALIAS_ = { 'm3': 'm³', 'mm2': 'mm²', 'm3/h': 'm³/h', 'm2': 'm²', 'r/min': 'rpm', 'v/ph': 'rpm', 'l': 'L', 'oc': '°C', 'độ c': '°C',
+  'mohm': 'MΩ', 'megohm': 'MΩ', 'megaohm': 'MΩ', 'kohm': 'kΩ', 'kω': 'kΩ', 'ohm': 'Ω', 'ω': 'Ω', 'phút': 'min' };
 
 function normUnit_(u) {
   var s = trimStr_(u);
@@ -316,7 +319,8 @@ function normUnit_(u) {
   if (UNITS_.indexOf(s) >= 0) return s;
   var low = s.toLowerCase();
   if (UNIT_ALIAS_[low]) return UNIT_ALIAS_[low];
-  for (var i = 0; i < UNITS_.length; i++) if (UNITS_[i].toLowerCase() === low) return UNITS_[i];
+  // MΩ và mΩ (mili-ôm) chỉ khác chữ hoa: đơn vị có Ω phải gõ đúng chữ hoa / thường (hoặc mohm, ohm…)
+  for (var i = 0; i < UNITS_.length; i++) if (UNITS_[i].indexOf('Ω') < 0 && UNITS_[i].toLowerCase() === low) return UNITS_[i];
   return s;
 }
 

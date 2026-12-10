@@ -156,3 +156,31 @@ test('sự cố lịch sử: KT nhập (mốc đủ và thiếu, nguyên nhân t
   assert.equal(first.reported_at, '12/05/2025 08:30');
   assert.equal(first.reporter_code, 'NV-001');
 });
+
+test('d4.53 Nhập bảo dưỡng: số đo cách điện / tiếp địa nhận đơn vị MΩ, kΩ, Ω (gõ mohm, ohm cũng được); mΩ (mili-ôm) không bị đổi thành MΩ', () => {
+  const { env, c, eqCode, today } = setup();
+  const r = preview(c, 'maintenance_plans', [
+    row('checklists', 3, { template_key: 'TD-H', template_name_vi: 'Tủ điện 6 tháng', step_no: 1, label_vi: 'Đo cách điện', result_type: 'PASS_FAIL' }),
+    row('checklists', 4, { template_key: 'TD-H', step_no: 2, label_vi: 'Cách điện thấp nhất', result_type: 'NUMBER', unit: 'MΩ', min_value: 1 }),
+    row('checklists', 5, { template_key: 'TD-H', step_no: 3, label_vi: 'Tiếp địa', result_type: 'NUMBER', unit: 'ohm', max_value: 4 }),
+    row('checklists', 6, { template_key: 'TD-H', step_no: 4, label_vi: 'Cách điện cáp', result_type: 'NUMBER', unit: 'Mohm', min_value: 1 }),
+    row('checklists', 7, { template_key: 'TD-H', step_no: 5, label_vi: 'Chạy có tải', result_type: 'NUMBER', unit: 'phút', min_value: 30 }),
+    row('checklists', 8, { template_key: 'X-MILLI', template_name_vi: 'Mili-ôm', step_no: 1, label_vi: 'Điện trở tiếp xúc', result_type: 'NUMBER', unit: 'mΩ' }),
+    row('maintenance_plans', 3, { equipment_code: eqCode, title_vi: 'Bảo dưỡng 6 tháng', interval_type: 'MONTH', interval_value: 6, anchor_date: addDays(today, 20), checklist_key: 'TD-H' })
+  ]);
+  assert.deepEqual(errsAt(r, 'checklists', 8), ['unit:UNIT_NOT_ALLOWED'], 'mΩ không tự thành MΩ');
+  assert.deepEqual([4, 5, 6, 7].flatMap((n) => errsAt(r, 'checklists', n)), []);
+  const ok = preview(c, 'maintenance_plans', [
+    row('checklists', 3, { template_key: 'TD-H', template_name_vi: 'Tủ điện 6 tháng', step_no: 1, label_vi: 'Đo cách điện', result_type: 'PASS_FAIL' }),
+    row('checklists', 4, { template_key: 'TD-H', step_no: 2, label_vi: 'Cách điện thấp nhất', result_type: 'NUMBER', unit: 'MΩ', min_value: 1 }),
+    row('checklists', 5, { template_key: 'TD-H', step_no: 3, label_vi: 'Tiếp địa', result_type: 'NUMBER', unit: 'ohm', max_value: 4 }),
+    row('checklists', 6, { template_key: 'TD-H', step_no: 4, label_vi: 'Cách điện cáp', result_type: 'NUMBER', unit: 'Mohm', min_value: 1 }),
+    row('checklists', 7, { template_key: 'TD-H', step_no: 5, label_vi: 'Chạy có tải', result_type: 'NUMBER', unit: 'phút', min_value: 30 }),
+    row('maintenance_plans', 3, { equipment_code: eqCode, title_vi: 'Bảo dưỡng 6 tháng', interval_type: 'MONTH', interval_value: 6, anchor_date: addDays(today, 20), checklist_key: 'TD-H' })
+  ]);
+  assert.equal(ok.data.status, 'READY', JSON.stringify(ok.data.errors));
+  const cm = c.call('import.commit', { import_batch_id: ok.batch }, { operation_id: uuid(), reauth_token: c.reauth() });
+  assert.equal(cm.data.status, 'COMMITTED', JSON.stringify(cm.data.errors));
+  const units = env.rows('ChecklistTemplates').sort((a, b) => a.step_no - b.step_no).map((x) => x.unit || '');
+  assert.deepEqual(units, ['', 'MΩ', 'Ω', 'MΩ', 'min']);
+});

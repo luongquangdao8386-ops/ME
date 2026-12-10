@@ -1,5 +1,5 @@
 /**
- * M&E · 机电管理 — Code.gs 1.0.0-d4.52
+ * M&E · 机电管理 — Code.gs 1.0.0-d4.53
  * TỆP TẠO TỰ ĐỘNG từ server/src/*.js bằng "npm run build". Không sửa tay.
  * Dán toàn bộ nội dung vào tệp Code.gs của dự án Apps Script M&E.
  * Không chứa ID, khóa bí mật hay dữ liệu: các giá trị đó nằm trong Thuộc tính tập lệnh.
@@ -13,7 +13,7 @@
  * ===================================================================== */
 
 var APP_ID = 'ME';
-var SERVER_VERSION = '1.0.0-d4.52';
+var SERVER_VERSION = '1.0.0-d4.53';
 var API_CONTRACT_VERSION = '1.0';
 var SCHEMA_VERSION = '1.5.8';  // 1.5.0 = Đợt 1; 1.5.2 = thêm 10 sheet Đợt 2; 1.5.3 = thêm 10 sheet Đợt 3; 1.5.4 = thêm ResetRuns, ResetFiles (Đợt 4);
                                // 1.5.5 = kế hoạch năm: MaintenancePlans.plan_group_id + sheet AnnualPlans ("đợt" 5, d4.18);
@@ -3580,8 +3580,11 @@ var SPEC_STD_ = {
 
 /** Ký hiệu đơn vị chuẩn (5.4.4); bí danh chuẩn hóa không phân biệt hoa thường */
 var UNITS_ = ['kWh', 'm³', 'kW', 'kVA', 'W', 'HP', 'V', 'kV', 'A', 'Hz', 'bar', 'MPa', 'kPa', 'm³/h', 'L/min', 'L/s', 'rpm',
-  'kg/h', 't/h', 'mm²', 'mm', 'm', 'kg', 't', '°C', 'h', 'min', '%', 'cái', 'bộ', 'm²', 'L', 'cuộn', 'hộp'];
-var UNIT_ALIAS_ = { 'm3': 'm³', 'mm2': 'mm²', 'm3/h': 'm³/h', 'm2': 'm²', 'r/min': 'rpm', 'v/ph': 'rpm', 'l': 'L', 'oc': '°C', 'độ c': '°C' };
+  'kg/h', 't/h', 'mm²', 'mm', 'm', 'kg', 't', '°C', 'h', 'min', '%', 'cái', 'bộ', 'm²', 'L', 'cuộn', 'hộp',
+  // d4.53: đo cách điện, tiếp địa trong checklist bảo dưỡng (Nhập bảo dưỡng 2027)
+  'MΩ', 'kΩ', 'Ω'];
+var UNIT_ALIAS_ = { 'm3': 'm³', 'mm2': 'mm²', 'm3/h': 'm³/h', 'm2': 'm²', 'r/min': 'rpm', 'v/ph': 'rpm', 'l': 'L', 'oc': '°C', 'độ c': '°C',
+  'mohm': 'MΩ', 'megohm': 'MΩ', 'megaohm': 'MΩ', 'kohm': 'kΩ', 'kω': 'kΩ', 'ohm': 'Ω', 'ω': 'Ω', 'phút': 'min' };
 
 function normUnit_(u) {
   var s = trimStr_(u);
@@ -3589,7 +3592,8 @@ function normUnit_(u) {
   if (UNITS_.indexOf(s) >= 0) return s;
   var low = s.toLowerCase();
   if (UNIT_ALIAS_[low]) return UNIT_ALIAS_[low];
-  for (var i = 0; i < UNITS_.length; i++) if (UNITS_[i].toLowerCase() === low) return UNITS_[i];
+  // MΩ và mΩ (mili-ôm) chỉ khác chữ hoa: đơn vị có Ω phải gõ đúng chữ hoa / thường (hoặc mohm, ohm…)
+  for (var i = 0; i < UNITS_.length; i++) if (UNITS_[i].indexOf('Ω') < 0 && UNITS_[i].toLowerCase() === low) return UNITS_[i];
   return s;
 }
 
