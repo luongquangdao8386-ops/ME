@@ -23,8 +23,16 @@ function addMonthsIso(iso, n, anchorDay) {
   return `${y}-${pad2(mo + 1)}-${pad2(d)}`;
 }
 
+/** Ngày của kế hoạch "Theo ngày KH năm" (DATES, d4.54): ISO tăng dần không trùng, bỏ mẩu sai (như planDatesOf_ ở máy chủ) */
+export function listDates(plan) {
+  const set = new Set();
+  for (const t of String(plan.plan_dates || '').split(/[\s,;]+/)) if (/^\d{4}-\d{2}-\d{2}$/.test(t) && fromDnum(dnum(t)) === t) set.add(t);
+  return [...set].sort();
+}
+
 /** Lần thứ k (k ≥ 0) của chuỗi mốc */
 export function occurrence(plan, k) {
+  if (plan.interval_type === 'DATES') return listDates(plan)[k] || '';
   const a = String(plan.anchor_date);
   const n = Number(plan.interval_value);
   if (plan.interval_type === 'MONTH') return addMonthsIso(a, k * n, +a.slice(8, 10));
@@ -33,6 +41,7 @@ export function occurrence(plan, k) {
 
 /** Các lần của chuỗi mốc (kế hoạch ngày/tháng) trong [from, to] */
 export function planDates(plan, from, to) {
+  if (plan.interval_type === 'DATES') return listDates(plan).filter((d) => d >= from && d <= to);
   const a = String(plan.anchor_date || '');
   const n = Number(plan.interval_value);
   if (plan.interval_type === 'OPERATING_HOURS' || dnum(a) === null || !(n > 0) || a > to) return [];

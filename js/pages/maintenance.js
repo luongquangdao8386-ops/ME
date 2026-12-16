@@ -12,6 +12,7 @@ import { sameAsRecord,
 } from '../form.js';
 import { handleWriteError } from './equipment.js';
 import { excelLink } from '../excel-link.js';
+import { planIntervals, planDatesOf, planDatesField, wirePlanDates, readPlanDates, datesListHtml, datesCycleText } from '../plandates.js';
 import { reportLink, recordPdfBtn, wireRecordPdf } from '../report-link.js';
 import { docsTabHtml, wireDocsTab } from './docs.js';
 import { workMatHtml, wireWorkMat, workMatData, localUsageIds } from './workmat.js';
@@ -22,7 +23,6 @@ import {
   queueWork, mergeExecPayload, workerPick, WO_OPEN, nextStepHtml, wireNextStep, issueListHtml, wireIssueList, woSelfPeople, pendingForMe
 } from '../work.js';
 
-const INTERVALS = ['DAY', 'MONTH', 'OPERATING_HOURS'];
 const RESULT_TYPES = ['PASS_FAIL', 'NUMBER', 'TEXT'];
 const st = { tab: 'wo', woFilter: 'OPEN', planFilter: 'ACTIVE', q: '', week: 0 };
 const ST0 = { ...st };
@@ -46,6 +46,7 @@ const tplName = (c) => (c ? biName(c.head, 'template_name') : '');
 
 function intervalText(p) {
   if (!p.interval_type) return '';
+  if (p.interval_type === 'DATES') return datesCycleText(p);
   if (p.interval_type === 'OPERATING_HOURS') return `${fmtNumber(p.interval_value)} ${bi('interval.OPERATING_HOURS')}`;
   return `${bi('mt.every')} ${fmtNumber(p.interval_value)} ${bi('interval.' + p.interval_type)}`;
 }
@@ -306,8 +307,8 @@ export async function renderPlan(view, ctx) {
     <div class="kv-grid">
       ${kv('module.equipment', e ? `<a href="#/equipment/${esc(e.equipment_id)}">${esc(eqText(e))}</a>` : '')}
       ${kv('mt.interval', intervalText(p))}
-      ${p.interval_type !== 'OPERATING_HOURS' ? kv('mt.anchor_date', esc(fmtDate(p.anchor_date))) : ''}
-      ${p.interval_type !== 'OPERATING_HOURS' ? kv('mt.next_due', esc(fmtDate(p.next_due_date) || biText('field.not_set'))) : ''}
+      ${p.interval_type !== 'OPERATING_HOURS' && p.interval_type !== 'DATES' ? kv('mt.anchor_date', esc(fmtDate(p.anchor_date))) : ''}
+      ${p.interval_type !== 'OPERATING_HOURS' ? kv('mt.next_due', esc(fmtDate(p.next_due_date) || biText(p.interval_type === 'DATES' && p.active !== false ? 'mt.plan_dates_done' : 'field.not_set'))) : ''}
       ${p.interval_type === 'OPERATING_HOURS' ? kv('mt.hours_target', `${fmtNumber(p.operating_hours_target)} h${hoursLeftText(p, last)}`) : ''}
       ${p.interval_type === 'OPERATING_HOURS' ? kv('mt.hours_latest', last ? `${fmtNumber(last.cumulative_hours)} h · ${esc(fmtDateTime(last.measured_at))}` : esc(biText('field.not_set'))) : ''}
       ${kv('mt.checklist', cl ? `${tplName(cl)} · ${bi('mt.revision')} ${cl.revision}` : esc(biText('field.not_set')))}
@@ -316,6 +317,7 @@ export async function renderPlan(view, ctx) {
       ${p.estimated_minutes ? kv('mt.estimated', `${fmtNumber(p.estimated_minutes)} min`) : ''}
       ${p.last_done_date ? kv('mt.last_done', esc(fmtDate(p.last_done_date)) + (p.last_done_hours !== '' && p.last_done_hours !== null && p.last_done_hours !== undefined ? ` · ${fmtNumber(p.last_done_hours)} h` : '')) : ''}
     </div>
+    ${p.interval_type === 'DATES' ? `<div class="pd-list"><h4>${bi('mt.plan_dates')}</h4>${datesListHtml(planDatesOf(p))}</div>` : ''}
     ${p.safety_note_vi || p.safety_note_zh ? `<p class="banner warn">${bi('mt.safety')}: ${biName(p, 'safety_note')}</p>` : ''}
     <div class="row">
       ${p.interval_type === 'OPERATING_HOURS' && (await can('maintenance.hours.record')) ? `<button type="button" class="btn small" id="pl-hours">${ICON.sync}<span>${bi('mt.hours_record')}</span></button>` : ''}
@@ -368,8 +370,9 @@ export async function renderPlanForm(view, ctx) {
     <div class="form-grid">
       ${isNew ? selectInput('equipment_id', 'module.equipment', eqs.map((e) => [e.equipment_id, esc(eqText(e))]), rec.equipment_id, { required: true }) : `<div class="fld"><label>${bi('module.equipment')}</label><div>${esc(eqText(eqs.find((e) => e.equipment_id === rec.equipment_id)))}</div></div>`}
       ${bilingualInputs('title', rec, { labelKey: 'mt.title', suggest: 'maintenance' })}
-      ${selectInput('interval_type', 'mt.interval_type', INTERVALS.map((x) => [x, bi('mt.interval_type.' + x)]), rec.interval_type, { empty: null, required: true })}
-      ${numberInput('interval_value', 'mt.interval_value', rec.interval_value, { integer: true, required: true })}
+      ${selectInput('interval_type', 'mt.interval_type', planIntervals().concat(planIntervals().includes(rec.interval_type) ? [] : [rec.interval_type]).map((x) => [x, bi('mt.interval_type.' + x)]), rec.interval_type, { empty: null, required: true })}
+      <div id="pf-iv">${numberInput('interval_value', 'mt.interval_value', rec.interval_value, { integer: true, required: true })}</div>
+      <div id="pf-dates">${planDatesField(rec)}</div>
       <div id="pf-cal">${dateInput('anchor_date', 'mt.anchor_date', rec.anchor_date, { required: true, hint: bi('mt.anchor_hint') })}</div>
       <div id="pf-hrs">${numberInput('operating_hours_target', 'mt.hours_target', rec.operating_hours_target, { hint: bi('mt.hours_target_hint') })}</div>
       ${selectInput('checklist_template_id', 'mt.checklist', cls.map((c) => [c.template_id, `${esc(nameText(c.head, 'template_name'))} · ${esc(biText('mt.revision'))} ${c.revision}`]), rec.checklist_template_id)}
@@ -384,7 +387,11 @@ export async function renderPlanForm(view, ctx) {
   </form>`;
   const form = $('form', view);
   wireForm(form);
-  const sync = () => { const hrs = $('#f-interval_type', form).value === 'OPERATING_HOURS'; $('#pf-cal', form).hidden = hrs; $('#pf-hrs', form).hidden = !hrs; };
+  const sync = () => {
+    const t = $('#f-interval_type', form).value, hrs = t === 'OPERATING_HOURS', dts = t === 'DATES';
+    $('#pf-cal', form).hidden = hrs || dts; $('#pf-hrs', form).hidden = !hrs; $('#pf-iv', form).hidden = dts; $('#pf-dates', form).hidden = !dts;
+  };
+  wirePlanDates(form);
   $('#f-interval_type', form).addEventListener('change', sync);
   sync();
   $('#fm-cancel', form).addEventListener('click', () => back(isNew ? '/maintenance' : `/maintenance/plans/${params.id}`));
@@ -393,7 +400,7 @@ export async function renderPlanForm(view, ctx) {
     const it = readField(form, 'interval_type');
     const p = {
       plan_id: isNew ? uuid() : rec.plan_id, title_vi: readField(form, 'title_vi'), title_zh: readField(form, 'title_zh'),
-      interval_type: it, interval_value: readField(form, 'interval_value'), checklist_template_id: readField(form, 'checklist_template_id') || '',
+      interval_type: it, interval_value: it === 'DATES' ? '' : readField(form, 'interval_value'), checklist_template_id: readField(form, 'checklist_template_id') || '',
       assignee_user_id: readField(form, 'assignee_user_id') || '', priority: readField(form, 'priority'), estimated_minutes: readField(form, 'estimated_minutes'),
       safety_note_vi: readField(form, 'safety_note_vi'), safety_note_zh: readField(form, 'safety_note_zh')
     };
@@ -401,9 +408,12 @@ export async function renderPlanForm(view, ctx) {
     const errs = [];
     if (isNew && !p.equipment_id) errs.push({ field: 'equipment_id', key: 'field.required' });
     if (!p.title_vi && !p.title_zh) errs.push({ field: 'title', key: 'field.required' });
-    if (!(p.interval_value > 0)) errs.push({ field: 'interval_value', key: 'field.invalid' });
+    if (it !== 'DATES' && !(p.interval_value > 0)) errs.push({ field: 'interval_value', key: 'field.invalid' });
     if (Number.isNaN(p.estimated_minutes)) errs.push({ field: 'estimated_minutes', key: 'field.invalid' });
-    if (it === 'OPERATING_HOURS') {
+    if (it === 'DATES') {
+      const d = readPlanDates(form);
+      if (d.error) errs.push({ field: 'plan_dates', key: d.error, vars: { N: 400 } }); else p.plan_dates = d.value;
+    } else if (it === 'OPERATING_HOURS') {
       const t = readField(form, 'operating_hours_target');
       if (Number.isNaN(t)) errs.push({ field: 'operating_hours_target', key: 'field.invalid' }); else if (t !== null) p.operating_hours_target = t;
     } else {

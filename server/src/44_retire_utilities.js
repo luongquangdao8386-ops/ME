@@ -146,7 +146,8 @@ function utSummaryText_(items) {
 /** Dữ liệu điện nước còn sót (Trạng thái hệ thống): {total, text} */
 function utLeftovers_() {
   // Đã lên schema 1.5.8 thì migrateSchema đã xóa hết một lượt (chưa xong thì schema chưa đổi): không đọc lại các bảng lớn
-  if (String(stateGet_(readState_(), 'schema_version', '')) === SCHEMA_VERSION && !utSheetsLeft_().length) return { total: 0, text: '' };
+  var sv = String(stateGet_(readState_(), 'schema_version', ''));
+  if (sv && cmpVersion_(sv, '1.5.8') >= 0 && !utSheetsLeft_().length) return { total: 0, text: '' };
   var s = utSummary_(utPlan_());
   return { total: s.total, text: utSummaryText_(s) };
 }

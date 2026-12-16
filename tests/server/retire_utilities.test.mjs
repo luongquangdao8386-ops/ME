@@ -83,7 +83,7 @@ const healthRow = (g) => g.healthRows_().find((x) => x.key === 'retired_utilitie
 
 test('mã mới trên schema 1.5.7 (chưa migrateSchema) vẫn chạy Đợt 7; Trạng thái hệ thống báo dữ liệu điện nước cũ còn lại', () => {
   const { g } = oldServer();
-  assert.equal(g.SCHEMA_VERSION, '1.5.8');
+  assert.equal(g.SCHEMA_VERSION, '1.5.9');
   assert.equal(g.releasedDot_(), 7, 'SCHEMA_DOTS_ 1.5.7 → 7: dán Code.gs trước, migrateSchema sau không làm app tụt đợt');
   const h = healthRow(g);
   assert.equal(h.status, 'WARN');
@@ -123,9 +123,9 @@ test('migrateSchema 1.5.8: xóa sạch dữ liệu điện nước, giữ dữ l
   // SystemState
   const st = g.readState_().map;
   for (const k of ['code_seq.METER', 'table_rev.Meters', 'table_rev.MeterReadings']) assert.equal(st[k], undefined, k);
-  assert.equal(st.schema_version, '1.5.8');
+  assert.equal(st.schema_version, '1.5.9');
   assert.equal(st.perm_version, perm0 + 1, 'app tải lại quyền và dữ liệu');
-  assert.equal(g.releasedDot_(), 7);
+  assert.equal(g.releasedDot_(), 8);
   // Người dùng
   const users = env.rows('Users');
   assert.equal(users.find((u) => u.employee_code === 'U-DN').role_level, 1);
@@ -170,7 +170,7 @@ test('hết giờ lúc đưa ảnh vào thùng rác: migrateSchema dừng, chưa
   assert.equal(healthRow(g).status, 'WARN');
   g.migrateSchema();
   g.dbReset_();
-  assert.equal(g.readState_().map.schema_version, '1.5.8');
+  assert.equal(g.readState_().map.schema_version, '1.5.9');
   for (const n of UT_SHEETS) assert.equal(biz.getSheetByName(n), null, n);
   for (const f of ['f_photo', 'f_snap', 'f_runfile', 'f_batch']) assert.ok(trashed(env, f), f);
   assert.equal(healthRow(g).status, 'OK');

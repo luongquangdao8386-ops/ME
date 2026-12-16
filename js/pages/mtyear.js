@@ -7,7 +7,7 @@ import { isWide } from '../shell.js';
 import { recs, today, can } from '../data.js';
 import { navigate } from '../router.js';
 import { myQueue, overlayWorkOrder, localCreations } from '../work.js';
-import { yearModel, pct, tallyMonths } from '../mtyear-model.js';
+import { yearModel, pct, tallyMonths, listDates } from '../mtyear-model.js';
 import { annualInfo, annualBoxHtml, baseKpiHtml, wireAnnual, rowDetailer } from './mtannual.js';
 import { loadXlsx, aoaSheet, workbookFile } from '../xlsx.js';
 import { reportLogo, logoBytes, logoSize } from '../report-logo.js';
@@ -43,6 +43,7 @@ const pctText = (p) => (p === null ? '—' : `${p}%`);
 
 /** "Mỗi 3 tháng · 每3月", "500 giờ chạy · 500运行小时" */
 function cycleText(p) {
+  if (p.interval_type === 'DATES') { const n = listDates(p).length, a = L['mt.interval_type.DATES'], c = L['mt.plan_dates_count']; return biText([`${a[0]} · ${c[0].replace('{N}', n)}`, `${a[1]} · ${c[1].replace('{N}', n)}`]); }
   const v = fmtNumber(p.interval_value);
   const u = L['interval.' + p.interval_type] || [p.interval_type, p.interval_type], e = L['mt.every'];
   return p.interval_type === 'OPERATING_HOURS' ? biText([`${v} ${u[0]}`, `${v}${u[1]}`]) : biText([`${e[0]} ${v} ${u[0]}`, `${e[1]}${v}${u[1]}`]);

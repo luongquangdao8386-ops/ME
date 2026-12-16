@@ -22,8 +22,10 @@ IMPORT_TEMPLATES_.maintenance_plans = { module: 'maintenance', sheets: [
     ic_('equipment_code', 'ref', 'Mã thiết bị', '设备编号', { req: 'add', ref: 'Equipment', to: 'equipment_id', fixed: 1 }),
     ic_('title_vi', 'text', 'Nội dung công việc (Việt)', '工作内容（越）', { pair: 'title', max: 200 }), ic_('title_zh', 'text', 'Nội dung công việc (Trung)', '工作内容（中）', { pair: 'title', max: 200 }),
     ic_('interval_type', 'enum', 'Kiểu chu kỳ', '周期类型', { req: 'add', options: PLAN_INTERVAL_TYPES_ }),
-    ic_('interval_value', 'int', 'Chu kỳ (số ngày/tháng/giờ)', '周期数（天/月/小时）', { req: 'add' }),
-    ic_('anchor_date', 'date', 'Ngày mốc', '基准日'), ic_('operating_hours_target', 'num', 'Mốc giờ chạy làm tiếp', '下次保养运行小时'),
+    ic_('interval_value', 'int', 'Chu kỳ (số ngày/tháng/giờ; DATES để trống)', '周期数（天/月/小时；DATES留空）'),
+    ic_('anchor_date', 'date', 'Ngày mốc', '基准日'),
+    // d4.54: kiểu DATES = theo ngày KH năm; ngày mốc tự lấy ngày đầu
+    ic_('plan_dates', 'dates', 'Ngày theo KH năm (kiểu DATES; dd/mm/yyyy, cách nhau dấu phẩy)', '按年度计划日期（DATES类型；dd/mm/yyyy，逗号分隔）', { dot: 8 }), ic_('operating_hours_target', 'num', 'Mốc giờ chạy làm tiếp', '下次保养运行小时'),
     ic_('checklist_key', 'ref', 'Mẫu checklist (ID, khóa trong file hoặc tên mẫu)', '检查表（ID、文件内键或模板名称）', { ref: 'ChecklistTemplates', to: 'checklist_template_id', fileSheet: 'checklists' }),
     ic_('assignee_code', 'ref', 'Mã NV làm mặc định', '默认执行人员工编号', { ref: 'Users', to: 'assignee_user_id' }),
     ic_('priority', 'enum', 'Ưu tiên', '优先级', { options: PRIORITIES_ }), ic_('estimated_minutes', 'int', 'Thời gian dự kiến (phút)', '预计用时（分钟）'),
@@ -189,11 +191,17 @@ function importRowCheckD2_(x) {
     var cur = x.cur || {};
     var v = function (f) { return x.vals[f] !== undefined ? x.vals[f] : cur[f]; };
     var it = v('interval_type'), iv = v('interval_value');
-    if (it && iv !== undefined && iv !== '') {
+    if (it === 'DATES') {
+      if (releasedDot_() < 8) x.errs.push(['interval_type', 'INVALID_VALUE']);
+      else if (!String(v('plan_dates') || '') && !x.errs.some(function (e) { return e[0] === 'plan_dates'; })) x.errs.push(['plan_dates', 'REQUIRED']);
+      if (x.vals.interval_value !== undefined && x.vals.interval_value !== '') x.errs.push(['interval_value', 'INVALID_VALUE']);
+      iv = '';
+    } else if (it && x.action === 'ADD' && (iv === undefined || iv === '')) x.errs.push(['interval_value', 'REQUIRED']);
+    if (it && it !== 'DATES' && iv !== undefined && iv !== '') {
       var maxV = it === 'MONTH' ? 120 : (it === 'DAY' ? 3650 : 100000);
       if (!(Number(iv) >= 1 && Number(iv) <= maxV)) x.errs.push(['interval_value', 'INVALID_VALUE']);
     }
-    if (it && it !== 'OPERATING_HOURS' && !v('anchor_date')) x.errs.push(['anchor_date', 'REQUIRED']);
+    if (it && it !== 'OPERATING_HOURS' && it !== 'DATES' && !v('anchor_date')) x.errs.push(['anchor_date', 'REQUIRED']);
     if (it === 'OPERATING_HOURS' && x.action === 'ADD' && (v('operating_hours_target') === undefined || v('operating_hours_target') === '')) {
       var eqId = x.refs.equipment_id;
       if (eqId && !latestHours_(eqId)) x.errs.push(['operating_hours_target', 'REQUIRED']);

@@ -47,8 +47,12 @@ function maintenancePlanGroup_(ctx) {
   else if (items.length > PLAN_GROUP_MAX_) errs.push(fieldError_('plans', 'GROUP_TOO_LARGE'));
   requireOneLang_(errs, p, null, 'title');
   var itype = p.interval_type;
-  if (PLAN_INTERVAL_TYPES_.indexOf(itype) < 0) errs.push(fieldError_('interval_type', itype ? 'INVALID_VALUE' : 'REQUIRED'));
-  if (p.interval_value === undefined) errs.push(fieldError_('interval_value', 'REQUIRED'));
+  var isDates = itype === 'DATES';
+  if (PLAN_INTERVAL_TYPES_.indexOf(itype) < 0 || (isDates && releasedDot_() < 8)) errs.push(fieldError_('interval_type', itype ? 'INVALID_VALUE' : 'REQUIRED'));
+  // d4.54: theo ngày KH năm — cả nhóm chung một danh sách ngày (plan_dates), không rải lịch, không số chu kỳ
+  var pdates = isDates ? planDatesCheck_(p.plan_dates, errs) : null;
+  if (isDates) delete p.interval_value;
+  else if (p.interval_value === undefined) errs.push(fieldError_('interval_value', 'REQUIRED'));
   planGroupCommonErrors_(p, errs, itype);
   if (Number(ctx.req.expected_version || 0) !== 0) errs.push(fieldError_('expected_version', 'INVALID_VALUE'));
   var seenEq = {}, seenPlan = {};
@@ -58,12 +62,12 @@ function maintenancePlanGroup_(ctx) {
     if (!isUuidV4_(it.equipment_id)) errs.push(fieldError_('equipment_id', 'REQUIRED', i));
     else if (seenEq[it.equipment_id]) errs.push(fieldError_('equipment_id', 'EQUIPMENT_DUPLICATE', i));
     seenPlan[it.plan_id] = true; seenEq[it.equipment_id] = true;
-    if (itype !== 'OPERATING_HOURS' && !isDateStr_(it.anchor_date)) errs.push(fieldError_('anchor_date', it.anchor_date ? 'INVALID_DATE' : 'REQUIRED', i));
+    if (itype !== 'OPERATING_HOURS' && !isDates && !isDateStr_(it.anchor_date)) errs.push(fieldError_('anchor_date', it.anchor_date ? 'INVALID_DATE' : 'REQUIRED', i));
     var t = it.operating_hours_target;
     if (t !== undefined && t !== null && t !== '' && !(Number(t) >= 0 && Number(t) < 1e7)) errs.push(fieldError_('operating_hours_target', 'INVALID_VALUE', i));
   });
   if (errs.length) throw validationError_(errs);
-  var ival = Number(p.interval_value);
+  var ival = isDates ? '' : Number(p.interval_value);
   var tr = applyTranslations_('MaintenancePlans', ['title', 'safety_note'], p, null);
   return executeWrite_(ctx, {
     entity_type: 'MAINTENANCE_PLAN', entity_id: p.plan_group_id,
@@ -109,10 +113,11 @@ function maintenancePlanGroup_(ctx) {
           plan_id: it.plan_id, plan_code: allocCode_(st, su, 'MAINTENANCE_PLAN', null, null), plan_group_id: p.plan_group_id,
           equipment_id: it.equipment_id, title_vi: tr.values.title_vi, title_zh: tr.values.title_zh,
           safety_note_vi: tr.values.safety_note_vi, safety_note_zh: tr.values.safety_note_zh, i18n_meta: tr.meta,
-          interval_type: itype, interval_value: ival, anchor_date: isDateStr_(it.anchor_date) ? it.anchor_date : '',
+          interval_type: itype, interval_value: ival, anchor_date: isDates ? pdates[0] : (isDateStr_(it.anchor_date) ? it.anchor_date : ''),
           operating_hours_target: target, checklist_template_id: tplId, assignee_user_id: asg, priority: p.priority || 'NORMAL',
           estimated_minutes: em, active: true, last_work_order_id: '', last_done_date: '', last_done_hours: ''
         };
+        if (isDates) row.plan_dates = pdates.join(',');
         row.next_due_date = itype === 'OPERATING_HOURS' ? '' : occurrenceFrom_(row, todayVN_(), false);
         cNew_(ctx, row);
         writes.push({ sheet: 'MaintenancePlans', mode: 'insert', row: row });
@@ -140,7 +145,7 @@ function maintenancePlanGroup_(ctx) {
 }
 
 var PLAN_GROUP_EDIT_FIELDS_ = ['title_vi', 'title_zh', 'interval_value', 'checklist_template_id', 'assignee_user_id', 'priority',
-  'estimated_minutes', 'safety_note_vi', 'safety_note_zh', 'active'];
+  'estimated_minutes', 'safety_note_vi', 'safety_note_zh', 'active', 'plan_dates'];
 
 /**
  * maintenance.plan.group_edit {plan_group_id, plan_ids: [...], versions: {plan_id: record_version}, changes: {title_vi/zh,
@@ -167,6 +172,8 @@ function maintenancePlanGroupEdit_(ctx) {
     if (ch.active !== undefined && typeof ch.active !== 'boolean') errs.push(fieldError_('active', 'INVALID_VALUE'));
     if (ch.active === false && !trimStr_(p.reason)) errs.push(fieldError_('reason', 'REQUIRED'));
   }
+  // d4.54: đổi danh sách ngày KH năm cho các kế hoạch theo ngày KH năm được chọn
+  var gDates = ch && ch.plan_dates !== undefined ? (releasedDot_() >= 8 ? planDatesCheck_(ch.plan_dates, errs) : (errs.push(fieldError_('plan_dates', 'INVALID_VALUE')), null)) : null;
   if (errs.length) throw validationError_(errs);
   var wantIds = {};
   ids.forEach(function (id) { wantIds[id] = true; });
@@ -192,6 +199,8 @@ function maintenancePlanGroupEdit_(ctx) {
         if (Number(vers[r.plan_id]) !== Number(r.record_version || 0)) {
           throw apiError_('VERSION_CONFLICT', { entity_type: 'MAINTENANCE_PLAN', server: projectRow_(ctx, r, 'MaintenancePlans'), server_version: r.record_version });
         }
+        if (gDates && r.interval_type !== 'DATES') e2.push(fieldError_('plan_dates', 'INVALID_VALUE'));
+        if (ch.interval_value !== undefined && r.interval_type === 'DATES') e2.push(fieldError_('interval_value', 'INVALID_VALUE'));
         if (ch.interval_value !== undefined) {
           var maxV = r.interval_type === 'MONTH' ? 120 : (r.interval_type === 'DAY' ? 3650 : 100000);
           if (Number(ch.interval_value) > maxV) e2.push(fieldError_('interval_value', 'INVALID_VALUE'));
@@ -210,7 +219,9 @@ function maintenancePlanGroupEdit_(ctx) {
       rows.forEach(function (cur) {
         var row = clone_(cur); delete row.__row;
         var resumed = cur.active === false && ch.active === true;
-        var scheduleChanged = (ch.interval_value !== undefined && Number(ch.interval_value) !== Number(cur.interval_value)) || resumed;
+        var scheduleChanged = (ch.interval_value !== undefined && Number(ch.interval_value) !== Number(cur.interval_value)) || resumed ||
+          (gDates && gDates.join(',') !== String(cur.plan_dates || ''));
+        if (gDates) { row.plan_dates = gDates.join(','); row.anchor_date = gDates[0]; }
         if (tr) {
           trFields.forEach(function (f) { row[f + '_vi'] = tr.values[f + '_vi']; row[f + '_zh'] = tr.values[f + '_zh']; });
           var meta = clone_(row.i18n_meta || {});
@@ -226,7 +237,11 @@ function maintenancePlanGroupEdit_(ctx) {
         if (scheduleChanged) {
           var openWo = openWorkOrderOfPlan_(row.plan_id);
           if (row.interval_type === 'OPERATING_HOURS') row.next_due_date = openWo ? openWo.due_date : '';
-          else row.next_due_date = openWo ? openWo.due_date : occurrenceFrom_(row, todayVN_(), false);
+          else if (openWo) row.next_due_date = openWo.due_date;
+          else {
+            var lastDue = row.interval_type === 'DATES' ? planLastClosedDue_(row.plan_id) : '';
+            row.next_due_date = lastDue && lastDue >= todayVN_() ? occurrenceFrom_(row, lastDue, true) : occurrenceFrom_(row, todayVN_(), false);
+          }
         }
         cUpdate_(ctx, row);
         writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: row });

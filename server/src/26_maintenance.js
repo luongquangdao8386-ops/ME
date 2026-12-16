@@ -6,7 +6,8 @@
  * Theo giờ chạy: phiếu sinh khi số giờ đọc mới nhất ≥ operating_hours_target; xong thì target = giờ lúc làm + chu kỳ. */
 
 var PRIORITIES_ = ['URGENT', 'HIGH', 'NORMAL', 'LOW'];
-var PLAN_INTERVAL_TYPES_ = ['DAY', 'MONTH', 'OPERATING_HOURS'];
+var PLAN_INTERVAL_TYPES_ = ['DAY', 'MONTH', 'OPERATING_HOURS', 'DATES']; // DATES = theo ngày KH năm (d4.54, schema 1.5.9)
+var PLAN_DATES_MAX_ = 400;
 var RESULT_TYPES_ = ['PASS_FAIL', 'NUMBER', 'TEXT'];
 var CHECK_RESULTS_ = ['PENDING', 'PASS', 'FAIL', 'NA'];
 var WO_OPEN_ = { DRAFT: 1, ASSIGNED: 1, IN_PROGRESS: 1, PENDING_ACCEPTANCE: 1 };
@@ -54,8 +55,36 @@ function addDaysIso_(iso, n) {
   return d.toISOString().slice(0, 10);
 }
 
+/**
+ * d4.54 — kế hoạch theo ngày KH năm (interval_type DATES): danh sách ngày cố định ở cột plan_dates ("2027-01-15,2027-02-19,…"),
+ * thường chép từ bảng KH bảo trì năm (Word). Phiếu sinh trước mỗi ngày wo_generate_days_ahead ngày như lịch tháng; qua ngày cuối thì
+ * hết lịch (next_due_date trống) tới khi thêm ngày năm sau. Trả mảng ISO tăng dần, không trùng.
+ */
+function planDatesOf_(plan) {
+  var out = String((plan && plan.plan_dates) || '').split(/[\s,;]+/).filter(isDateStr_).sort();
+  return out.filter(function (d, i) { return i === 0 || out[i - 1] !== d; });
+}
+
+/** Chuẩn hóa danh sách ngày gửi lên (mảng hoặc chuỗi; mỗi ngày YYYY-MM-DD hoặc dd/mm/yyyy). Trả {dates, bad: [chuỗi sai]} */
+function parsePlanDates_(v) {
+  var toks = Array.isArray(v) ? v.map(function (x) { return String(x === null || x === undefined ? '' : x); })
+    : String(v === undefined || v === null ? '' : v).split(/[\s,;]+/);
+  var out = [], bad = [];
+  toks.forEach(function (t) {
+    t = trimStr_(t);
+    if (!t) return;
+    var m = /^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{4})$/.exec(t);
+    var iso = m ? m[3] + '-' + pad2_(+m[2]) + '-' + pad2_(+m[1]) : t.slice(0, 10);
+    if (!isDateStr_(iso) || iso < '2000-01-01' || iso > '2100-12-31' || (!m && t.length > 10 && !/^\d{4}-\d{2}-\d{2}T/.test(t))) bad.push(t);
+    else out.push(iso);
+  });
+  out.sort();
+  return { dates: out.filter(function (d, i) { return i === 0 || out[i - 1] !== d; }), bad: bad };
+}
+
 /** Lần thứ k của chuỗi mốc (k ≥ 0) */
 function occurrence_(plan, k) {
+  if (plan.interval_type === 'DATES') return planDatesOf_(plan)[k] || '';
   var a = String(plan.anchor_date);
   var n = Number(plan.interval_value);
   if (plan.interval_type === 'MONTH') return addMonthsIso_(a, k * n, +a.slice(8, 10));
@@ -64,6 +93,11 @@ function occurrence_(plan, k) {
 
 /** Lần đầu của chuỗi mốc thỏa cmp(date): 'ge' ≥ d, 'gt' > d */
 function occurrenceFrom_(plan, d, strict) {
+  if (plan.interval_type === 'DATES') {
+    var ds = planDatesOf_(plan);
+    for (var j = 0; j < ds.length; j++) if (strict ? ds[j] > d : ds[j] >= d) return ds[j];
+    return '';
+  }
   var a = String(plan.anchor_date);
   if (!isDateStr_(a) || !(Number(plan.interval_value) > 0)) return '';
   if (strict ? a > d : a >= d) return a;
@@ -426,10 +460,19 @@ function checklistDeactivate_(ctx, p, cur) {
 
 /* ---------------- Kế hoạch ---------------- */
 
+/** Kiểm danh sách ngày KH năm (kế hoạch DATES): lỗi vào errs (field plan_dates); trả mảng ngày ISO hoặc null */
+function planDatesCheck_(v, errs) {
+  var r = parsePlanDates_(v);
+  if (r.bad.length) { var fe = fieldError_('plan_dates', 'INVALID_DATE'); fe.message_vi += ': ' + r.bad.slice(0, 5).join(', '); fe.message_zh += '：' + r.bad.slice(0, 5).join(', '); errs.push(fe); return null; }
+  if (!r.dates.length) { errs.push(fieldError_('plan_dates', 'REQUIRED')); return null; }
+  if (r.dates.length > PLAN_DATES_MAX_) { errs.push(fieldError_('plan_dates', 'INVALID_VALUE')); return null; }
+  return r.dates;
+}
+
 /**
  * maintenance.plan.edit: tạo/sửa/ngừng kế hoạch lặp lại và người làm mặc định.
- * {plan_id, equipment_id, title_vi/zh, interval_type (DAY|MONTH|OPERATING_HOURS), interval_value, anchor_date,
- *  operating_hours_target, checklist_template_id, assignee_user_id, priority, estimated_minutes, safety_note_vi/zh, active, reason}
+ * {plan_id, equipment_id, title_vi/zh, interval_type (DAY|MONTH|OPERATING_HOURS|DATES), interval_value, anchor_date,
+ *  plan_dates (DATES: danh sách ngày KH năm; ngày mốc = ngày đầu, interval_value bỏ trống), operating_hours_target, checklist_template_id, assignee_user_id, priority, estimated_minutes, safety_note_vi/zh, active, reason}
  * Ghi xong: tới hạn thì sinh phiếu luôn (cùng thao tác).
  */
 function maintenancePlanEdit_(ctx) {
@@ -446,12 +489,16 @@ function maintenancePlanEdit_(ctx) {
   if (!isUuidV4_(eqId)) errs.push(fieldError_('equipment_id', 'REQUIRED'));
   if (cur0 && p.equipment_id !== undefined && p.equipment_id !== cur0.equipment_id) errs.push(fieldError_('equipment_id', 'INVALID_VALUE'));
   var itype = v('interval_type');
-  if (PLAN_INTERVAL_TYPES_.indexOf(itype) < 0) errs.push(fieldError_('interval_type', itype ? 'INVALID_VALUE' : 'REQUIRED'));
-  var ival = Number(v('interval_value'));
+  var d8 = releasedDot_() >= 8;
+  if (PLAN_INTERVAL_TYPES_.indexOf(itype) < 0 || (itype === 'DATES' && !d8)) errs.push(fieldError_('interval_type', itype ? 'INVALID_VALUE' : 'REQUIRED'));
+  if (!d8 && p.plan_dates !== undefined) delete p.plan_dates;
+  var pdates = null;
+  if (itype === 'DATES') pdates = planDatesCheck_(v('plan_dates'), errs);
+  var ival = itype === 'DATES' ? '' : Number(v('interval_value'));
   var maxV = itype === 'MONTH' ? 120 : (itype === 'DAY' ? 3650 : 100000);
-  if (!(ival >= 1 && ival <= maxV && Math.floor(ival) === ival)) errs.push(fieldError_('interval_value', v('interval_value') === undefined || v('interval_value') === '' ? 'REQUIRED' : 'INVALID_VALUE'));
-  var anchor = v('anchor_date');
-  if (itype !== 'OPERATING_HOURS' && !isDateStr_(anchor)) errs.push(fieldError_('anchor_date', anchor ? 'INVALID_DATE' : 'REQUIRED'));
+  if (itype !== 'DATES' && !(ival >= 1 && ival <= maxV && Math.floor(ival) === ival)) errs.push(fieldError_('interval_value', v('interval_value') === undefined || v('interval_value') === '' ? 'REQUIRED' : 'INVALID_VALUE'));
+  var anchor = itype === 'DATES' ? (pdates && pdates[0]) || '' : v('anchor_date');
+  if (itype !== 'OPERATING_HOURS' && itype !== 'DATES' && !isDateStr_(anchor)) errs.push(fieldError_('anchor_date', anchor ? 'INVALID_DATE' : 'REQUIRED'));
   if (itype === 'OPERATING_HOURS' && anchor && !isDateStr_(anchor)) errs.push(fieldError_('anchor_date', 'INVALID_DATE'));
   var tgt = v('operating_hours_target');
   if (tgt !== undefined && tgt !== null && tgt !== '' && !(Number(tgt) >= 0 && Number(tgt) < 1e7)) errs.push(fieldError_('operating_hours_target', 'INVALID_VALUE'));
@@ -497,11 +544,14 @@ function maintenancePlanEdit_(ctx) {
         row = { plan_id: p.plan_id, plan_code: allocCode_(st, su, 'MAINTENANCE_PLAN', null, null), active: true, last_work_order_id: '', last_done_date: '', last_done_hours: '' };
         qrKey = allocQrKey_();
       }
-      var scheduleChanged = !cur || cur.interval_type !== itype || Number(cur.interval_value) !== ival || String(cur.anchor_date || '') !== String(anchor || '') || (cur.active === false && p.active === true);
+      var datesStr = pdates ? pdates.join(',') : '';
+      var scheduleChanged = !cur || cur.interval_type !== itype || String(cur.interval_value) !== String(ival) || String(cur.anchor_date || '') !== String(anchor || '') ||
+        (d8 && String(cur.plan_dates || '') !== datesStr) || (cur.active === false && p.active === true);
       row.equipment_id = eqId;
       row.title_vi = tr.values.title_vi; row.title_zh = tr.values.title_zh;
       row.safety_note_vi = tr.values.safety_note_vi; row.safety_note_zh = tr.values.safety_note_zh; row.i18n_meta = tr.meta;
       row.interval_type = itype; row.interval_value = ival; row.anchor_date = anchor || '';
+      if (d8) row.plan_dates = datesStr; else delete row.plan_dates;
       row.operating_hours_target = itype === 'OPERATING_HOURS' ? target : '';
       row.checklist_template_id = tplId || '';
       row.assignee_user_id = asg || '';
@@ -511,7 +561,15 @@ function maintenancePlanEdit_(ctx) {
       var openWo = cur ? openWorkOrderOfPlan_(p.plan_id) : null;
       if (itype === 'OPERATING_HOURS') row.next_due_date = openWo ? openWo.due_date : '';
       else if (openWo) row.next_due_date = openWo.due_date;
-      else if (scheduleChanged || !isDateStr_(row.next_due_date)) row.next_due_date = occurrenceFrom_(row, todayVN_(), false);
+      else if (scheduleChanged || !isDateStr_(row.next_due_date)) {
+        var fromD = todayVN_();
+        // Theo ngày KH năm: sửa danh sách ngày không đưa lại ngày đã làm/đã hủy (phiếu của kế hoạch đã đóng)
+        if (cur && itype === 'DATES') {
+          var lastDue = planLastClosedDue_(p.plan_id);
+          if (lastDue && lastDue >= fromD) row.next_due_date = occurrenceFrom_(row, lastDue, true);
+          else row.next_due_date = occurrenceFrom_(row, fromD, false);
+        } else row.next_due_date = occurrenceFrom_(row, fromD, false);
+      }
       if (cur) cUpdate_(ctx, row); else cNew_(ctx, row);
       writes.push({ sheet: 'MaintenancePlans', mode: cur ? 'update' : 'insert', row: row });
       var label = function (lang) { return lang === 'vi' ? (row.title_vi || row.title_zh) : (row.title_zh || row.title_vi); };
@@ -990,6 +1048,16 @@ function repairFromWorkOrder_(ctx, st, su, w, results, severity) {
 }
 
 /* ---------------- Nghiệm thu, hủy ---------------- */
+
+/** Hạn muộn nhất trong các phiếu đã đóng (xong/hủy) của một kế hoạch ('' nếu chưa có) */
+function planLastClosedDue_(planId) {
+  var last = '';
+  findAll_('WorkOrders', 'plan_id', planId).forEach(function (w) {
+    if (w.archived_at || (w.status !== 'COMPLETED' && w.status !== 'CANCELLED')) return;
+    if (isDateStr_(w.due_date) && w.due_date > last) last = w.due_date;
+  });
+  return last;
+}
 
 /** Hạn tiếp theo của kế hoạch sau một phiếu xong/hủy (lịch cố định theo chuỗi mốc) */
 function planAfterWorkOrder_(ctx, plan, w, done) {

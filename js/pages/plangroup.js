@@ -10,8 +10,8 @@ import { selectInput, dateInput, numberInput, bilingualInputs, wireForm, readFie
 import { handleWriteError } from './equipment.js';
 import { checklistMap } from './maintenance.js';
 import { workerPick, eqText, PRIORITIES } from '../work.js';
+import { planIntervals, planDatesOf, planDatesField, wirePlanDates, readPlanDates, datesListHtml, datesCycleText } from '../plandates.js';
 
-const INTERVALS = ['DAY', 'MONTH', 'OPERATING_HOURS'];
 const NONE = '__none';
 
 /** Loại thiết bị (LookupValues EQUIPMENT_CATEGORY) đang dùng, xếp theo tên */
@@ -140,8 +140,9 @@ export async function renderPlanGroupForm(view, ctx) {
       <div id="pg-list"></div><div class="ferr"></div></section>
     <div class="form-grid">
       ${bilingualInputs('title', rec, { labelKey: 'mt.title', suggest: 'maintenance' })}
-      ${selectInput('interval_type', 'mt.interval_type', INTERVALS.map((x) => [x, bi('mt.interval_type.' + x)]), rec.interval_type, { empty: null, required: true })}
-      ${numberInput('interval_value', 'mt.interval_value', rec.interval_value, { integer: true, required: true })}
+      ${selectInput('interval_type', 'mt.interval_type', planIntervals().map((x) => [x, bi('mt.interval_type.' + x)]), rec.interval_type, { empty: null, required: true })}
+      <div id="pg-iv">${numberInput('interval_value', 'mt.interval_value', rec.interval_value, { integer: true, required: true })}</div>
+      <div id="pg-dates" hidden>${planDatesField(rec)}</div>
       <div id="pg-cal">${dateInput('start_date', 'pg.start_date', today(), { required: true })}
         ${numberInput('spread_days', 'pg.spread_days', 0, { integer: true, hint: bi('pg.spread_hint') })}</div>
       <p id="pg-hrs-hint" class="muted small" hidden>${bi('pg.hours_hint')}</p>
@@ -159,12 +160,16 @@ export async function renderPlanGroupForm(view, ctx) {
   wireForm(form);
   let list = [];
   const hours = () => $('#f-interval_type', form).value === 'OPERATING_HOURS';
+  const dates = () => $('#f-interval_type', form).value === 'DATES';
+  wirePlanDates(form);
   const update = () => {
-    const h = hours();
-    $('#pg-cal', form).hidden = h;
+    const h = hours(), d = dates();
+    $('#pg-cal', form).hidden = h || d;
+    $('#pg-iv', form).hidden = d;
+    $('#pg-dates', form).hidden = !d;
     $('#pg-hrs-hint', form).hidden = !h;
     const spread = readField(form, 'spread_days');
-    const pk = refreshWhen(form, list, readField(form, 'start_date'), Number.isFinite(spread) ? spread : 0, h);
+    const pk = refreshWhen(form, list, d ? '' : readField(form, 'start_date'), Number.isFinite(spread) ? spread : 0, h);
     $('#pg-count', form).innerHTML = bi('pg.selected_n', { N: pk.length, T: list.length });
     $('#fm-save', form).innerHTML = `<span>${bi('pg.create_n', { N: pk.length })}</span>`;
     $('#fm-save', form).disabled = !pk.length;
@@ -189,15 +194,18 @@ export async function renderPlanGroupForm(view, ctx) {
     const errs = [];
     if (!pk.length) errs.push({ field: 'plans', key: 'pg.need_machine' });
     const p = {
-      plan_group_id: uuid(), title_vi: readField(form, 'title_vi'), title_zh: readField(form, 'title_zh'), interval_type: it, interval_value: readField(form, 'interval_value'),
+      plan_group_id: uuid(), title_vi: readField(form, 'title_vi'), title_zh: readField(form, 'title_zh'), interval_type: it, interval_value: it === 'DATES' ? '' : readField(form, 'interval_value'),
       checklist_template_id: readField(form, 'checklist_template_id') || '', assignee_user_id: readField(form, 'assignee_user_id') || '', priority: readField(form, 'priority'),
       estimated_minutes: readField(form, 'estimated_minutes'), safety_note_vi: readField(form, 'safety_note_vi'), safety_note_zh: readField(form, 'safety_note_zh')
     };
     if (!p.title_vi && !p.title_zh) errs.push({ field: 'title', key: 'field.required' });
-    if (!(p.interval_value > 0)) errs.push({ field: 'interval_value', key: 'field.invalid' });
+    if (it !== 'DATES' && !(p.interval_value > 0)) errs.push({ field: 'interval_value', key: 'field.invalid' });
     if (Number.isNaN(p.estimated_minutes)) errs.push({ field: 'estimated_minutes', key: 'field.invalid' });
     let start = '', spread = 0, tg = { targets: new Map(), missing: false };
-    if (it === 'OPERATING_HOURS') {
+    if (it === 'DATES') {
+      const d = readPlanDates(form);
+      if (d.error) errs.push({ field: 'plan_dates', key: d.error, vars: { N: 400 } }); else p.plan_dates = d.value;
+    } else if (it === 'OPERATING_HOURS') {
       tg = targetsOf(form, pk, hoursMap);
       if (tg.missing) errs.push({ field: 'plans', key: 'pg.need_target' });
     } else {
@@ -213,6 +221,7 @@ export async function renderPlanGroupForm(view, ctx) {
     if (p.estimated_minutes === null) p.estimated_minutes = '';
     p.plans = pk.map((e, i) => {
       const x = { plan_id: uuid(), equipment_id: e.equipment_id };
+      if (it === 'DATES') return x;
       if (it !== 'OPERATING_HOURS') x.anchor_date = addDays(start, i * (spread || 0));
       else if (tg.targets.has(e.equipment_id)) x.operating_hours_target = tg.targets.get(e.equipment_id);
       return x;
@@ -244,6 +253,7 @@ export async function renderPlanGroupForm(view, ctx) {
 const st = { gid: null, editing: false };
 
 function cycleHtml(p) {
+  if (p.interval_type === 'DATES') return datesCycleText(p);
   if (p.interval_type === 'OPERATING_HOURS') return `${fmtNumber(p.interval_value)} ${bi('interval.OPERATING_HOURS')}`;
   return `${bi('mt.every')} ${fmtNumber(p.interval_value)} ${bi('interval.' + p.interval_type)}`;
 }
@@ -282,6 +292,7 @@ export async function renderPlanGroup(view, ctx) {
       ${kv('mt.default_assignee', esc(assignee))}
       ${kv('wk.col.priority', badge('priority.' + (first.priority || 'NORMAL')))}
     </div>
+    ${first.interval_type === 'DATES' ? `<div class="pd-list"><h4>${bi('mt.plan_dates')}</h4>${datesListHtml(planDatesOf(first))}</div>` : ''}
     <div class="row">
       ${canEdit ? `<button type="button" class="btn small primary" id="pg-edit" ${online ? '' : 'disabled'}>${ICON.edit}<span>${bi('pg.edit_group')}</span></button>` : ''}
       ${canEdit && active.length ? `<button type="button" class="btn small" id="pg-stop" ${online ? '' : 'disabled'}><span>${bi('pg.stop_all')}</span></button>` : ''}
@@ -293,13 +304,13 @@ export async function renderPlanGroup(view, ctx) {
   <section class="card"><div class="card-head"><h3>${bi('pg.members')}</h3>${canEdit ? `<span class="muted small" id="pg-mcount"></span>` : ''}</div>
     <ul class="pg-list">${members.map((p) => {
       const e = eqMap.get(p.equipment_id);
-      const when = p.interval_type === 'OPERATING_HOURS' ? `${bi('mt.hours_target')}: ${fmtNumber(p.operating_hours_target)} h` : `${bi('mt.next_due')}: ${esc(fmtDate(p.next_due_date) || biText('field.not_set'))}`;
+      const when = p.interval_type === 'OPERATING_HOURS' ? `${bi('mt.hours_target')}: ${fmtNumber(p.operating_hours_target)} h` : `${bi('mt.next_due')}: ${esc(fmtDate(p.next_due_date) || biText(p.interval_type === 'DATES' ? 'mt.plan_dates_done' : 'field.not_set'))}`;
       return `<li class="pg-item">${canEdit ? `<label class="check pg-pick"><input type="checkbox" data-pl="${esc(p.plan_id)}" checked aria-label="${esc(e ? eqText(e) : p.plan_code)}"></label>` : ''}
         <a href="#/maintenance/plans/${esc(p.plan_id)}"><span class="code">${esc(p.plan_code)}</span> ${esc(e ? eqText(e) : '')}</a>
         <span class="muted small">${when}</span>${p.active === false ? badge('plan_active.FALSE') : ''}</li>`;
     }).join('')}</ul></section>
   ${canAdd && others.length ? `<section class="card pg-add"><h3>${bi('pg.add_title')} (${others.length})</h3>
-    ${first.interval_type !== 'OPERATING_HOURS' ? `<div class="form-grid">${dateInput('add_start', 'pg.start_date', today())}${numberInput('add_spread', 'pg.spread_days', 0, { integer: true, hint: bi('pg.spread_hint') })}</div>` : `<p class="muted small">${bi('pg.hours_hint')}</p>`}
+    ${first.interval_type === 'DATES' ? '' : first.interval_type !== 'OPERATING_HOURS' ? `<div class="form-grid">${dateInput('add_start', 'pg.start_date', today())}${numberInput('add_spread', 'pg.spread_days', 0, { integer: true, hint: bi('pg.spread_hint') })}</div>` : `<p class="muted small">${bi('pg.hours_hint')}</p>`}
     ${machineRows(others, { checkedAll: false, hoursMap, planCount })}
     <p class="add-err err" role="alert"></p>
     <div class="row"><button type="button" class="btn small primary" id="pg-add" disabled>${bi('pg.add_btn', { N: 0 })}</button></div></section>` : ''}`;
@@ -336,6 +347,7 @@ export async function renderPlanGroup(view, ctx) {
   const form = $('form.pg-edit', view);
   if (form) {
     wireForm(form);
+    wirePlanDates(form);
     $('#pg-cancel', form).addEventListener('click', () => { st.editing = false; repaint(); });
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -346,8 +358,14 @@ export async function renderPlanGroup(view, ctx) {
       const tv = readField(form, 'title_vi'), tz = readField(form, 'title_zh');
       if (!tv && !tz) errs.push({ field: 'title', key: 'field.required' });
       if (tv !== (first.title_vi || '') || tz !== (first.title_zh || '')) { ch.title_vi = tv; ch.title_zh = tz; }
-      const iv = readField(form, 'interval_value');
-      if (!(iv > 0)) errs.push({ field: 'interval_value', key: 'field.invalid' }); else if (iv !== Number(first.interval_value)) ch.interval_value = iv;
+      if (first.interval_type === 'DATES') {
+        const d = readPlanDates(form);
+        if (d.error) errs.push({ field: 'plan_dates', key: d.error, vars: { N: 400 } });
+        else if (d.value !== planDatesOf(first).join(',')) ch.plan_dates = d.value;
+      } else {
+        const iv = readField(form, 'interval_value');
+        if (!(iv > 0)) errs.push({ field: 'interval_value', key: 'field.invalid' }); else if (iv !== Number(first.interval_value)) ch.interval_value = iv;
+      }
       for (const k of ['checklist_template_id', 'assignee_user_id', 'priority']) { const v = readField(form, k) || ''; if (v !== (first[k] || (k === 'priority' ? 'NORMAL' : ''))) ch[k] = v; }
       const em = readField(form, 'estimated_minutes');
       if (Number.isNaN(em)) errs.push({ field: 'estimated_minutes', key: 'field.invalid' });
@@ -370,10 +388,10 @@ export async function renderPlanGroup(view, ctx) {
   const addBox = $('.pg-add', view);
   if (addBox) {
     wireForm(addBox);
-    const hrs = first.interval_type === 'OPERATING_HOURS';
+    const hrs = first.interval_type === 'OPERATING_HOURS', dts = first.interval_type === 'DATES';
     const upd = () => {
       const spread = readField(addBox, 'add_spread');
-      const pk = refreshWhen(addBox, others, hrs ? '' : readField(addBox, 'add_start'), Number.isFinite(spread) ? spread : 0, hrs);
+      const pk = refreshWhen(addBox, others, hrs || dts ? '' : readField(addBox, 'add_start'), Number.isFinite(spread) ? spread : 0, hrs);
       const b = $('#pg-add', addBox);
       b.innerHTML = `<span>${bi('pg.add_btn', { N: pk.length })}</span>`;
       b.disabled = !pk.length || !online;
@@ -386,17 +404,19 @@ export async function renderPlanGroup(view, ctx) {
       const err = $('.add-err', addBox);
       err.textContent = '';
       let start = '', spread = 0, tg = { targets: new Map(), missing: false };
-      if (hrs) { tg = targetsOf(addBox, pk, hoursMap); if (tg.missing) { err.innerHTML = bi('pg.need_target'); return; } } else {
+      if (hrs) { tg = targetsOf(addBox, pk, hoursMap); if (tg.missing) { err.innerHTML = bi('pg.need_target'); return; } } else if (!dts) {
         start = readField(addBox, 'add_start'); spread = readField(addBox, 'add_spread') || 0;
         if (!start || Number.isNaN(spread) || spread < 0) { err.innerHTML = bi('field.invalid'); return; }
       }
       const p = {
-        plan_group_id: params.gid, title_vi: first.title_vi, title_zh: first.title_zh, interval_type: first.interval_type, interval_value: first.interval_value,
+        plan_group_id: params.gid, title_vi: first.title_vi, title_zh: first.title_zh, interval_type: first.interval_type, interval_value: dts ? '' : first.interval_value,
+        ...(dts ? { plan_dates: planDatesOf(first).join(',') } : {}),
         checklist_template_id: first.checklist_template_id || '', assignee_user_id: first.assignee_user_id || '', priority: first.priority || 'NORMAL',
         estimated_minutes: first.estimated_minutes === null || first.estimated_minutes === undefined ? '' : first.estimated_minutes,
         safety_note_vi: first.safety_note_vi || '', safety_note_zh: first.safety_note_zh || '',
         plans: pk.map((e, i) => {
           const x = { plan_id: uuid(), equipment_id: e.equipment_id };
+          if (dts) return x;
           if (!hrs) x.anchor_date = addDays(start, i * spread); else if (tg.targets.has(e.equipment_id)) x.operating_hours_target = tg.targets.get(e.equipment_id);
           return x;
         })
@@ -426,7 +446,7 @@ async function editFormHtml(first, cls) {
     <p class="muted small">${bi('pg.edit_hint')}</p>
     <div class="form-grid">
       ${bilingualInputs('title', first, { labelKey: 'mt.title', suggest: 'maintenance' })}
-      ${numberInput('interval_value', 'mt.interval_value', first.interval_value, { integer: true, required: true, hint: esc(typeLabel) })}
+      ${first.interval_type === 'DATES' ? planDatesField(first) : numberInput('interval_value', 'mt.interval_value', first.interval_value, { integer: true, required: true, hint: esc(typeLabel) })}
       ${selectInput('checklist_template_id', 'mt.checklist', list.map((c) => [c.template_id, `${esc(nameText(c.head, 'template_name'))} · ${esc(biText('mt.revision'))} ${c.revision}`]), first.checklist_template_id)}
       ${selectInput('assignee_user_id', 'mt.default_assignee', users.map((u) => [u.user_id, esc(`${u.employee_code} · ${u.display_name}`)]), first.assignee_user_id)}
       ${selectInput('priority', 'wk.col.priority', PRIORITIES.map((x) => [x, bi('priority.' + x)]), first.priority || 'NORMAL', { empty: null })}

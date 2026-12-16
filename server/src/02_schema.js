@@ -92,7 +92,7 @@ var SHEETS = {
   MaintenancePlans: { book: 'B', dot: 2, key: 'plan_id', c: true, i18n: true,
     cols: 'plan_id plan_code equipment_id title_vi title_zh interval_type interval_value anchor_date next_due_date ' +
       'operating_hours_target checklist_template_id assignee_user_id priority estimated_minutes active safety_note_vi safety_note_zh ' +
-      'last_work_order_id last_done_date last_done_hours plan_group_id' },
+      'last_work_order_id last_done_date last_done_hours plan_group_id plan_dates:STRING' },
   ChecklistTemplates: { book: 'B', dot: 2, key: 'template_item_id', c: true, i18n: true,
     cols: 'template_item_id template_id revision step_no label_vi label_zh result_type unit min_value max_value required ' +
       'safety_note_vi safety_note_zh template_name_vi template_name_zh active form_code' },

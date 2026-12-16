@@ -198,3 +198,15 @@ test('compareBaseline: % theo bản đã duyệt — ghép phiếu theo ngày/th
   // Chưa có bản duyệt hợp lệ → không có lần nào
   assert.equal(compareBaseline({ groups: [] }, now, '2026-04-05').tally.planned, 0);
 });
+
+test('d4.54 kế hoạch Theo ngày KH năm: planDates = các ngày trong danh sách nằm trong khoảng, khớp planDatesOf_ của máy chủ; ghép phiếu cùng tháng', () => {
+  const env = loadServer();
+  const plan = { plan_id: 'P9', plan_code: 'KH-0009', equipment_id: 'E1', interval_type: 'DATES', plan_dates: '2027-12-17,2027-01-15, 2026-12-20;2027-06-18 sai 2027-02-30', anchor_date: '2026-12-20', active: true, created_at: '2026-12-01T09:00:00+07:00' };
+  assert.deepEqual(planDates(plan, '2027-01-01', '2027-12-31'), ['2027-01-15', '2027-06-18', '2027-12-17']);
+  assert.deepEqual(Array.from(env.g.planDatesOf_(plan)), ['2026-12-20', '2027-01-15', '2027-06-18', '2027-12-17']);
+  const m = yearModel({ year: 2027, today: '2027-07-01', equipment: [{ equipment_id: 'E1', equipment_code: 'TB-0001', name_vi: 'Máy nén' }], plans: [plan],
+    workOrders: [{ work_order_id: 'W1', plan_id: 'P9', equipment_id: 'E1', due_date: '2027-06-10', status: 'COMPLETED', end_at: '2027-06-10T10:00:00+07:00' }] });
+  const row = m.groups.flatMap((g) => g.rows).find((r) => r.plan && r.plan.plan_id === 'P9');
+  const sts = row.months.flatMap((x) => x.map((e) => `${e.date}:${e.st}`));
+  assert.deepEqual(sts, ['2027-01-15:missed', '2027-06-18:done', '2027-12-17:planned']);
+});

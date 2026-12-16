@@ -1417,3 +1417,10 @@ html.bg-home .home-hero { background-image: var(--bg-home); background-color: #D
 .ds-item:last-child { border-bottom: 0; }
 .ds-item-main { flex: 1; min-width: 0; }
 .ds-item .btn { flex: none; }
+
+/* d4.54: kế hoạch Theo ngày KH năm — danh sách ngày trên trang kế hoạch/nhóm, xem trước khi nhập */
+.pd-list { margin: 10px 0 4px; }
+.pd-list h4 { margin: 0 0 4px; font-size: 0.875rem; color: var(--graphite); }
+.pd-year { font-size: 0.875rem; line-height: 1.5; overflow-wrap: anywhere; }
+.pd-prev { margin-top: 6px; }
+.pd-prev .pd-year { font-size: 0.8125rem; }

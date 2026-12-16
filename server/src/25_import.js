@@ -256,6 +256,14 @@ function normCell_(c, raw) {
     if (d === null) return { err: 'INVALID_DATE' };
     return { v: d };
   }
+  if (c.type === 'dates') {
+    // d4.54: danh sách ngày (kế hoạch theo ngày KH năm) — dd/mm/yyyy hoặc yyyy-mm-dd, cách nhau dấu phẩy/chấm phẩy/xuống dòng
+    if (raw instanceof Date) raw = parseImportDate_(raw) || '';
+    var pd = parsePlanDates_(typeof raw === 'number' ? (parseImportDate_(raw) || String(raw)) : raw);
+    if (pd.bad.length) return { err: 'INVALID_DATE' };
+    if (pd.dates.length > PLAN_DATES_MAX_) return { err: 'INVALID_VALUE' };
+    return { v: pd.dates.join(',') };
+  }
   if (c.type === 'time') {
     var tm = parseImportTime_(raw);
     if (tm === null) return { err: 'INVALID_DATE' };
@@ -1045,6 +1053,7 @@ function exportCell_(c, row, codeOf) {
   if (v === undefined || v === null) return '';
   if (c.type === 'bool') return v === true;
   if (c.type === 'time') return v ? timeTextVN_(v) : '';
+  if (c.type === 'dates') return String(v).split(',').filter(isDateStr_).map(function (d) { return d.slice(8, 10) + '/' + d.slice(5, 7) + '/' + d.slice(0, 4); }).join(', ');
   return v;
 }
 

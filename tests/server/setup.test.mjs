@@ -28,7 +28,7 @@ test('setup tạo 49 sheet Đợt 1–5, Settings, SystemState, 56 dòng RolePer
   assert.ok(settings.every((s) => s.description_vi && s.description_zh));
   assert.equal(env.rows('RolePermissions').length, 56);
   const st = g.readState_().map;
-  assert.equal(st.schema_version, '1.5.8');
+  assert.equal(st.schema_version, '1.5.9');
   assert.equal(st.perm_version, 1);
   assert.equal(st.dataset_epoch, env.props.getProperty('DATASET_EPOCH'));
   assert.match(env.props.getProperty('DATASET_EPOCH'), /^[0-9a-f-]{36}$/);
