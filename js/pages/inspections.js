@@ -15,6 +15,7 @@ import { sameAsRecord,
 } from '../form.js';
 import { docsTabHtml, wireDocsTab } from './docs.js';
 import { handleWriteError } from './equipment.js';
+import { eqCompare } from '../eqsort.js';
 
 const RESULTS = ['PASS', 'FAIL', 'CONDITIONAL_PASS'];
 const STATES = ['ALL', 'OVERDUE', 'DUE_TODAY', 'DUE_SOON', 'MISSING', 'NOT_DUE'];
@@ -391,7 +392,7 @@ export async function renderRequirementForm(view, ctx) {
   if (!(await can('inspection.requirement.edit'))) { view.innerHTML = `<div class="card">${bi('err.forbidden')}</div>`; return; }
   const rec = isNew ? { obligation_status: 'REQUIRED' } : await byId('INSPECTION_REQUIREMENT', params.id);
   if (!rec) { view.innerHTML = `<div class="card">${bi('err.not_found')}</div>`; return; }
-  const eqs = (await recs('EQUIPMENT')).slice().sort((a, b) => String(a.equipment_code).localeCompare(String(b.equipment_code)));
+  const eqs = (await recs('EQUIPMENT')).slice().sort(eqCompare);
   const locs = (await recs('LOCATION')).filter((l) => l.active !== false);
   const types = (await recs('INSPECTION_TYPE')).filter((t) => t.active !== false);
   let users = [];

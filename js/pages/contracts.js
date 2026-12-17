@@ -13,6 +13,7 @@ import { docsTabHtml, wireDocsTab } from './docs.js';
 import { handleWriteError } from './equipment.js';
 import { excelLink } from '../excel-link.js';
 import { reportLink } from '../report-link.js';
+import { eqCompare } from '../eqsort.js';
 
 const INTERVALS = ['DAY', 'WEEK', 'MONTH', 'YEAR'];
 const money = (v, cur) => (v === undefined || v === null || v === '' ? '' : `${fmtNumber(v, cur && cur !== 'VND' ? 2 : 0)} ${esc(cur || 'VND')}`);
@@ -338,7 +339,7 @@ export async function renderContractForm(view, ctx) {
   const showCost = (await costModules()).includes('contracts');
   const termsEditable = isNew || renew || (base && ['DRAFT', 'REJECTED'].includes(base.status));
   const vendors = (await recs('VENDOR')).filter((v) => v.active !== false);
-  const eqAll = (await recs('EQUIPMENT')).slice().sort((a, b) => String(a.equipment_code).localeCompare(String(b.equipment_code)));
+  const eqAll = (await recs('EQUIPMENT')).slice().sort(eqCompare);
   let users = [];
   if (await can('user.pickList')) { const u = await api('user.pickList', {}, { retry: true }); if (u.ok) users = u.data.items; }
   const ces = base && !renew ? (await recs('CONTRACT_EQUIPMENT')).filter((x) => x.contract_id === base.contract_id) : [];

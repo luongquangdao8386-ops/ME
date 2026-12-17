@@ -22,6 +22,7 @@ import {
   myQueue, overlayWorkOrder, localCreations, woSubmitIssues, outOfRange, statusBadge, prioBadges, eqText, uid, level, PRIORITIES, SEVERITIES,
   queueWork, mergeExecPayload, workerPick, WO_OPEN, nextStepHtml, wireNextStep, issueListHtml, wireIssueList, woSelfPeople, pendingForMe
 } from '../work.js';
+import { eqCompare } from '../eqsort.js';
 
 const RESULT_TYPES = ['PASS_FAIL', 'NUMBER', 'TEXT'];
 const st = { tab: 'wo', woFilter: 'OPEN', planFilter: 'ACTIVE', q: '', week: 0 };
@@ -232,7 +233,7 @@ async function calendarTab() {
 
 /** Ghi giờ chạy lũy kế (maintenance.hours.record; offline được). eqId cố định hoặc chọn thiết bị */
 export async function hoursDialog(eqId) {
-  const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort((a, b) => String(a.equipment_code).localeCompare(String(b.equipment_code)));
+  const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort(eqCompare);
   const last = eqId ? await latestHours(eqId) : null;
   const wrap = h(`<div class="modal" role="dialog" aria-modal="true"><div class="modal-card form-card">
     <h2>${bi('mt.hours_record')}</h2>
@@ -363,7 +364,7 @@ export async function renderPlanForm(view, ctx) {
   if (!(await can('maintenance.plan.edit'))) { view.innerHTML = `<div class="card">${bi('err.forbidden')}</div>`; return; }
   const rec = isNew ? { interval_type: 'MONTH', interval_value: 1, anchor_date: today(), priority: 'NORMAL' } : await byId('MAINTENANCE_PLAN', params.id);
   if (!rec) { view.innerHTML = `<div class="card">${bi('err.not_found')}</div>`; return; }
-  const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort((a, b) => String(a.equipment_code).localeCompare(String(b.equipment_code)));
+  const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort(eqCompare);
   const cls = [...(await checklistMap()).values()].filter((c) => c.active || c.template_id === rec.checklist_template_id);
   const users = await workerPick();
   view.innerHTML = `<form class="card form-card" novalidate>
@@ -562,7 +563,7 @@ export async function renderWoForm(view, ctx) {
   shell.setScreen({ title: 'mt.wo_new', back: '/maintenance' });
   if (!(await can('maintenance.wo.create'))) { view.innerHTML = `<div class="card">${bi('err.forbidden')}</div>`; return; }
   const lead = await can('maintenance.assign');
-  const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort((a, b) => String(a.equipment_code).localeCompare(String(b.equipment_code)));
+  const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort(eqCompare);
   const cls = [...(await checklistMap()).values()].filter((c) => c.active);
   const users = lead && navigator.onLine ? await workerPick() : [];
   const draftKey = 'wo-new';

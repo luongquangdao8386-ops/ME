@@ -4,6 +4,7 @@
 // Thực hiện: phiếu bảo trì của kế hoạch (cùng hạn, hoặc cùng tháng), hạn kiểm định + chứng nhận đã duyệt, dịch vụ nhà thầu.
 // Nhóm theo Loại thiết bị (Equipment.category_id); máy chưa phân loại vào nhóm riêng.
 
+import { eqCompare } from './eqsort.js';
 const pad2 = (n) => String(n).padStart(2, '0');
 const dnum = (iso) => {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
@@ -251,7 +252,7 @@ export function yearModel(inp) {
   }
   const groups = [...byCat.values()];
   for (const g of groups) {
-    g.rows.sort((a, b) => String(a.eq.equipment_code).localeCompare(String(b.eq.equipment_code)) || KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
+    g.rows.sort((a, b) => eqCompare(a.eq, b.eq) || KIND_ORDER[a.kind] - KIND_ORDER[b.kind]
       || String((a.plan && a.plan.plan_code) || '').localeCompare(String((b.plan && b.plan.plan_code) || '')));
     for (const r of g.rows) { r.months.forEach((m) => m.sort((x, y) => x.date.localeCompare(y.date))); r.tally = tally(r.months.flat(), today); }
     g.months = Array.from({ length: 12 }, (_, i) => g.rows.flatMap((r) => r.months[i]));

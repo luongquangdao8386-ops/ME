@@ -15,6 +15,7 @@ import { docsTabHtml, wireDocsTab } from './docs.js';
 import { fmtQty, handleWriteError } from './equipment.js';
 import { requestsTabHtml, usageTabHtml, wireRowLinks } from './workmat.js';
 import { replaceDialog, openWorksOf } from './partreplace.js';
+import { eqCompare } from '../eqsort.js';
 
 const GROUPS = ['EQUIPMENT_PART', 'ELECTRICAL', 'WATER', 'CONSUMABLE', 'TOOL', 'PPE'];
 const KINDS = ['COMPONENT', 'CONSUMABLE', 'REUSABLE_TOOL'];
@@ -144,7 +145,7 @@ async function partsByEquipmentHtml() {
   const eqs = await mapOf('EQUIPMENT');
   const mats = await mapOf('MATERIAL');
   const rows = parts.map((p) => ({ p, e: eqs.get(p.equipment_id), m: mats.get(p.material_id) })).filter((x) => x.e && x.m)
-    .sort((a, b) => String(a.e.equipment_code).localeCompare(String(b.e.equipment_code)) || String(a.m.material_code).localeCompare(String(b.m.material_code)));
+    .sort((a, b) => eqCompare(a.e, b.e) || String(a.m.material_code).localeCompare(String(b.m.material_code)));
   return `<p class="muted small">${bi('field.total', { N: rows.length })}</p><div class="table-wrap"><table class="tbl"><thead><tr>
     <th>${bi('field.equipment_code')}</th><th>${bi('module.equipment')}</th><th>${bi('field.material_code')}</th><th>${bi('field.material')}</th><th class="num">${bi('field.installed_qty')}</th><th>${bi('field.position')}</th><th>${bi('col.status')}</th></tr></thead>
     <tbody>${rows.map(({ p, e, m }) => `<tr><td class="code"><a href="#/equipment/${esc(e.equipment_id)}?tab=parts">${esc(e.equipment_code)}</a></td><td>${biName(e)}</td>

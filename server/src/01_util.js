@@ -245,3 +245,20 @@ function isTestEnv_() {
 function cache_() {
   return CacheService.getScriptCache();
 }
+
+/** So sánh tự nhiên (số trong chuỗi theo giá trị: "#2" trước "#10"), không phân biệt hoa thường/dấu thanh nhẹ */
+var NAT_COLL_ = null;
+function natCompare_(a, b) {
+  var x = String(a == null ? '' : a).trim(), y = String(b == null ? '' : b).trim();
+  if (NAT_COLL_ === null) {
+    try { NAT_COLL_ = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' }); } catch (e) { NAT_COLL_ = false; }
+  }
+  if (NAT_COLL_) return NAT_COLL_.compare(x, y);
+  return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' });
+}
+/** Xếp thiết bị theo tên máy (Việt, không có thì Trung, rồi mã), cùng tên thì theo mã — máy cùng loại #1 #2 #3 đứng liền nhau */
+function eqCompare_(a, b) {
+  var na = (a && (a.name_vi || a.name_zh || a.equipment_code)) || '';
+  var nb = (b && (b.name_vi || b.name_zh || b.equipment_code)) || '';
+  return natCompare_(na, nb) || natCompare_(a && a.equipment_code, b && b.equipment_code);
+}

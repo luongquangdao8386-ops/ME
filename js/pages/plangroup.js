@@ -11,6 +11,7 @@ import { handleWriteError } from './equipment.js';
 import { checklistMap } from './maintenance.js';
 import { workerPick, eqText, PRIORITIES } from '../work.js';
 import { planIntervals, planDatesOf, planDatesField, wirePlanDates, readPlanDates, datesListHtml, datesCycleText } from '../plandates.js';
+import { eqCompare } from '../eqsort.js';
 
 const NONE = '__none';
 
@@ -20,11 +21,11 @@ async function categories() {
     .sort((a, b) => nameText(a).localeCompare(nameText(b), 'vi'));
 }
 
-/** Máy của loại (NONE = chưa phân loại), chưa xóa, xếp theo mã */
+/** Máy của loại (NONE = chưa phân loại), chưa xóa, xếp theo tên máy */
 async function machinesOf(catKey) {
   const cats = new Set((await categories()).map((c) => c.value_id));
   return (await recs('EQUIPMENT')).filter((e) => !e.archived_at && (catKey === NONE ? !cats.has(e.category_id) : e.category_id === catKey))
-    .sort((a, b) => String(a.equipment_code).localeCompare(String(b.equipment_code)));
+    .sort(eqCompare);
 }
 
 /** Giờ chạy mới nhất theo máy */
@@ -265,7 +266,7 @@ export async function renderPlanGroup(view, ctx) {
   const members = (await recs('MAINTENANCE_PLAN')).filter((p) => p.plan_group_id === params.gid && !p.archived_at);
   if (!members.length) { view.innerHTML = `<div class="card">${bi(navigator.onLine ? 'err.not_found' : 'sync.need_network')}</div>`; return; }
   const eqMap = new Map((await recs('EQUIPMENT')).map((e) => [e.equipment_id, e]));
-  members.sort((a, b) => String((eqMap.get(a.equipment_id) || {}).equipment_code).localeCompare(String((eqMap.get(b.equipment_id) || {}).equipment_code)));
+  members.sort((a, b) => eqCompare(eqMap.get(a.equipment_id), eqMap.get(b.equipment_id)));
   const first = members[0];
   const canEdit = await can('maintenance.plan.group_edit');
   const canAdd = await can('maintenance.plan.group');
@@ -277,7 +278,7 @@ export async function renderPlanGroup(view, ctx) {
   const inGroup = new Set(members.map((p) => p.equipment_id));
   const groupCats = new Set(members.map((p) => (eqMap.get(p.equipment_id) || {}).category_id).filter(Boolean));
   const others = [...eqMap.values()].filter((e) => !e.archived_at && e.status !== 'RETIRED' && !inGroup.has(e.equipment_id) && groupCats.has(e.category_id))
-    .sort((a, b) => String(a.equipment_code).localeCompare(String(b.equipment_code)));
+    .sort(eqCompare);
   const hoursMap = await latestHoursMap();
   const planCount = await activePlanCount();
   const kv = (k, v) => (v ? `<div class="kv"><span>${bi(k)}</span><strong>${v}</strong></div>` : '');

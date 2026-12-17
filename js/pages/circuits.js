@@ -16,6 +16,7 @@ import { handleWriteError } from './equipment.js';
 import { excelLink } from '../excel-link.js';
 import { reportLink } from '../report-link.js';
 import { REPAIR_OPEN, WO_OPEN, statusBadge } from '../work.js';
+import { eqCompare } from '../eqsort.js';
 
 export const PANEL_TYPES = ['SOURCE_GRID', 'SOURCE_TRANSFORMER', 'SOURCE_GENERATOR', 'MAIN_SWITCHBOARD', 'DISTRIBUTION_BOARD', 'CONTROL_PANEL'];
 const SOURCE_TYPES = new Set(['SOURCE_GRID', 'SOURCE_TRANSFORMER', 'SOURCE_GENERATOR', 'MAIN_SWITCHBOARD']);
@@ -358,7 +359,7 @@ async function verifyFlow(kind, rec, btn) {
 
 /** Thêm/sửa phụ tải: thiết bị hoặc tủ nhận nguồn (đúng một), vai trò nguồn, công suất điện */
 async function loadDialog(g, c, l) {
-  const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort((a, b) => String(a.equipment_code).localeCompare(String(b.equipment_code)));
+  const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort(eqCompare);
   const panels = [...g.panels.values()].filter((pn) => pn.panel_id !== c.panel_id && !NO_FEED.has(pn.panel_type)).sort((a, b) => String(a.panel_code).localeCompare(String(b.panel_code)));
   const kind0 = l && l.downstream_panel_id ? 'PANEL' : 'EQ';
   const body = `<div class="segs" id="ld-kind">${['EQ', 'PANEL'].map((k) => `<button type="button" class="seg${k === kind0 ? ' on' : ''}" data-k="${k}">${bi(k === 'EQ' ? 'ci.load_eq' : 'ci.load_panel')}</button>`).join('')}</div>
@@ -627,7 +628,7 @@ export async function renderPanelForm(view, ctx) {
   const g = await circuitGraph();
   const pn = id ? g.panels.get(id) : null;
   if (id && !pn) { view.innerHTML = `<div class="card">${bi('err.not_found')}</div>`; return; }
-  const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort((a, b) => String(a.equipment_code).localeCompare(String(b.equipment_code)));
+  const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort(eqCompare);
   const locOpts = await locOptions();
   view.innerHTML = `<form class="card form-card" novalidate><div class="form-grid">
     ${bilingualInputs('name', pn, { required: true })}

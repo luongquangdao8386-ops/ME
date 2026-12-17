@@ -12,6 +12,7 @@ import { annualInfo, annualBoxHtml, baseKpiHtml, wireAnnual, rowDetailer } from 
 import { loadXlsx, aoaSheet, workbookFile } from '../xlsx.js';
 import { reportLogo, logoBytes, logoSize } from '../report-logo.js';
 import { shareFileNow, isTouchMobile } from '../media.js';
+import { eqCompare } from '../eqsort.js';
 
 let year = null;
 let expanded = null;      // Set các loại đang mở; null = mặc định theo cỡ màn
@@ -220,7 +221,7 @@ function monthCardHtml(m, detail) {
   const i = monthOpen;
   const items = [];
   for (const g of m.groups) for (const r of g.rows) for (const e of r.months[i]) items.push({ e, r });
-  items.sort((a, b) => a.e.date.localeCompare(b.e.date) || String(a.r.eq.equipment_code).localeCompare(String(b.r.eq.equipment_code)));
+  items.sort((a, b) => a.e.date.localeCompare(b.e.date) || eqCompare(a.r.eq, b.r.eq));
   const list = items.map(({ e, r }) => {
     const info = rowInfo(r);
     const d = detail(r);

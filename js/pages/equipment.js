@@ -1,5 +1,5 @@
 // Thiết bị: EQ-01 danh sách, EQ-02..04 hồ sơ 4 tab, WEB-EQ-01 bảng + vùng hồ sơ; biểu mẫu thêm/sửa (4.4.1, 5.5, 6.3)
-import { bi, biText, esc, api, fmtDate, fmtDateTime, fmtNumber, badge, biName, nameText, resMsg, session, uuid, L } from '../core.js';
+import { bi, biText, esc, api, fmtDate, fmtDateTime, fmtNumber, badge, biName, nameText, resMsg, session, uuid, L, ls } from '../core.js';
 import { ICON, toast, dialog, h, $, $$, setViewHtml, wireSearch, freshFilters, listChunk, wireMore } from '../ui.js';
 import { excelLink } from '../excel-link.js';
 import { reportLink, recordPdfBtn, wireRecordPdf } from '../report-link.js';
@@ -14,6 +14,7 @@ import { sameAsRecord,
 import { conflictDialog } from './drafts.js';
 import { docsTabHtml, wireDocsTab } from './docs.js';
 import { partsTabHtml, wirePartsTab } from './materials.js';
+import { eqCompare, eqCodeCompare } from '../eqsort.js';
 
 const STATUSES = ['RUNNING', 'STOPPED', 'UNDER_REPAIR', 'UNDER_MAINTENANCE', 'STANDBY', 'RETIRED'];
 const CRIT = ['HIGH', 'MEDIUM', 'LOW'];
@@ -54,6 +55,8 @@ async function locLabel(id) {
 
 const filt = { q: '', status: '', location: '', category: '', retired: false };
 const FILT0 = { ...filt };
+/** Cách xếp danh sách: NAME (mặc định — máy cùng tên đứng liền nhau, #1 #2 #3…) hoặc CODE; nhớ trên máy */
+const sortMode = () => (ls.get('eq_sort') === 'CODE' ? 'CODE' : 'NAME');
 let selected = new Set();
 let retiredCache = null;
 
@@ -70,7 +73,7 @@ async function listRows() {
   return rows.filter((e) => (!filt.status || e.status === filt.status) && (!filt.location || e.location_id === filt.location) &&
       (!filt.category || e.category_id === filt.category) &&
       (!q || [e.equipment_code, e.name_vi, e.name_zh, e.model, e.serial, e.manufacturer].join(' ').normalize('NFC').toLowerCase().includes(q)))
-    .sort((a, b) => String(a.equipment_code).localeCompare(String(b.equipment_code)));
+    .sort(sortMode() === 'CODE' ? eqCodeCompare : eqCompare);
 }
 
 export async function renderEquipmentList(view, ctx) {
@@ -98,6 +101,7 @@ export async function renderEquipmentList(view, ctx) {
       ${sel('eq-status', STATUSES.filter((s) => s !== 'RETIRED').map((s) => [s, bi('equipment_status.' + s)]), filt.status, 'field.status')}
       ${sel('eq-loc', locOpts, filt.location, 'field.location')}
       ${catOpts.length ? sel('eq-cat', catOpts, filt.category, 'field.category') : ''}
+      <select id="eq-sort" class="sel" aria-label="${esc(biText('field.sort_by'))}">${['NAME', 'CODE'].map((m) => `<option value="${m}"${sortMode() === m ? ' selected' : ''}>${bi(m === 'NAME' ? 'sort.name' : 'sort.code')}</option>`).join('')}</select>
       <label class="check inline"><input type="checkbox" id="eq-retired" ${filt.retired ? 'checked' : ''} ${navigator.onLine ? '' : 'disabled'}><span>${bi('field.include_retired')}</span></label>
     </div>
     <div class="row tools">
@@ -108,7 +112,7 @@ export async function renderEquipmentList(view, ctx) {
     </div>
     <p class="muted small">${bi('field.total', { N: rows.length })}${!navigator.onLine && filt.retired ? ' · ' + bi('sync.need_network') : ''}</p>
   </div>`;
-  const { shown, more } = listChunk('equipment', rows, JSON.stringify(filt));
+  const { shown, more } = listChunk('equipment', rows, JSON.stringify(filt) + sortMode());
   let body;
   if (wide) {
     body = `<div class="table-wrap eq-table"><table class="tbl"><thead><tr>
@@ -138,6 +142,7 @@ export async function renderEquipmentList(view, ctx) {
   $('#eq-status', view).addEventListener('change', (e) => { filt.status = e.target.value; again(); });
   $('#eq-loc', view).addEventListener('change', (e) => { filt.location = e.target.value; again(); });
   if ($('#eq-cat', view)) $('#eq-cat', view).addEventListener('change', (e) => { filt.category = e.target.value; again(); });
+  $('#eq-sort', view).addEventListener('change', (e) => { ls.set('eq_sort', e.target.value); again(); });
   $('#eq-retired', view).addEventListener('change', (e) => { filt.retired = e.target.checked; retiredCache = null; again(); });
   if (wide) {
     $$('tr[data-id]', view).forEach((tr) => tr.addEventListener('click', (e) => {

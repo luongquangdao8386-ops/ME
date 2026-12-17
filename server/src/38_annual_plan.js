@@ -414,7 +414,13 @@ function annualActualer_() {
   };
 }
 
-/** Các lần trong tháng m (0–11) của cả năm: [{date, est, row}] xếp theo ngày, mã máy */
+/** Dòng bản chụp (equipment_vi/zh/code) so theo tên máy như eqCompare_ */
+function annualRowCmp_(a, b) {
+  var eq = function (r) { return { name_vi: r.equipment_vi, name_zh: r.equipment_zh, equipment_code: r.equipment_code }; };
+  return eqCompare_(eq(a), eq(b));
+}
+
+/** Các lần trong tháng m (0–11) của cả năm: [{date, est, row}] xếp theo ngày, tên máy */
 function annualMonthEntries_(snap, m) {
   var mm = annualPad2_(m + 1), out = [];
   (snap.groups || []).forEach(function (g) {
@@ -423,7 +429,7 @@ function annualMonthEntries_(snap, m) {
       r.est.forEach(function (d) { if (d.slice(5, 7) === mm) out.push({ date: d, est: true, row: r }); });
     });
   });
-  return out.sort(function (a, b) { return a.date.localeCompare(b.date) || String(a.row.equipment_code).localeCompare(String(b.row.equipment_code)); });
+  return out.sort(function (a, b) { return a.date.localeCompare(b.date) || annualRowCmp_(a.row, b.row); });
 }
 
 /** Khối ký hai cột: Người lập, Người duyệt — tên và ngày từ app, chừa chỗ ký tay */

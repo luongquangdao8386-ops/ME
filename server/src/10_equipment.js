@@ -177,7 +177,7 @@ function equipmentView_(ctx) {
     }
     return true;
   });
-  rows.sort(function (a, b) { return String(a.equipment_code).localeCompare(String(b.equipment_code)); });
+  rows.sort(eqCompare_);
   var size = Math.min(200, Number(p.page_size) || setting_('list_page_size'));
   var start = Number(p.page_token || 0);
   var items = rows.slice(start, start + size).map(function (r) {

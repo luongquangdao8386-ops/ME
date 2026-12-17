@@ -154,7 +154,7 @@ var REPORT_DATASETS_ = {
           in_service_year: inServiceYear_(e), power_kw: power[e.equipment_id] === undefined ? '' : power[e.equipment_id],
           strict_safety: d7 ? (e.strict_safety === true ? 'YES' : 'NO') : ''
         };
-      }).sort(function (a, b) { return String(a.equipment_code).localeCompare(String(b.equipment_code)); });
+      }).sort(eqCompare_);
       var by = countBy_(rows, 'status');
       var strict = rows.filter(function (r) { return r.strict_safety === 'YES'; }).length;
       return {

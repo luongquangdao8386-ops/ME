@@ -18,6 +18,7 @@ import {
   myQueue, overlayRepair, localCreations, repairSubmitIssues, statusBadge, prioBadges, eqText, uid, level, PRIORITIES, SEVERITIES,
   queueWork, mergeExecPayload, workerPick, pickCached, REPAIR_OPEN, nextStepHtml, wireNextStep, issueListHtml, wireIssueList, repairSelfPeople, pendingForMe
 } from '../work.js';
+import { eqCompare } from '../eqsort.js';
 
 const st = { filter: 'OPEN', sev: '', q: '', page: 0 };
 const ST0 = { ...st };
@@ -135,7 +136,7 @@ export async function renderReportForm(view, ctx) {
     if (!rec) { view.innerHTML = `<div class="card">${bi('err.not_found')}</div>`; return; }
     if (rec.status !== 'REPORTED' || (level() < 3 && rec.reported_by !== uid())) { view.innerHTML = `<div class="card">${bi('rp.edit_closed')}</div>`; return; }
   }
-  const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort((a, b) => String(a.equipment_code).localeCompare(String(b.equipment_code)));
+  const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort(eqCompare);
   const draftKey = editId ? 'rp-edit:' + editId : 'rp-new';
   const draft = (await loadFormDraft(draftKey)) || {};
   const v0 = {

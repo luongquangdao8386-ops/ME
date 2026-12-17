@@ -81,7 +81,8 @@ test('báo cáo Thiết bị (BM-CĐ-02-01): thứ tự cột theo biểu, năm 
   assert.equal(by['TB-A'].power_kw, 1.5);
   assert.equal(by['TB-B'].power_kw, 7.46, '10 HP = 7,457 kW → 7,46');
   assert.equal(by['TB-C'].power_kw, 7.5);
-  assert.deepEqual(r.rows.map((x) => x.strict_safety), ['YES', 'NO', 'NO']);
+  assert.deepEqual(r.rows.map((x) => x.equipment_code), ['TB-C', 'TB-B', 'TB-A'], 'xếp theo tên máy: Bơm, Máy nén, Nồi hơi');
+  assert.deepEqual(r.rows.map((x) => x.strict_safety), ['NO', 'NO', 'YES']);
   assert.ok(r.summary.some((s) => s.label_vi === 'Thiết bị nghiêm ngặt' && s.value === 1));
   // PDF (A4 ngang): cột theo thứ tự, năm không nhóm hàng nghìn, Có/Không song ngữ
   ok(c.call('report.export', { format: 'PDF', code: 'RPT_EQUIPMENT', filters: {} }));
