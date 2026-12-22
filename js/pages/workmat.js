@@ -4,10 +4,9 @@ import { bi, biText, esc, fmtDate, fmtDateTime, fmtNumber, badge, nameText, uuid
 import { ICON, toast, dialog, h, $, $$ } from '../ui.js';
 import { recs, mapOf, can, costModules, adminSelf, approvalOff } from '../data.js';
 import { afterCommit } from '../app.js';
-import { enqueue } from '../sync.js';
-import { writeOnline, writeWithPin, busy, evBtn, oneLang, parseNumberInput, wireForm, readField, showErrors, dateInput, textInput } from '../form.js';
+import { writeOnline, writeOrQueue, writeWithPin, busy, evBtn, oneLang, parseNumberInput, wireForm, readField, showErrors, dateInput, textInput } from '../form.js';
 import { handleWriteError } from './equipment.js';
-import { myQueue, uid, level, qtyText, WO_OPEN, REPAIR_OPEN } from '../work.js';
+import { myQueue, hasPending, uid, level, qtyText, WO_OPEN, REPAIR_OPEN } from '../work.js';
 import { isWide } from '../shell.js';
 import { navigate } from '../router.js';
 
@@ -161,13 +160,10 @@ export function wireWorkMat(root, kind, work, repaint) {
     const data = await workMatData(kind, work);
     const r = data.reqs.find((x) => x.request_id === b.dataset.reqSubmit);
     const p = { request_id: r.request_id };
-    if (!navigator.onLine || r._local) {
-      await enqueue('matreq.submit', p, { entity_type: 'MATERIAL_REQUEST', entity_id: r.request_id, expected_version: Number(r.record_version || 0), parent_id: wid, chain: true });
-      toast(bi('sync.local_saved'), 'ok'); repaint(); return;
-    }
     busy(b, true);
-    const res = await writeOnline('matreq.submit', p, { expected_version: r.record_version });
+    const res = await writeOrQueue('matreq.submit', p, { local: r._local || work._local || await hasPending(wid), entity_type: 'MATERIAL_REQUEST', entity_id: r.request_id, expected_version: Number(r.record_version || 0), parent_id: wid, chain: true });
     busy(b, false);
+    if (res.queued) { toast(bi('sync.local_saved'), 'ok'); repaint(); return; }
     if (res.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); repaint(); } else await handleWriteError(res);
   }));
   $$('[data-req-appr]', card).forEach((b) => b.addEventListener('click', async () => {
@@ -320,13 +316,10 @@ async function requestDialog(kind, work, req, reqLines = []) {
       if (!req) { p.work_type = WT[kind]; p.work_id = work[KEY[kind]]; }
       Object.assign(p, note ? oneLang('note', note) : (req ? { note_vi: '', note_zh: '' } : {}));
       const ev0 = req ? Number(req.record_version || 0) : 0;
-      if (!navigator.onLine || (req && req._local)) {
-        await enqueue('matreq.create', p, { entity_type: 'MATERIAL_REQUEST', entity_id: p.request_id, expected_version: ev0, parent_id: work[KEY[kind]], chain: true, merge: mergeReq });
-        wrap.remove(); toast(bi('sync.local_saved'), 'ok'); resolve(true); return;
-      }
       busy(evBtn(ev), true);
-      const res = await writeOnline('matreq.create', p, { expected_version: ev0 });
+      const res = await writeOrQueue('matreq.create', p, { local: (req && req._local) || work._local || await hasPending(work[KEY[kind]]), entity_type: 'MATERIAL_REQUEST', entity_id: p.request_id, expected_version: ev0, parent_id: work[KEY[kind]], chain: true, merge: mergeReq });
       busy(evBtn(ev), false);
+      if (res.queued) { wrap.remove(); toast(bi('sync.local_saved'), 'ok'); resolve(true); return; }
       if (res.ok) { wrap.remove(); await afterCommit(); toast(bi('form.saved'), 'ok'); resolve(true); return; }
       if (res.code === 'VALIDATION_ERROR') { $('.form-err', wrap).textContent = (res.errors || []).map((e) => `${e.message_vi} · ${e.message_zh}`).join(' — '); return; }
       wrap.remove(); await handleWriteError(res); resolve(false);
@@ -393,13 +386,10 @@ async function usageDialog(kind, work, line) {
       if (line && !line._local && line.record_version) ls.forEach((l) => { if (l.usage_line_id === line.usage_line_id) l.expected_version = line.record_version; });
       const wid = work[KEY[kind]];
       const p = { work_type: WT[kind], work_id: wid, lines: ls };
-      if (!navigator.onLine || (line && line._local)) {
-        await enqueue('usage.record', p, { entity_type: 'MATERIAL_USAGE', entity_id: 'usage:' + wid, parent_id: wid, merge: mergeUsage });
-        wrap.remove(); toast(bi('sync.local_saved'), 'ok'); resolve(true); return;
-      }
       busy(evBtn(ev), true);
-      const res = await writeOnline('usage.record', p);
+      const res = await writeOrQueue('usage.record', p, { local: (line && line._local) || work._local || await hasPending(wid), entity_type: 'MATERIAL_USAGE', entity_id: 'usage:' + wid, parent_id: wid, merge: mergeUsage });
       busy(evBtn(ev), false);
+      if (res.queued) { wrap.remove(); toast(bi('sync.local_saved'), 'ok'); resolve(true); return; }
       if (res.ok) { wrap.remove(); await afterCommit(); toast(bi('form.saved'), 'ok'); resolve(true); return; }
       if (res.code === 'VALIDATION_ERROR') { $('.form-err', wrap).textContent = (res.errors || []).map((e) => `${e.message_vi} · ${e.message_zh}`).join(' — '); return; }
       wrap.remove(); await handleWriteError(res); resolve(false);

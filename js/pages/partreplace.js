@@ -3,10 +3,9 @@ import { bi, biText, esc, nameText, uuid, isoNowVN } from '../core.js';
 import { toast, h, $ } from '../ui.js';
 import { recs, mapOf, approvalOff } from '../data.js';
 import { afterCommit } from '../app.js';
-import { enqueue } from '../sync.js';
-import { writeOnline, busy, evBtn, oneLang, parseNumberInput } from '../form.js';
+import { writeOrQueue, busy, evBtn, oneLang, parseNumberInput } from '../form.js';
 import { handleWriteError } from './equipment.js';
-import { qtyText } from '../work.js';
+import { qtyText, hasPending } from '../work.js';
 
 const WT = { WO: 'WORK_ORDER', REPAIR: 'REPAIR' };
 const KEY = { WO: 'work_order_id', REPAIR: 'repair_id' };
@@ -60,13 +59,10 @@ export async function replaceDialog(kind, work, presetPartId = '') {
       if (t === 'INSTALLED' && !mat) { err.textContent = biText('field.required'); return; }
       if (t !== 'REMOVED' && mat) { p.material_id = mat; p.new_equipment_part_id = uuid(); }
       Object.assign(p, oneLang('note', $('#pr-note', wrap).value), t === 'INSTALLED' ? oneLang('position', $('#pr-position', wrap).value) : {});
-      if (!navigator.onLine || work._local) {
-        await enqueue('part.replace', p, { entity_type: 'EQUIPMENT_PART_EVENT', entity_id: p.event_id, parent_id: work[KEY[kind]] });
-        wrap.remove(); toast(bi('sync.local_saved'), 'ok'); resolve(true); return;
-      }
       busy(evBtn(ev), true);
-      const res = await writeOnline('part.replace', p);
+      const res = await writeOrQueue('part.replace', p, { local: work._local || await hasPending(work[KEY[kind]]), entity_type: 'EQUIPMENT_PART_EVENT', entity_id: p.event_id, parent_id: work[KEY[kind]] });
       busy(evBtn(ev), false);
+      if (res.queued) { wrap.remove(); toast(bi('sync.local_saved'), 'ok'); resolve(true); return; }
       if (res.ok) { wrap.remove(); await afterCommit(); toast(bi('form.saved'), 'ok'); resolve(true); return; }
       if (res.code === 'VALIDATION_ERROR') { err.textContent = (res.errors || []).map((e) => `${e.message_vi} · ${e.message_zh}`).join(' — '); return; }
       wrap.remove(); await handleWriteError(res); resolve(false);

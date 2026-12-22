@@ -4,15 +4,15 @@ Rà lần lượt 7 phiên trong cùng một cuộc trò chuyện, xong phiên n
 
 ## Hiện trạng ngày 22/12/2026 (mốc trước khi rà)
 - `npm run check`: 268 test máy chủ, lint, quét bí mật đều đạt.
-- `npm run test:ui`: xem bảng Theo dõi, dòng "Mốc".
+- `npm run test:ui`: 158/159 (một test nhóm kế hoạch hỏng khi máy tải nặng, chạy riêng thì đạt → xem ở phiên 3).
 - App Checksheet tách từ cùng mã gốc và đã rà xong 9 phiên (d1.46–d1.54): phần lõi giống nhau nên lỗi lõi tìm được bên đó được dựng lại trên M&E trước khi sửa.
 
 ## Bảng theo dõi
 | Phiên | Nội dung | Trạng thái | Bản | Kết quả |
 | --- | --- | --- | --- | --- |
-| Mốc | Chạy toàn bộ test trên d4.55 | Xong | d4.55 | 268/268 máy chủ |
-| 1 | Lưu dữ liệu, đồng bộ, mất mạng, ghi trùng | Đang làm | | |
-| 2 | Thiết bị, khu vực, cửa đọc cho Checksheet và ISO | Chưa | | |
+| Mốc | Chạy toàn bộ test trên d4.55 | Xong | d4.55 | 268/268 máy chủ, 158/159 giao diện |
+| 1 | Lưu dữ liệu, đồng bộ, mất mạng, ghi trùng | Xong | d4.56 | 37 test mới, danh sách ở "Lỗi đã sửa" |
+| 2 | Thiết bị, khu vực, cửa đọc cho Checksheet và ISO | Đang làm | | |
 | 3 | Bảo trì, lịch bảo dưỡng theo năm, sửa chữa | Chưa | | |
 | 4 | Kho vật tư, hợp đồng, kiểm định, lộ điện, nhắc hạn, Excel | Chưa | | |
 | 5 | Báo cáo, hồ sơ tháng, bản in | Chưa | | |
@@ -37,10 +37,25 @@ Rà lần lượt 7 phiên trong cùng một cuộc trò chuyện, xong phiên n
 - Kho công khai: không ghi link /exec, khóa, PIN, email, tên người.
 
 ## Lỗi đã sửa
-(ghi theo phiên)
+### Phiên 1 — d4.56 (test: `tests/server/audit1.test.mjs`, `tests/ui/audit1.test.mjs`)
+Máy chủ:
+- Google cắt giữa lúc ghi (hết giờ, lỗi Sheets): thao tác kẹt hoặc ghi một nửa mà máy khác không thấy → làm nốt hoặc đưa phần đã ghi tới mọi máy, xóa dấu dở.
+- Thao tác đã ghi mà gửi lại thì báo xung đột / "đã có" (checklist, người dùng, duyệt…) → trả đúng kết quả lần đầu.
+- Lưu trữ/ngừng hồ sơ gửi lại thì không thu hồi chia sẻ ảnh; tệp Drive của lần ghi hỏng còn sót.
+- Trang đồng bộ quá chậm bị cắt làm thiếu dữ liệu → tự chia nhỏ trang.
+
+App:
+- Bấm Lưu lại sau mất phản hồi thành hai hồ sơ; hợp đồng và báo cáo mở nhầm hồ sơ không có.
+- Sóng yếu mà máy vẫn báo có mạng: hộp thoại đóng, mất chữ đã gõ; ảnh mất hoặc thành hai.
+- Hàng chờ: một phiếu lỗi chặn cả hàng; lưu thêm đúng lúc đang gửi thì mất; tự xung đột với chính mình; ảnh đi trước phiếu khi đồng hồ bị chỉnh lùi; ảnh chứng nhận gửi lẻ khi chứng nhận bị từ chối; sửa dịch vụ hợp đồng hai lần khi mất mạng thì xung đột; đổi người giữa lúc gửi thì gửi dưới tên người sau.
+- Bộ nhớ máy lỗi làm mất danh sách trên máy; tải lại toàn bộ bị đứt thì mất dữ liệu cũ; hai lượt đồng bộ chồng nhau giữ bản cũ mãi.
+- Mở bằng PIN lúc máy chủ chậm thì không tự nối lại; mục chờ không tự gửi khi app đang mở; đổi quyền xong màn không vẽ lại; qua nửa đêm app giữ "hôm qua".
 
 ## Chờ anh quyết
 (chưa có)
 
 ## Ghi chú cho phiên sau
-(chưa có)
+- Phiên 3: thao tác phụ (`usage.record`, `part.replace`, `doc.upload`) có tăng phiên bản phiếu làm hàng chờ tự xung đột không; `plangroup.js` vẽ lại làm mất chữ đang nhập (test hỏng khi máy chậm).
+- Phiên 5: giả lập Google Docs chưa có "đoạn/bảng thêm sau thừa hưởng chữ đậm" và "không xóa được đoạn cuối" như Checksheet d1.50; kiểm việc vắt tháng/năm ở hồ sơ tháng.
+- Phiên 6: tra bảng quyền bằng chữ người gửi (`constructor`…); PIN tạm mất phản hồi thì app chỉ báo "Đã lưu", không báo phải cấp lại; máy dùng chung.
+- Phiên 7: so phiên bản app tối thiểu bỏ phần `-dX.Y`; Sao lưu ngay kẹt "đang chờ"; dọn bản sao lưu đang dùng làm dữ liệu.

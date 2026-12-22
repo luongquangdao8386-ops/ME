@@ -78,6 +78,19 @@ export async function processPhoto(file) {
   return out;
 }
 
+const LOST = new Set(['NETWORK_ERROR', 'UNKNOWN_RESULT', 'SERVER_BUSY']);
+
+let lastLost = null;
+
+/** Ảnh/tệp đang tải lên thì mất sóng (d4.56): giữ trong hàng chờ, có mạng tự gửi. Trả true nếu đã vào hàng chờ */
+export async function queueLostUpload(r, parentId = '') {
+  if (!r || !r.lost) return false;
+  const { enqueue } = await import('./sync.js');
+  lastLost = null;
+  await enqueue('doc.upload', r.lost.payload, { entity_type: 'DOCUMENT', entity_id: r.lost.payload.document_id, parent_id: parentId, sent: r.lost.operation_id });
+  return true;
+}
+
 /** doc.upload (thao tác ghi, có operation_id); action khác cùng tham số: circuit.drawing.upload (bản vẽ tủ/lộ, Đợt 3) */
 export async function uploadDoc({ entity_type, entity_id, kind, blob, mime, thumb, title_vi, title_zh, document_id, action = 'doc.upload' }) {
   // Điện thoại: tệp trên doc_mobile_upload_max_bytes (mặc định 5 MB) tải lên từ máy tính (P-16)
@@ -91,13 +104,16 @@ export async function uploadDoc({ entity_type, entity_id, kind, blob, mime, thum
   };
   if (thumb) payload.thumb_b64 = await blobToB64(thumb);
   const t0 = performance.now();
-  const operation_id = uuid();
+  // Lần trước tải đúng tệp này mà mất phản hồi: gửi lại đúng thao tác đó, máy chủ đã nhận thì không thành hai tệp (d4.56)
+  const sig = [action, entity_type, entity_id, kind, title_vi, title_zh, payload.content_b64].join('|');
+  if (lastLost && lastLost.sig === sig && lastLost.token === session.token) payload.document_id = lastLost.document_id;
+  const operation_id = lastLost && payload.document_id === lastLost.document_id ? lastLost.operation_id : uuid();
   let r, retries = 0;
   // Phản hồi có thể mất ở chặng chuyển hướng của Google dù máy chủ đã ghi xong (PoC iPhone):
   // hỏi trạng thái thao tác, chưa COMMITTED thì gửi lại đúng operation_id và nội dung cũ (máy chủ không tạo trùng)
   for (const wait of [3000, 8000, 0]) {
     r = await api(action, payload, { write: true, expected_version: 0, operation_id });
-    if (r.ok || !['UNKNOWN_RESULT', 'NETWORK_ERROR', 'SERVER_BUSY'].includes(r.code) || !wait) break;
+    if (r.ok || !LOST.has(r.code) || !wait) break;
     retries++;
     await new Promise((res) => setTimeout(res, wait));
     const st = await api('sync.getOperationStatus', { operation_id }, { retry: true });
@@ -108,6 +124,8 @@ export async function uploadDoc({ entity_type, entity_id, kind, blob, mime, thum
   }
   r.upload_ms = Math.round(performance.now() - t0);
   r.document_id = payload.document_id;
+  // Mất sóng tới hết các lần thử: nơi gọi đưa vào hàng chờ đúng thao tác này (queueLostUpload), không tạo ảnh thứ hai
+  if (!r.ok && LOST.has(r.code)) { r.lost = { operation_id, payload }; lastLost = { sig, token: session.token, document_id: payload.document_id, operation_id }; } else lastLost = null;
   r.retries = retries;
   return r;
 }

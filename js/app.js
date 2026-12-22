@@ -1,6 +1,6 @@
 // Điều khiển app sau đăng nhập: khung, định tuyến, đồng bộ nền, quét QR (phụ lục 1.5 mục 6.3)
 import { bi, esc, session, resMsg } from './core.js';
-import { getMeta, pullChanges, queueItems, flushQueue, takeWriteChanges } from './sync.js';
+import { getMeta, pullChanges, queueItems, flushQueue, takeWriteChanges, localFail } from './sync.js';
 import { syncBg } from './bg.js';
 import { mountShell, isWide, MODULES, setReleasedDot, RELEASED_DOT } from './shell.js';
 import { route, match, currentPath, queryParams, navigate, back, startRouter, refresh, lastNavKind } from './router.js';
@@ -104,7 +104,8 @@ async function runSync() {
   if (r.code === 'SYSTEM_MAINTENANCE') { await setMaintenance(true); return { ...r, committed: f.committed }; }
   invalidate();
   await noteReleasedDot();
-  app.offline = false;
+  const wasOff = app.offline;
+  if (r.code !== 'NETWORK_ERROR') app.offline = false; // máy chủ đã trả lời
   if (r.ok && app.maintenance) { app.maintenance = false; toast(bi('sys.maintenance_over'), 'ok'); }
   await updateSyncStatus();
   if (r.ok) syncBg(); // ảnh nền riêng (Quản trị → Ảnh nền) đổi thì tải ở nền
@@ -112,7 +113,7 @@ async function runSync() {
     if (app.onSessionError && await app.onSessionError(r)) return { ...r, handled: true, committed: f.committed };
     return { ...r, committed: f.committed };
   }
-  return { ok: true, committed: f.committed, applied: r.applied || 0 };
+  return { ok: true, committed: f.committed, applied: r.applied || (wasOff ? 1 : 0) }; // vừa nối lại: vẽ lại màn xem (nút cần mạng sáng lên)
 }
 
 /**
@@ -142,7 +143,7 @@ setInterval(recheckMaintenance, 60000);
  */
 export async function syncNow({ quiet = false } = {}) {
   if (!navigator.onLine) { if (!quiet) toast(bi('sync.need_network'), 'err'); return { ok: false, code: 'NETWORK_ERROR' }; }
-  const r = await (syncing || (syncing = runSync().finally(() => { syncing = null; })));
+  const r = await (syncing || (syncing = runSync().catch(localFail).finally(() => { syncing = null; })));
   if (!r.ok) { if (!quiet && !r.handled) toast(esc(resMsg(r)), 'err'); return r; }
   // Có mục vừa lên máy chủ: luôn báo "Đã lưu máy chủ" (NT1-33), kể cả khi tự gửi ở nền
   if (r.committed) toast(bi('sync.committed_n', { N: r.committed }), 'ok');
@@ -322,6 +323,9 @@ async function hasMineQueued() {
   return !!uid && (await queueItems().catch(() => [])).some((o) => o.user_id === uid && o.dataset_epoch === session.epoch && o.state !== 'REJECTED' && o.state !== 'CONFLICT');
 }
 
+/** Còn mục chờ (vừa lưu vào hàng chờ lúc đang có mạng): gửi ngay ở nền */
+export function sendSoon() { return sendMineInBackground(); }
+
 async function sendMineInBackground() {
   if (!navigator.onLine || !app.shell || !(await hasMineQueued())) return;
   refreshAfterSend(await syncNow({ quiet: true }));
@@ -363,7 +367,8 @@ window.addEventListener('offline', () => { updateSyncStatus(); refreshIfAccount(
 let lastReturnSync = 0;
 async function syncOnReturn() {
   if (app.maintenance) return recheckMaintenance();
-  if (!app.shell || app.offline || !navigator.onLine || document.visibilityState !== 'visible') return;
+  // Mở bằng PIN lúc máy chủ chậm (app.offline) mà điện thoại vẫn có mạng: cứ hỏi lại máy chủ, trước d4.56 không bao giờ tự nối lại
+  if (!app.shell || !navigator.onLine || document.visibilityState !== 'visible') return;
   const last = Date.parse((await getMeta('last_sync')) || '') || 0;
   if (Date.now() - Math.max(last, lastReturnSync) < 60000) return;
   lastReturnSync = Date.now();
@@ -372,3 +377,20 @@ async function syncOnReturn() {
 }
 document.addEventListener('visibilitychange', syncOnReturn);
 window.addEventListener('focus', syncOnReturn);
+
+/**
+ * Còn mục chờ gửi mà app vẫn đang mở (sóng chập chờn, máy chủ bận): tự gửi lại mỗi phút, lỗi tiếp thì giãn dần tới 15 phút (d4.56;
+ * trước đây phải thoát ra vào lại hoặc bấm Đồng bộ). Không chạy khi đang gõ.
+ */
+let retryWait = 1, retryLeft = 1;
+export async function retryQueued() {
+  if (!app.shell || app.maintenance || syncing || !navigator.onLine || document.visibilityState !== 'visible') return;
+  if (!(await hasMineQueued())) { retryWait = retryLeft = 1; return; }
+  if (--retryLeft > 0) return;
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { retryLeft = 1; return; }
+  refreshAfterSend(await syncNow({ quiet: true }));
+  retryWait = (await hasMineQueued()) ? Math.min(15, retryWait * 2) : 1;
+  retryLeft = retryWait;
+}
+setInterval(retryQueued, 60000);

@@ -2,10 +2,11 @@
 import { bi, biText, esc, fmtDate, fmtNumber, badge, biName, nameText, session, uuid, resMsg } from '../core.js';
 import { ICON, toast, dialog, h, $, $$ } from '../ui.js';
 import { recs, can, canSync, boot } from '../data.js';
-import { afterCommit } from '../app.js';
+import { afterCommit, sendSoon } from '../app.js';
 import { enqueue } from '../sync.js';
-import { processPhoto, uploadDoc, downloadDoc, shareFileNow, isTouchMobile } from '../media.js';
+import { processPhoto, uploadDoc, queueLostUpload, downloadDoc, shareFileNow, isTouchMobile } from '../media.js';
 import { writeOnline, busy } from '../form.js';
+import { hasPending } from '../work.js';
 import { offlineFiles, offlineFilesAllowed, saveOfflineFile, removeOfflineFile, fileOf } from '../offline-files.js';
 
 const FILE_KINDS = {
@@ -129,13 +130,15 @@ export function wireDocsTab(tb, type, rec, repaint) {
       const mime = f.type === 'image/jpg' ? 'image/jpeg' : f.type;
       payload = { entity_type: type, entity_id: id, kind: meta.kind, blob: f, mime, ...titlePayload(meta.title) };
     }
-    if (!navigator.onLine) {
+    // Phiếu còn mục chờ gửi (vd phiếu vừa báo lúc mất sóng, máy chủ chưa có): ảnh đi sau, cũng vào hàng chờ
+    if (!navigator.onLine || (WORK_TYPES[type] && (rec._local || await hasPending(id)))) {
       // doc.upload được xếp hàng khi offline (4.7); gửi khi có mạng
       const { blobToB64 } = await import('../core.js');
       const p2 = { document_id: uuid(), entity_type: type, entity_id: id, kind: payload.kind, mime_type: payload.mime, content_b64: await blobToB64(payload.blob), title_vi: payload.title_vi, title_zh: payload.title_zh };
       if (payload.thumb) p2.thumb_b64 = await blobToB64(payload.thumb);
       await enqueue('doc.upload', p2, { entity_type: 'DOCUMENT', entity_id: p2.document_id, parent_id: WORK_TYPES[type] ? id : '' });
       toast(bi('doc.queued_offline'), 'ok');
+      if (navigator.onLine) sendSoon();
       if (WORK_TYPES[type]) repaint();
       return;
     }
@@ -143,6 +146,7 @@ export function wireDocsTab(tb, type, rec, repaint) {
     const r = await uploadDoc(payload);
     status.innerHTML = '';
     if (r.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); repaint(); return; }
+    if (await queueLostUpload(r, WORK_TYPES[type] ? id : '')) { toast(bi('doc.queued_offline'), 'ok'); if (WORK_TYPES[type]) repaint(); return; }
     toast(r.message ? esc(r.message) : esc(resMsg(r) + ((r.errors || [])[0] ? ' — ' + (r.errors[0].message_vi || r.errors[0].code) : '')), 'err');
   }));
   const lk = $('[data-link]', tb);

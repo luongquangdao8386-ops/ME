@@ -333,13 +333,13 @@ async function previewInto(view, def, filters) {
 
 async function saveReport(ev, def, filters) {
   busy(evBtn(ev), true);
-  const id = uuid();
-  const r = await writeOnline('report.save', { report_run_id: id, code: def.code, filters });
+  const p = { report_run_id: uuid(), code: def.code, filters: { ...filters } };
+  const r = await writeOnline('report.save', p);
   busy(evBtn(ev), false);
   if (!r.ok) { await handleWriteError(r); return; }
   await afterCommit();
   toast(bi('rpt.saved_toast', { C: (r.data && r.data.display_code) || '' }), 'ok');
-  navigate('/reports/saved/' + id);
+  navigate('/reports/saved/' + p.report_run_id); // mã trong p: bấm lại sau mất phản hồi thì là bản đã lưu lần trước
 }
 
 /* ======================= RE-02 Báo cáo theo bộ lọc ======================= */

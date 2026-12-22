@@ -1,6 +1,7 @@
 // Thành phần biểu mẫu dùng chung: ô song ngữ, ngày (5.4.3), số (5.4.2), chọn, lỗi theo trường, ghi trực tuyến chịu mất phản hồi (3.15)
-import { bi, biText, esc, api, uuid, fmtDate, fmtNumber, L, session, resMsg } from './core.js';
-import { getMeta, setMeta, noteWriteChanges } from './sync.js';
+import { bi, biText, esc, api, uuid, madeHere, settleIds, fmtDate, fmtNumber, L, session, resMsg } from './core.js';
+import { getMeta, setMeta, noteWriteChanges, enqueue } from './sync.js';
+import { sameSig } from './sync-rules.js';
 import { isWide } from './shell.js';
 import { $, $$, toast, askPin } from './ui.js';
 import { reauth } from './auth.js';
@@ -209,12 +210,59 @@ export function showErrors(root, errors) {
 
 const UNSURE = new Set(['UNKNOWN_RESULT', 'INTERNAL_ERROR', 'RECOVERY_REQUIRED']);
 
+/* Lần ghi chưa rõ kết quả (d4.56): mất sóng tới hết các lần thử, hoặc app bị tắt giữa lúc lưu, mà máy chủ có thể đã ghi. Bấm Lưu lại cùng nội dung
+ * thì dùng lại đúng mã thao tác và mã hồ sơ của lần trước — trước đây mỗi lần bấm là một mã mới nên thành hai hồ sơ. */
+const SENT_KEEP_MS = 30 * 60000;
+const SENT_MAX = 400000;
+const sentKey = (action) => 'sent:' + action;
+async function sentBefore(action, payload, expected_version) {
+  const s = await getMeta(sentKey(action));
+  const same = s && s.user_id === (session.user && session.user.user_id) && s.epoch === session.epoch && Math.abs(Date.now() - s.at) < SENT_KEEP_MS
+    && s.expected_version === expected_version && s.sig === sameSig(payload, madeHere);
+  return same ? s : null;
+}
+async function noteSent(action, payload, expected_version, operation_id) {
+  const sig = sameSig(payload, madeHere);
+  if (sig.length > SENT_MAX) return;
+  await setMeta(sentKey(action), { user_id: session.user && session.user.user_id, epoch: session.epoch, at: Date.now(), expected_version, sig, payload: JSON.parse(JSON.stringify(payload)), operation_id }).catch(() => {});
+}
+
 /**
  * Ghi có xác nhận: mất phản hồi → hỏi sync.getOperationStatus → gửi lại đúng operation_id (3.3, PoC P-01).
- * Trả phản hồi cuối (ok + COMMITTED, hoặc lỗi).
+ * Trả phản hồi cuối (ok + COMMITTED, hoặc lỗi). Bấm lại sau khi mất phản hồi: payload được đổi về đúng nội dung (mã hồ sơ) đã gửi lần trước.
  */
-export async function writeOnline(action, payload, { expected_version = 0, reauth = null } = {}) {
-  const operation_id = uuid();
+export async function writeOnline(action, payload, opts = {}) {
+  const expected_version = opts.expected_version || 0;
+  const old = await sentBefore(action, payload, expected_version);
+  const operation_id = old ? old.operation_id : uuid();
+  if (old) { Object.keys(payload).forEach((k) => { delete payload[k]; }); Object.assign(payload, old.payload); } else await noteSent(action, payload, expected_version, operation_id);
+  const r = await writeTries(action, payload, { ...opts, expected_version, operation_id });
+  r.operation_id = operation_id;
+  if (r.ok || !(UNSURE.has(r.code) || r.code === 'SERVER_BUSY' || r.code === 'NETWORK_ERROR')) await setMeta(sentKey(action), null).catch(() => {});
+  if (r.ok) settleIds(payload);
+  return r;
+}
+
+const LOST = new Set(['NETWORK_ERROR', 'UNKNOWN_RESULT', 'SERVER_BUSY']);
+/**
+ * Ghi action làm được khi mất mạng (4.7): có mạng thì gửi ngay; không có mạng, hoặc hồ sơ còn mục chờ gửi trước (local), thì vào hàng chờ.
+ * Đang gửi mà mất sóng tới hết các lần thử → cũng vào hàng chờ, giữ đúng mã thao tác (d4.56: trước đây hộp thoại đóng, mất chữ đã nhập).
+ * q: như enqueue (entity_type, entity_id, expected_version, parent_id, chain, merge). Trả {ok, queued:true} hoặc phản hồi máy chủ.
+ */
+export async function writeOrQueue(action, payload, { local = false, ...q } = {}) {
+  if (local || !navigator.onLine) {
+    await enqueue(action, payload, q);
+    if (navigator.onLine) import('./app.js').then((m) => m.sendSoon()).catch(() => {});
+    return { ok: true, queued: true };
+  }
+  const r = await writeOnline(action, payload, { expected_version: q.expected_version || 0 });
+  if (r.ok || !LOST.has(r.code)) return r;
+  await enqueue(action, payload, { ...q, sent: r.operation_id });
+  await setMeta(sentKey(action), null).catch(() => {});
+  return { ok: true, queued: true };
+}
+
+async function writeTries(action, payload, { expected_version, reauth = null, operation_id }) {
   // changes_since: máy chủ ghi xong kèm thay đổi từ cursor đang lưu → afterCommit không phải gọi sync.changes thêm một lượt
   const since = await getMeta('cursor').catch(() => null);
   const opts = { write: true, operation_id, expected_version, changes_since: since };

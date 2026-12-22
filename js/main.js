@@ -277,7 +277,7 @@ async function start() {
   bootUi.step(2);
   flushPendingLogout();
   const onPage = (n) => bootUi.page(n);
-  if (cur0 === null || cur0 === undefined) await bootstrap({ onPage }); else await pullChanges({ first: r, onPage });
+  if (cur0 === null || cur0 === undefined) await bootstrap({ onPage }); else await pullChanges({ first: { ...r, since: cursor0 }, onPage });
   bootUi.step(3);
   await goApp(false); // enterApp tự gửi nháp của người này ở nền
 }

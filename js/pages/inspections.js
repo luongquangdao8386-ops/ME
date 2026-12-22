@@ -8,9 +8,9 @@ import { recs, byId, mapOf, can, canSync, boot, roleLevel, dueInfo, requirementR
 import { navigate, back } from '../router.js';
 import { afterCommit, syncNow } from '../app.js';
 import { enqueue, queueItems } from '../sync.js';
-import { processPhoto, uploadDoc } from '../media.js';
+import { processPhoto, uploadDoc, queueLostUpload } from '../media.js';
 import { sameAsRecord,
-  textInput, selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeWithPin, assistedFields,
+  textInput, selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeOrQueue, writeWithPin, assistedFields,
   loadFormDraft, saveFormDraft, clearFormDraft, busy, evBtn, unconfirmedAmbiguous, fieldWrap
 } from '../form.js';
 import { docsTabHtml, wireDocsTab } from './docs.js';
@@ -349,13 +349,14 @@ export async function renderSubmitForm(view, ctx) {
     for (const f of files.photo) { const ph = await processPhoto(f); docs.push({ kind: 'PHOTO_EQUIPMENT', blob: ph.main, thumb: ph.thumb, mime: 'image/jpeg', name: f.name }); }
     const btn = $('#fm-save', form);
     busy(btn, true);
-    if (!navigator.onLine) {
-      // Đợt 1 offline: inspection.submit + doc.upload vào hàng chờ, gửi tuần tự khi có mạng (4.7, NT1-32)
-      await enqueue('inspection.submit', payload, { entity_type: 'INSPECTION', entity_id: payload.inspection_id });
+    // Mất mạng (hoặc mất sóng giữa lúc gửi): inspection.submit + doc.upload vào hàng chờ, gửi tuần tự khi có mạng (4.7, NT1-32)
+    const res = await writeOrQueue('inspection.submit', payload, { entity_type: 'INSPECTION', entity_id: payload.inspection_id });
+    if (res.queued) {
       for (const d of docs) {
         const p2 = { document_id: uuid(), entity_type: 'INSPECTION', entity_id: payload.inspection_id, kind: d.kind, mime_type: d.mime, content_b64: await blobToB64(d.blob), title_vi: d.name.replace(/\.[^.]+$/, ''), title_zh: '' };
         if (d.thumb) p2.thumb_b64 = await blobToB64(d.thumb);
-        await enqueue('doc.upload', p2, { entity_type: 'DOCUMENT', entity_id: p2.document_id });
+        // parent_id: chứng nhận bị từ chối / còn chờ thì ảnh chờ theo, không gửi lẻ rồi bị từ chối (d4.56)
+        await enqueue('doc.upload', p2, { entity_type: 'DOCUMENT', entity_id: p2.document_id, parent_id: payload.inspection_id });
       }
       busy(btn, false);
       await clearFormDraft(draftKey);
@@ -363,7 +364,6 @@ export async function renderSubmitForm(view, ctx) {
       navigate(`/inspections/${r.requirement_id}`, { replace: true });
       return;
     }
-    const res = await writeOnline('inspection.submit', payload);
     if (!res.ok) {
       busy(btn, false);
       if (res.code === 'VALIDATION_ERROR') { showErrors(form, res.errors); return; }
@@ -372,7 +372,7 @@ export async function renderSubmitForm(view, ctx) {
     }
     for (const d of docs) {
       const up = await uploadDoc({ entity_type: 'INSPECTION', entity_id: payload.inspection_id, kind: d.kind, blob: d.blob, mime: d.mime, thumb: d.thumb, title_vi: d.name.replace(/\.[^.]+$/, ''), title_zh: '' });
-      if (!up.ok) toast(`${esc(d.name)}: ${esc(up.message || up.code)}`, 'err');
+      if (!up.ok) { if (await queueLostUpload(up, payload.inspection_id)) toast(bi('doc.queued_offline'), 'ok'); else toast(`${esc(d.name)}: ${esc(up.message || up.code)}`, 'err'); }
     }
     busy(btn, false);
     await clearFormDraft(draftKey);

@@ -5,9 +5,10 @@ import { isWide } from '../shell.js';
 import { recs, byId, mapOf, can, costModules, dueInfo, contractRefDate, today, daysBetween, adminSelf, approvalOff } from '../data.js';
 import { navigate, back } from '../router.js';
 import { afterCommit } from '../app.js';
-import { enqueue, queueItems } from '../sync.js';
+import { queueItems } from '../sync.js';
+import { hasPending } from '../work.js';
 import { sameAsRecord,
-  textInput, selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeWithPin, oneLang, busy, evBtn, fieldWrap, assistedFields, retranslateButton, wireRetranslate
+  textInput, selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeOrQueue, writeWithPin, oneLang, busy, evBtn, fieldWrap, assistedFields, retranslateButton, wireRetranslate
 } from '../form.js';
 import { docsTabHtml, wireDocsTab } from './docs.js';
 import { handleWriteError } from './equipment.js';
@@ -308,14 +309,11 @@ async function serviceDialog(c, s, ces, eqs, showCost) {
       const p = { service_id: s ? s.service_id : uuid(), performed_at: performed, ...oneLang('result', result), vendor_contact: readField(wrap, 'vendor_contact') };
       if (s) { if (s.result_vi && !p.result_vi) p.result_vi = ''; if (s.result_zh && !p.result_zh) p.result_zh = ''; } else { p.contract_id = c.contract_id; p.contract_equipment_id = readField(wrap, 'contract_equipment_id') || ''; }
       if (showCost && cost !== null) p.cost = cost;
-      if (!navigator.onLine) {
-        // contract.service.record vào hàng chờ khi offline (4.7)
-        await enqueue('contract.service.record', p, { entity_type: 'CONTRACT_SERVICE', entity_id: p.service_id, expected_version: s ? s.record_version : 0 });
-        wrap.remove(); toast(bi('sync.local_saved'), 'ok'); resolve(true); return;
-      }
+      // contract.service.record vào hàng chờ khi mất mạng (4.7); ghi lại lần nữa khi chưa gửi thì thay lần trước (d4.56: trước đây tự xung đột)
       busy(evBtn(ev), true);
-      const res = await writeOnline('contract.service.record', p, { expected_version: s ? s.record_version : 0 });
+      const res = await writeOrQueue('contract.service.record', p, { local: await hasPending(p.service_id), entity_type: 'CONTRACT_SERVICE', entity_id: p.service_id, expected_version: Number(s ? s.record_version : 0) || 0, chain: true, merge: (a, b) => ({ ...a, ...b }) });
       busy(evBtn(ev), false);
+      if (res.queued) { wrap.remove(); toast(bi('sync.local_saved'), 'ok'); resolve(true); return; }
       if (res.ok) { wrap.remove(); await afterCommit(); toast(bi('form.saved'), 'ok'); resolve(true); return; }
       if (res.code === 'VALIDATION_ERROR') { showErrors(wrap, res.errors); return; }
       wrap.remove(); await handleWriteError(res); resolve(false);
@@ -426,15 +424,15 @@ export async function renderContractForm(view, ctx) {
       });
       p.services = eqRows.filter((x) => !x.remove && x.__new && x.next_service_date).map((x) => ({ service_id: uuid(), contract_equipment_id: x.contract_equipment_id, due_date: x.next_service_date }));
     }
-    let id = params.id;
-    if (renew) { id = uuid(); p.contract_id = id; p.previous_contract_id = base.contract_id; } else if (isNew) { id = uuid(); p.contract_id = id; } else p.contract_id = base.contract_id;
+    p.contract_id = renew || isNew ? uuid() : base.contract_id;
+    if (renew) p.previous_contract_id = base.contract_id;
     if (!isNew && !renew && !termsEditable) ['start_date', 'end_date', 'renewal_notice_date', 'value'].forEach((f) => delete p[f]);
     if (!isNew && !renew && sameAsRecord(p, base, ['contract_id'])) { toast(bi('form.no_change')); navigate(`/contracts/${base.contract_id}`, { replace: true }); return; }
     const btn = $('#fm-save', form);
     busy(btn, true);
     const res = await writeOnline(action, p, { expected_version: isNew || renew ? 0 : base.record_version });
     busy(btn, false);
-    if (res.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); navigate(`/contracts/${id}`, { replace: true }); return; }
+    if (res.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); navigate(`/contracts/${p.contract_id}`, { replace: true }); return; }
     if (res.code === 'VALIDATION_ERROR') { showErrors(form, res.errors); return; }
     await handleWriteError(res);
   });

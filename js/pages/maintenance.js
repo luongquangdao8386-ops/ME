@@ -7,7 +7,7 @@ import { recs, byId, mapOf, can, today, addDays, weekStart, weekday, daysBetween
 import { navigate, back } from '../router.js';
 import { afterCommit, syncNow } from '../app.js';
 import { sameAsRecord,
-  selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeWithPin, assistedFields,
+  selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeOrQueue, writeWithPin, assistedFields,
   oneLang, busy, evBtn, loadFormDraft, saveFormDraft, clearFormDraft, parseNumberInput
 } from '../form.js';
 import { handleWriteError } from './equipment.js';
@@ -20,7 +20,7 @@ import { replaceDialog } from './partreplace.js';
 import { yearTab, wireYearTab, setYear } from './mtyear.js';
 import {
   myQueue, overlayWorkOrder, localCreations, woSubmitIssues, outOfRange, statusBadge, prioBadges, eqText, uid, level, PRIORITIES, SEVERITIES,
-  queueWork, mergeExecPayload, workerPick, WO_OPEN, nextStepHtml, wireNextStep, issueListHtml, wireIssueList, woSelfPeople, pendingForMe
+  hasPending, mergeExecPayload, workerPick, WO_OPEN, nextStepHtml, wireNextStep, issueListHtml, wireIssueList, woSelfPeople, pendingForMe
 } from '../work.js';
 import { eqCompare } from '../eqsort.js';
 
@@ -260,13 +260,10 @@ export async function hoursDialog(eqId) {
       if (v.error || v.value === null) { err.textContent = biText('field.invalid'); return; }
       if (reset && !note) { err.textContent = biText('field.reason_required'); return; }
       const p = { operating_reading_id: uuid(), equipment_id: eq, cumulative_hours: v.value, measured_at: fromLocalInput($('#hr-at', wrap).value) || isoNowVN(), note, is_reset: reset };
-      if (!navigator.onLine) {
-        await queueWork('maintenance.hours.record', p, { entity_type: 'OPERATING_READING', entity_id: p.operating_reading_id, expected_version: 0, chain: false });
-        wrap.remove(); toast(bi('sync.local_saved'), 'ok'); resolve(true); return;
-      }
       busy(evBtn(ev), true);
-      const res = await writeOnline('maintenance.hours.record', p);
+      const res = await writeOrQueue('maintenance.hours.record', p, { entity_type: 'OPERATING_READING', entity_id: p.operating_reading_id });
       busy(evBtn(ev), false);
+      if (res.queued) { wrap.remove(); toast(bi('sync.local_saved'), 'ok'); resolve(true); return; }
       if (res.ok) {
         wrap.remove(); await afterCommit();
         const g = (res.data && res.data.generated_work_orders) || [];
@@ -603,17 +600,16 @@ export async function renderWoForm(view, ctx) {
     const p = { work_order_id: uuid() };
     Object.entries(v).forEach(([k, x]) => { if (x !== '' && x !== null && x !== undefined) p[k] = x; });
     const btn = $('#fm-save', form);
-    if (!navigator.onLine) {
-      delete p.assignee_user_id; // giao việc cần mạng
-      await queueWork('maintenance.wo.create', p, { entity_type: 'WORK_ORDER', entity_id: p.work_order_id, expected_version: 0, chain: true });
+    if (!navigator.onLine) delete p.assignee_user_id; // giao việc cần mạng
+    busy(btn, true);
+    const res = await writeOrQueue('maintenance.wo.create', p, { entity_type: 'WORK_ORDER', entity_id: p.work_order_id, chain: true });
+    busy(btn, false);
+    if (res.queued) {
       await clearFormDraft(draftKey);
       toast(bi('sync.local_saved'), 'ok');
       navigate(`/maintenance/wo/${p.work_order_id}`, { replace: true });
       return;
     }
-    busy(btn, true);
-    const res = await writeOnline('maintenance.wo.create', p);
-    busy(btn, false);
     if (!res.ok) { if (res.code === 'VALIDATION_ERROR') { showErrors(form, res.errors); return; } await handleWriteError(res); return; }
     await clearFormDraft(draftKey);
     await afterCommit();
@@ -857,15 +853,10 @@ export async function renderWorkOrder(view, ctx) {
   });
   wireIssueList(view);
   // ----- Ghi -----
-  const pendingForWo = () => ops.some((o) => (o.entity_id === w.work_order_id || o.parent_id === w.work_order_id) && o.state !== 'REJECTED' && o.state !== 'CONFLICT');
   /** Gửi maintenance.execute: trực tuyến khi không còn mục chờ của phiếu, không thì vào hàng chờ (gửi tuần tự) */
-  const sendExec = async (payload) => {
-    if (!online || pendingForWo()) {
-      await queueWork('maintenance.execute', payload, { entity_type: 'WORK_ORDER', entity_id: w.work_order_id, expected_version: Number(base.record_version || 0), chain: true, merge: mergeExecPayload });
-      return { ok: true, queued: true };
-    }
-    return writeOnline('maintenance.execute', payload, { expected_version: base.record_version });
-  };
+  const sendExec = async (payload) => writeOrQueue('maintenance.execute', payload, {
+    local: !online || w._local || await hasPending(w.work_order_id), entity_type: 'WORK_ORDER', entity_id: w.work_order_id, expected_version: Number(base.record_version || 0), chain: true, merge: mergeExecPayload
+  });
   const execPayload = () => {
     const pl = { work_order_id: w.work_order_id, ...draft.fields };
     const rs = Object.entries(draft.results).map(([id, v]) => ({ result_id: id, ...v }));
@@ -907,19 +898,13 @@ export async function renderWorkOrder(view, ctx) {
       await clearFormDraft(draftKey);
       if (!r1.queued && r1.record_version) ver = r1.record_version;
     }
+    const fresh = await myQueue();
     const expect = {
-      documents: ops.filter((o) => o.action === 'doc.upload' && o.parent_id === w.work_order_id && o.state !== 'REJECTED').map((o) => o.payload.document_id),
+      documents: fresh.filter((o) => o.action === 'doc.upload' && o.parent_id === w.work_order_id && o.state !== 'REJECTED').map((o) => o.payload.document_id),
       usage_lines: localUsageIds(usageData)
     };
     const payload = { work_order_id: w.work_order_id, expect, ...(severity ? { repair_severity: severity } : {}) };
-    let res;
-    const fresh = await myQueue();
-    if (!navigator.onLine || fresh.some((o) => (o.entity_id === w.work_order_id || o.parent_id === w.work_order_id) && o.state !== 'REJECTED' && o.state !== 'CONFLICT')) {
-      await queueWork('maintenance.submit', payload, { entity_type: 'WORK_ORDER', entity_id: w.work_order_id, expected_version: Number(base.record_version || 0), chain: true });
-      res = { queued: true };
-    } else {
-      res = await writeOnline('maintenance.submit', payload, { expected_version: ver });
-    }
+    const res = await writeOrQueue('maintenance.submit', payload, { local: w._local || await hasPending(w.work_order_id), entity_type: 'WORK_ORDER', entity_id: w.work_order_id, expected_version: Number(ver || 0), chain: true });
     busy(btn, false);
     if (res.ok && res.data && res.data.repair) toast(bi('mt.repair_created_toast', { C: res.data.repair.repair_code }), 'ok');
     else if (res.ok && res.data && res.data.generated_work_order) toast(bi('mt.wo_generated', { C: res.data.generated_work_order.work_order_code }), 'ok');

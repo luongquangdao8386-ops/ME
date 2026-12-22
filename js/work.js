@@ -18,6 +18,11 @@ export async function myQueue() {
   return (await queueItems().catch(() => [])).filter((o) => o.user_id === u && o.dataset_epoch === session.epoch);
 }
 
+/** Phiếu còn mục của tôi chờ gửi: thao tác tiếp theo của phiếu phải vào hàng chờ, không gửi thẳng (đi trước mục đang chờ) */
+export async function hasPending(id) {
+  return (await myQueue()).some((o) => (o.entity_id === id || o.parent_id === id) && o.state !== 'REJECTED' && o.state !== 'CONFLICT');
+}
+
 /* ---------------- Gộp nháp lên bản máy chủ ---------------- */
 
 /**
@@ -382,8 +387,8 @@ export async function workerPick() {
 }
 
 /** Hàng chờ của phiếu: thêm thao tác gửi tuần tự sau các mục trước của cùng phiếu */
-export function queueWork(action, payload, { entity_type, entity_id, expected_version, parent_id = '', chain = true, merge = null }) {
-  return enqueue(action, payload, { entity_type, entity_id, expected_version, parent_id, chain, merge });
+export function queueWork(action, payload, { entity_type, entity_id, expected_version, parent_id = '', chain = true, merge = null, sent = null }) {
+  return enqueue(action, payload, { entity_type, entity_id, expected_version, parent_id, chain, merge, sent });
 }
 
 /** Gộp hai lần ghi maintenance.execute/repair.process chưa gửi (kết quả theo result_id, việc con theo repair_task_id) */

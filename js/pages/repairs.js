@@ -6,8 +6,8 @@ import { isWide } from '../shell.js';
 import { recs, byId, mapOf, can, approvalOff } from '../data.js';
 import { navigate, back } from '../router.js';
 import { afterCommit, syncNow } from '../app.js';
-import { sameAsRecord, selectInput, wireForm, showErrors, writeOnline, writeWithPin, oneLang, busy, evBtn, loadFormDraft, saveFormDraft, clearFormDraft } from '../form.js';
-import { processPhoto, uploadDoc } from '../media.js';
+import { sameAsRecord, selectInput, wireForm, showErrors, writeOnline, writeOrQueue, writeWithPin, oneLang, busy, evBtn, loadFormDraft, saveFormDraft, clearFormDraft } from '../form.js';
+import { processPhoto, uploadDoc, queueLostUpload } from '../media.js';
 import { handleWriteError } from './equipment.js';
 import { excelLink } from '../excel-link.js';
 import { reportLink, recordPdfBtn, wireRecordPdf } from '../report-link.js';
@@ -16,7 +16,7 @@ import { workMatHtml, wireWorkMat, workMatData, localUsageIds } from './workmat.
 import { replaceDialog } from './partreplace.js';
 import {
   myQueue, overlayRepair, localCreations, repairSubmitIssues, statusBadge, prioBadges, eqText, uid, level, PRIORITIES, SEVERITIES,
-  queueWork, mergeExecPayload, workerPick, pickCached, REPAIR_OPEN, nextStepHtml, wireNextStep, issueListHtml, wireIssueList, repairSelfPeople, pendingForMe
+  queueWork, hasPending, mergeExecPayload, workerPick, pickCached, REPAIR_OPEN, nextStepHtml, wireNextStep, issueListHtml, wireIssueList, repairSelfPeople, pendingForMe
 } from '../work.js';
 import { eqCompare } from '../eqsort.js';
 
@@ -222,16 +222,9 @@ export async function renderReportForm(view, ctx) {
       const p = { repair_id: editId, ...sym, severity: v.severity, stopped_at: stopIso };
       if (v.equipment_id !== rec.equipment_id) p.equipment_id = v.equipment_id;
       if (sameAsRecord(p, rec, ['repair_id'])) { await clearFormDraft(draftKey); toast(bi('form.no_change')); navigate(`/repairs/${editId}`, { replace: true }); return; }
-      const local = rec._local || ops.some((o) => (o.entity_id === editId || o.parent_id === editId) && o.state !== 'REJECTED' && o.state !== 'CONFLICT');
-      let res;
-      if (!navigator.onLine || local) {
-        await queueWork('repair.editReport', p, { entity_type: 'REPAIR', entity_id: editId, expected_version: Number(rec.record_version || 0), chain: true, merge: (a, b) => ({ ...a, ...b }) });
-        res = { queued: true };
-      } else {
-        busy(btn, true);
-        res = await writeOnline('repair.editReport', p, { expected_version: rec.record_version });
-        busy(btn, false);
-      }
+      busy(btn, true);
+      const res = await writeOrQueue('repair.editReport', p, { local: rec._local || await hasPending(editId), entity_type: 'REPAIR', entity_id: editId, expected_version: Number(rec.record_version || 0), chain: true, merge: (a, b) => ({ ...a, ...b }) });
+      busy(btn, false);
       if (res.queued || res.ok) {
         await clearFormDraft(draftKey);
         if (res.ok) await afterCommit();
@@ -245,35 +238,33 @@ export async function renderReportForm(view, ctx) {
     const p = { repair_id: uuid(), equipment_id: v.equipment_id, ...sym, severity: v.severity, reported_at: isoNowVN() };
     if (v.stopped) { p.machine_stopped = true; if (stopIso) p.stopped_at = stopIso; }
     const photos = v.photos.slice();
-    if (!navigator.onLine) {
-      await queueWork('repair.report', p, { entity_type: 'REPAIR', entity_id: p.repair_id, expected_version: 0, chain: true });
-      for (const [i, ph] of photos.entries()) {
-        const d = { document_id: uuid(), entity_type: 'REPAIR', entity_id: p.repair_id, kind: 'PHOTO_SITE', mime_type: 'image/jpeg', content_b64: ph.main_b64, ...photoLabel(i) };
-        if (ph.thumb_b64) d.thumb_b64 = ph.thumb_b64;
-        await queueWork('doc.upload', d, { entity_type: 'DOCUMENT', entity_id: d.document_id, expected_version: 0, parent_id: p.repair_id, chain: false });
-      }
+    const queuePhoto = async (ph, i) => {
+      const d = { document_id: uuid(), entity_type: 'REPAIR', entity_id: p.repair_id, kind: 'PHOTO_SITE', mime_type: 'image/jpeg', content_b64: ph.main_b64, ...photoLabel(i) };
+      if (ph.thumb_b64) d.thumb_b64 = ph.thumb_b64;
+      await queueWork('doc.upload', d, { entity_type: 'DOCUMENT', entity_id: d.document_id, expected_version: 0, parent_id: p.repair_id, chain: false });
+    };
+    busy(btn, true);
+    const res = await writeOrQueue('repair.report', p, { entity_type: 'REPAIR', entity_id: p.repair_id, chain: true });
+    if (res.queued) {
+      for (const [i, ph] of photos.entries()) await queuePhoto(ph, i);
+      busy(btn, false);
       await clearFormDraft(draftKey);
       toast(bi('rp.saved_offline'), 'ok');
       navigate(`/repairs/${p.repair_id}`, { replace: true });
       return;
     }
-    busy(btn, true);
-    const res = await writeOnline('repair.report', p);
     if (!res.ok) { busy(btn, false); if (res.code === 'VALIDATION_ERROR') { showErrors(form, res.errors); return; } await handleWriteError(res); return; }
     await clearFormDraft(draftKey);
     // Ảnh gửi sau khi có phiếu; lỗi mạng giữa chừng → ảnh còn lại vào hàng chờ, không mất
-    let failed = 0;
+    let failed = 0, lost = false;
     for (const [i, ph] of photos.entries()) {
+      if (lost) { failed++; await queuePhoto(ph, i); continue; }
       const blob = new Blob([b64ToBytes(ph.main_b64)], { type: 'image/jpeg' });
       const thumb = ph.thumb_b64 ? new Blob([b64ToBytes(ph.thumb_b64)], { type: 'image/jpeg' }) : null;
       const r = await uploadDoc({ entity_type: 'REPAIR', entity_id: p.repair_id, kind: 'PHOTO_SITE', blob, mime: 'image/jpeg', thumb, ...photoLabel(i) });
       if (!r.ok) {
         failed++;
-        if (['NETWORK_ERROR', 'SERVER_BUSY', 'UNKNOWN_RESULT'].includes(r.code)) {
-          const d = { document_id: uuid(), entity_type: 'REPAIR', entity_id: p.repair_id, kind: 'PHOTO_SITE', mime_type: 'image/jpeg', content_b64: ph.main_b64, ...photoLabel(i) };
-          if (ph.thumb_b64) d.thumb_b64 = ph.thumb_b64;
-          await queueWork('doc.upload', d, { entity_type: 'DOCUMENT', entity_id: d.document_id, expected_version: 0, parent_id: p.repair_id, chain: false });
-        }
+        lost = await queueLostUpload(r, p.repair_id); // đúng ảnh đang gửi dở, không tạo ảnh thứ hai (d4.56)
       }
     }
     busy(btn, false);
@@ -533,14 +524,9 @@ export async function renderRepair(view, ctx) {
   });
   wireIssueList(view);
   // ----- Ghi -----
-  const pendingFor = (list) => list.some((o) => (o.entity_id === r.repair_id || o.parent_id === r.repair_id) && o.state !== 'REJECTED' && o.state !== 'CONFLICT');
-  const sendProcess = async (payload) => {
-    if (!online || pendingFor(ops)) {
-      await queueWork('repair.process', payload, { entity_type: 'REPAIR', entity_id: r.repair_id, expected_version: Number(base.record_version || 0), chain: true, merge: mergeExecPayload });
-      return { ok: true, queued: true };
-    }
-    return writeOnline('repair.process', payload, { expected_version: base.record_version });
-  };
+  const sendProcess = async (payload) => writeOrQueue('repair.process', payload, {
+    local: !online || r._local || await hasPending(r.repair_id), entity_type: 'REPAIR', entity_id: r.repair_id, expected_version: Number(base.record_version || 0), chain: true, merge: mergeExecPayload
+  });
   const processPayload = () => {
     const pl = { repair_id: r.repair_id, ...draft.fields };
     const ts = Object.entries(draft.tasks).map(([id, t]) => {
@@ -581,11 +567,7 @@ export async function renderRepair(view, ctx) {
       usage_lines: localUsageIds(usageData)
     };
     const payload = { repair_id: r.repair_id, expect };
-    let res;
-    if (!navigator.onLine || pendingFor(fresh)) {
-      await queueWork('repair.submit', payload, { entity_type: 'REPAIR', entity_id: r.repair_id, expected_version: Number(base.record_version || 0), chain: true });
-      res = { queued: true };
-    } else res = await writeOnline('repair.submit', payload, { expected_version: ver });
+    const res = await writeOrQueue('repair.submit', payload, { local: r._local || await hasPending(r.repair_id), entity_type: 'REPAIR', entity_id: r.repair_id, expected_version: Number(ver || 0), chain: true });
     busy(btn, false);
     await afterWrite(res, res.ok && res.data && res.data.status === 'COMPLETED' ? 'mt.completed_toast' : null);
   });
