@@ -323,7 +323,7 @@ export async function renderMaterialForm(view, ctx) {
       });
       if (!payload.material_code) delete payload.material_code; // xóa trống = giữ mã đang có (tem đã in)
     }
-    if (!isNew && sameAsRecord(payload, rec, ['material_id'])) { await clearFormDraft(draftKey); toast(bi('form.no_change')); navigate(`/materials/${rec.material_id}`, { replace: true }); return; }
+    if (!isNew && sameAsRecord(payload, rec, ['material_id'])) { await clearFormDraft(draftKey); toast(bi('form.no_change')); navigate(`/materials/${rec.material_id}`, { replace: true, from: view }); return; }
     const btn = $('#fm-save', form);
     busy(btn, true);
     const r = await writeOnline(isNew ? 'material.create' : 'material.edit', payload, { expected_version: isNew ? 0 : rec.record_version });
@@ -335,9 +335,9 @@ export async function renderMaterialForm(view, ctx) {
       if (linkEq) {
         // Thêm linh kiện mới từ tab Linh kiện: gắn ngay vào máy (1.4 §5.1)
         const eq = await byId('EQUIPMENT', linkEq);
-        if (eq) await linkDialog(eq, null, payload.material_id);
-        navigate(`/equipment/${linkEq}?tab=parts`, { replace: true });
-      } else navigate(`/materials/${payload.material_id}`, { replace: true });
+        if (eq && view.isConnected) await linkDialog(eq, null, payload.material_id);
+        navigate(`/equipment/${linkEq}?tab=parts`, { replace: true, from: view });
+      } else navigate(`/materials/${payload.material_id}`, { replace: true, from: view });
       return;
     }
     if (r.code === 'VALIDATION_ERROR') { showErrors(form, r.errors); return; }

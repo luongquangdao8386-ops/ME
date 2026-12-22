@@ -230,6 +230,11 @@ export function ambiguousErrors(root) {
 
 /** Hiện lỗi theo trường (errors[] của máy chủ hoặc lỗi trên máy) */
 export function showErrors(root, errors) {
+  // Đã sang màn khác trong lúc chờ lưu: báo nổi, không ghi vào biểu mẫu đã gỡ (không ai thấy, tưởng đã lưu)
+  if (!root.isConnected) {
+    toast(`${bi('form.left_not_saved')}: ${esc((errors || []).map((e) => (e.message_vi ? `${e.message_vi} · ${e.message_zh || ''}` : L[e.key] ? biText(e.key, e.vars) : e.code)).join('; '))}`, 'err');
+    return;
+  }
   $$('.ferr', root).forEach((e) => { e.textContent = ''; });
   $$('.fld.bad', root).forEach((e) => e.classList.remove('bad'));
   let first = null;
@@ -272,11 +277,13 @@ async function noteSent(action, payload, expected_version, operation_id) {
  */
 export async function writeOnline(action, payload, opts = {}) {
   const expected_version = opts.expected_version || 0;
+  const screen = $('.view-page');
   const old = await sentBefore(action, payload, expected_version);
   const operation_id = old ? old.operation_id : uuid();
   if (old) { Object.keys(payload).forEach((k) => { delete payload[k]; }); Object.assign(payload, old.payload); } else await noteSent(action, payload, expected_version, operation_id);
   const r = await writeTries(action, payload, { ...opts, expected_version, operation_id });
   r.operation_id = operation_id;
+  if (screen && !screen.isConnected) r.left = true; // người dùng đã sang màn khác trong lúc chờ
   if (r.ok || !(UNSURE.has(r.code) || r.code === 'SERVER_BUSY' || r.code === 'NETWORK_ERROR')) await setMeta(sentKey(action), null).catch(() => {});
   if (r.ok) settleIds(payload);
   return r;

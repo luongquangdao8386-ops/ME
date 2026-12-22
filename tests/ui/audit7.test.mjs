@@ -1,9 +1,11 @@
 // Rà soát lượt 2026-12, phiên 7, phần app: V1 app mở lần đầu cũng tự lên bản mới · V2 bản mới tới lúc đang gõ dở không làm mất chữ
 // · V3 phiên bản app tối thiểu: app đang mở tự lấy bản mới, việc chờ gửi không mất · V4 khôi phục dữ liệu khi điện thoại đang mở
+// · V5–V7 bấm Lưu rồi sang màn khác trong lúc chờ: không bị kéo về, máy chủ từ chối thì vẫn có báo
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { openApp } from './harness.mjs';
 import { freshServer, ownerClient, addUser, OWNER_CODE, OWNER_PIN, uuid } from '../helpers.mjs';
+import { world } from '../world.mjs';
 
 const IPHONE = { viewport: { width: 390, height: 844 }, mobile: true };
 const NOW = '2026-12-10T08:10:00+07:00';
@@ -139,3 +141,68 @@ test('V4 khôi phục dữ liệu khi điện thoại đang mở app: báo dữ 
     ok(c.write('equipment.create', { equipment_id: uuid(), name_vi: 'Máy mới sau khôi phục' }));
   } finally { await app.close(); }
 });
+
+/** Bấm Lưu lúc máy chủ chậm rồi sang ngay màn khác gõ tiếp: lưu xong không bị kéo về hồ sơ vừa lưu */
+const row = (x, sheet, key, id) => x.env.rows(sheet).find((r) => r[key] === id) || {};
+const leaveWhileSaving = [
+  ['thiết bị', 'equipment.edit', (x) => `#/equipment/${x.eq}/edit`, '#f-model', (x) => row(x, 'Equipment', 'equipment_id', x.eq).model],
+  ['hợp đồng', 'contract.edit', (x) => `#/contracts/${x.con}/edit`, '#f-title_vi', (x) => row(x, 'Contracts', 'contract_id', x.con).title_vi],
+  ['kế hoạch bảo trì', 'maintenance.plan.edit', (x) => `#/maintenance/plans/${x.plan}/edit`, '#f-title_vi', (x) => row(x, 'MaintenancePlans', 'plan_id', x.plan).title_vi],
+  ['vật tư', 'material.edit', (x) => `#/materials/${x.mat}/edit`, '#f-model', (x) => row(x, 'Materials', 'material_id', x.mat).model],
+  ['tủ điện', 'circuit.edit', (x) => `#/circuits/p/${x.panel}/edit`, '#f-name_vi', (x) => row(x, 'Panels', 'panel_id', x.panel).name_vi],
+  ['lộ điện', 'circuit.edit', (x) => `#/circuits/c/${x.circuit}/edit`, '#f-name_vi', (x) => row(x, 'Circuits', 'circuit_id', x.circuit).name_vi],
+  ['phiếu sửa', 'repair.editReport', (x) => `#/repairs/${x.rp0}/edit`, '#f-symptom', (x) => row(x, 'Repairs', 'repair_id', x.rp0).symptom_vi]
+];
+async function slowForm(action, fn) {
+  const w = world({ approval: false });
+  w.rp0 = uuid();
+  ok(w.o.write('repair.report', { repair_id: w.rp0, equipment_id: w.eq, symptom_vi: 'Rò dầu', severity: 'LOW' }));
+  const app = await openApp({ env: w.env, viewport: { width: 1360, height: 900 }, mobile: false, delays: { [action]: 2500 } });
+  try { await login(app.page); await fn(app, app.page, w); } finally { await app.close(); }
+}
+/** Mở mẫu, gõ, bấm Lưu, sang ngay phiếu báo sự cố gõ tiếp */
+async function saveThenLeave(app, page, action, hash, sel) {
+  await go(page, hash, sel);
+  await page.fill(sel, 'Chữ vừa sửa');
+  await page.click('#fm-save');
+  await until(() => app.calls.includes(action), 'đã gửi');
+  await go(page, '#/repairs/new', '#f-symptom');
+  await page.fill('#f-symptom', 'Bơm kêu to');
+}
+async function stillTyping(page) {
+  await page.waitForTimeout(3500);
+  assert.ok(page.url().endsWith('#/repairs/new'), 'bị kéo về ' + page.url());
+  assert.equal(await page.inputValue('#f-symptom'), 'Bơm kêu to');
+}
+for (const [name, action, hash, sel, saved] of leaveWhileSaving) {
+  test(`V5 ${name}: bấm Lưu rồi sang ngay màn khác gõ tiếp — lưu xong vẫn ở màn đang gõ, không mất chữ`, () => slowForm(action, async (app, page, w) => {
+    await saveThenLeave(app, page, action, hash(w), sel);
+    await until(() => saved(w) === 'Chữ vừa sửa', 'máy chủ đã lưu', 8000);
+    await stillTyping(page);
+  }));
+}
+
+test('V6 bấm Lưu rồi sang màn khác mà máy chủ từ chối hoặc xung đột: có báo, màn đang gõ không bị đụng tới', () => slowForm('contract.edit', async (app, page, w) => {
+  // Người khác sửa trước → xung đột
+  await go(page, `#/contracts/${w.con}/edit`, '#f-title_vi');
+  const v = row(w, 'Contracts', 'contract_id', w.con).record_version;
+  ok(w.o.write('contract.edit', { contract_id: w.con, title_vi: 'Người khác đổi' }, { expected_version: v }));
+  await page.fill('#f-title_vi', 'Chữ vừa sửa');
+  await page.click('#fm-save');
+  await until(() => app.calls.includes('contract.edit'), 'đã gửi');
+  await go(page, '#/repairs/new', '#f-symptom');
+  await page.fill('#f-symptom', 'Bơm kêu to');
+  await page.waitForSelector('#toast.err', { timeout: 8000 });
+  assert.match(await page.textContent('#toast'), /Chưa lưu được nội dung vừa gửi/);
+  assert.equal(await page.$('.modal'), null, 'không hỏi xung đột trên mẫu của màn khác');
+  await stillTyping(page);
+}));
+
+test('V7 bấm Lưu rồi sang màn khác mà máy chủ báo sai ô nhập: có báo chưa lưu được', () => slowForm('contract.edit', async (app, page, w) => {
+  const post = w.env.post;
+  w.env.post = (req) => (req.action === 'contract.edit' ? { ok: false, code: 'VALIDATION_ERROR', message_vi: 'Dữ liệu chưa đúng', message_zh: '数据有误', errors: [{ field: 'title_vi', code: 'TOO_LONG', message_vi: 'Quá dài', message_zh: '过长' }] } : post(req));
+  await saveThenLeave(app, page, 'contract.edit', `#/contracts/${w.con}/edit`, '#f-title_vi');
+  await page.waitForSelector('#toast.err', { timeout: 8000 });
+  assert.match(await page.textContent('#toast.err'), /Quá dài/);
+  await stillTyping(page);
+}));

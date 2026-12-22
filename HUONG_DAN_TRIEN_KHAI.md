@@ -119,6 +119,15 @@ Làm trên **máy tính**, trong **hồ sơ Chrome của tài khoản Google M&E
 - **Nhật ký thao tác**: việc của Lộ điện, Báo cáo, Kế hoạch năm nằm đúng mục; người bị tắt quyền xem giá không thấy chi phí trong nhật ký.
 - Đăng xuất lúc mất mạng hoặc máy chủ bận: phiên bị thu hồi ngay khi có mạng lại. Người khác đăng nhập trên cùng máy: app tải lại trang, không còn dữ liệu của người trước.
 
+**d4.62 — Sao lưu, khôi phục, tốc độ, lên bản mới**
+- **Khôi phục** từ bản tự sao lưu trước khi **Xóa sạch**: dữ liệu vừa lấy lại không còn bị xóa thêm lần nữa; ảnh đã về riêng tư hoặc vào thùng rác được mở lại (nhiều ảnh thì mở dần trong vài giờ). Lưu trữ năm hoặc Xóa sạch đang dở trong bản cũ được hủy.
+- **Sao lưu ngay** không còn kẹt "đang chờ"; dọn bản cũ không đụng tới tệp đang dùng làm dữ liệu; sao lưu lỗi thì luôn ghi rõ là lỗi.
+- **Lưu trữ theo năm**: mã có số 0 ở đầu và chữ bắt đầu bằng "=" vào tệp lưu trữ đúng nguyên chữ.
+- Email nhắc hạn hằng ngày vẫn gửi khi bước dọn nhật ký gặp lỗi.
+- **Nhanh hơn khi dữ liệu nhiều**: việc nền sinh phiếu bảo trì (3 giờ một lần) không còn khóa ghi lâu dần theo số phiếu cũ; sửa lịch cả nhóm máy, nhập Excel nhiều dòng, phiếu nhiều bước đều nhanh hơn.
+- **Lên bản mới**: app để mở suốt ngày tự lên bản mới. Đang gõ dở thì đợi sang màn khác mới tải lại, không mất chữ. Ô **Phiên bản app tối thiểu** (Trạng thái hệ thống) nay có tác dụng: máy đang chạy bản cũ tự lấy bản mới; không nhận số cao hơn bản máy chủ.
+- Bấm **Lưu** rồi sang ngay màn khác trong lúc máy chủ còn đang ghi: không bị kéo về hồ sơ vừa lưu, không mất chữ đang gõ. Máy chủ không nhận thì có báo "Chưa lưu được nội dung vừa gửi".
+
 **Cài (làm một lần, sau khi nói "phát hành M&E"):**
 1. App: **Tài khoản → Quản trị → Sao lưu → Sao lưu ngay**, chờ "Đã kiểm chứng".
 2. Apps Script `ME_MayChu_THAT` → `Code.gs` → Ctrl+A, Delete → mở `https://raw.githubusercontent.com/luongquangdao8386-ops/ME/main/apps-script/Code.gs` → Ctrl+A, Ctrl+C → dán → **Lưu**.
@@ -1182,7 +1191,7 @@ Làm trên **THỬ**, sau Phần C (đã có ít nhất một bản sao lưu "Đ
 8. Chuột phải tệp "Bản sao của ME_NghiepVu_…" → **Đổi tên** → `ME_NghiepVu_khoiphuc_<ngày>` → chuột phải → **Sắp xếp → Di chuyển** → chọn thư mục `ME_HeThong_THU` → **Di chuyển**. **Bắt buộc chuyển ra ngoài** `ME_Backups_THU`, vì sao lưu tự động sẽ dọn các tệp cũ trong thư mục sao lưu.
 9. Mở tệp `ME_NghiepVu_khoiphuc_…` → chép **ID** trên thanh địa chỉ: đoạn giữa `/d/` và `/edit`.
 10. Apps Script → **Cài đặt dự án** (bánh răng) → **Thuộc tính tập lệnh** → **Chỉnh sửa thuộc tính tập lệnh** → **Thêm thuộc tính tập lệnh**: Thuộc tính `RESTORE_SOURCE_ID`, Giá trị = ID vừa chép → **Lưu thuộc tính tập lệnh**.
-11. Về Trình chỉnh sửa → chọn **`adminFinalizeManualRestore`** → **Chạy** → Nhật ký: "Khôi phục xong từ bản … Bảo trì vẫn đang BẬT."
+11. Về Trình chỉnh sửa → chọn **`adminFinalizeManualRestore`** → **Chạy** → Nhật ký: "Khôi phục xong từ bản … Bảo trì vẫn đang BẬT." Khôi phục bản tự sao lưu trước Xóa sạch mà nhiều ảnh: ảnh được mở lại dần ở việc nền (3 giờ một lần).
 12. Chọn **`adminMaintenanceOff`** → **Chạy**.
 
 **Kiểm tra (app):**

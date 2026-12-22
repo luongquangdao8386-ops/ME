@@ -424,7 +424,7 @@ export async function renderPlanForm(view, ctx) {
     if (errs.length) { showErrors(form, errs); return; }
     if (as.bases.length) p.i18n_assisted = as.bases;
     if (p.estimated_minutes === null) p.estimated_minutes = '';
-    if (!isNew && sameAsRecord(p, rec, ['plan_id'])) { toast(bi('form.no_change')); navigate(`/maintenance/plans/${rec.plan_id}`, { replace: true }); return; }
+    if (!isNew && sameAsRecord(p, rec, ['plan_id'])) { toast(bi('form.no_change')); navigate(`/maintenance/plans/${rec.plan_id}`, { replace: true, from: view }); return; }
     const btn = $('#fm-save', form);
     busy(btn, true);
     const res = await writeOnline('maintenance.plan.edit', p, { expected_version: isNew ? 0 : rec.record_version });
@@ -433,7 +433,7 @@ export async function renderPlanForm(view, ctx) {
     await afterCommit();
     const g = res.data && res.data.generated_work_order;
     toast(g ? bi('mt.wo_generated', { C: g.work_order_code }) : bi('form.saved'), 'ok');
-    navigate(`/maintenance/plans/${p.plan_id}`, { replace: true });
+    navigate(`/maintenance/plans/${p.plan_id}`, { replace: true, from: view });
   });
 }
 
@@ -514,7 +514,7 @@ export async function renderChecklistForm(view, ctx) {
     if (reason === null) return;
     if (!reason) { toast(bi('field.reason_required'), 'err'); return; }
     const res = await writeOnline('maintenance.checklist.edit', { template_id: cl.template_id, active: false, reason }, { expected_version: cl.revision });
-    if (res.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); navigate('/maintenance/checklists', { replace: true }); } else await handleWriteError(res);
+    if (res.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); navigate('/maintenance/checklists', { replace: true, from: view }); } else await handleWriteError(res);
   });
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -550,7 +550,7 @@ export async function renderChecklistForm(view, ctx) {
     }
     await afterCommit();
     toast(bi('form.saved'), 'ok');
-    navigate('/maintenance/checklists', { replace: true });
+    navigate('/maintenance/checklists', { replace: true, from: view });
   });
 }
 
@@ -608,14 +608,14 @@ export async function renderWoForm(view, ctx) {
     if (res.queued) {
       await clearFormDraft(draftKey);
       toast(bi('sync.local_saved'), 'ok');
-      navigate(`/maintenance/wo/${p.work_order_id}`, { replace: true });
+      navigate(`/maintenance/wo/${p.work_order_id}`, { replace: true, from: view });
       return;
     }
     if (!res.ok) { if (res.code === 'VALIDATION_ERROR') { showErrors(form, res.errors); return; } await handleWriteError(res); return; }
     await clearFormDraft(draftKey);
     await afterCommit();
     toast(bi('form.saved'), 'ok');
-    navigate(`/maintenance/wo/${p.work_order_id}`, { replace: true });
+    navigate(`/maintenance/wo/${p.work_order_id}`, { replace: true, from: view });
   });
 }
 

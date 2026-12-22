@@ -669,7 +669,7 @@ export async function renderPanelForm(view, ctx) {
     const ok = await dialog({ title: bi('btn.archive'), body: `<p>${biName(pn)}</p>`, actions: [{ label: bi('btn.cancel'), value: false }, { label: bi('btn.archive'), kind: 'danger', value: true }] });
     if (!ok) return;
     const r = await writeOnline('circuit.edit', { entity: 'PANEL', panel_id: pn.panel_id, archive: true }, { expected_version: pn.record_version });
-    if (r.ok) { await afterCommit(); navigate('/circuits', { replace: true }); return; }
+    if (r.ok) { await afterCommit(); navigate('/circuits', { replace: true, from: view }); return; }
     await handleWriteError(r);
   });
   form.addEventListener('submit', async (ev) => {
@@ -685,12 +685,12 @@ export async function renderPanelForm(view, ctx) {
     const bad = ['supply_voltage', 'rated_current'].filter((k) => Number.isNaN(p[k]));
     if (bad.length) { showErrors(form, bad.map((f) => ({ field: f, key: 'field.invalid' }))); return; }
     ['supply_voltage', 'rated_current'].forEach((k) => { if (p[k] === null) p[k] = ''; });
-    if (pn && sameAsRecord(p, pn, ['entity', 'panel_id'])) { toast(bi('form.no_change')); navigate(`/circuits/p/${pn.panel_id}`, { replace: true }); return; }
+    if (pn && sameAsRecord(p, pn, ['entity', 'panel_id'])) { toast(bi('form.no_change')); navigate(`/circuits/p/${pn.panel_id}`, { replace: true, from: view }); return; }
     const btn = $('#fm-save', form);
     busy(btn, true);
     const r = await writeOnline('circuit.edit', p, { expected_version: pn ? pn.record_version : 0 });
     busy(btn, false);
-    if (r.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); navigate(`/circuits/p/${p.panel_id}`, { replace: true }); return; }
+    if (r.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); navigate(`/circuits/p/${p.panel_id}`, { replace: true, from: view }); return; }
     if (r.code === 'VALIDATION_ERROR') { showErrors(form, r.errors); return; }
     await handleWriteError(r);
   });
@@ -739,7 +739,7 @@ export async function renderCircuitForm(view, ctx) {
     const ok = await dialog({ title: bi('btn.archive'), body: `<p>${biName(c)}</p><p class="muted small">${bi('ci.archive_loads')}</p>`, actions: [{ label: bi('btn.cancel'), value: false }, { label: bi('btn.archive'), kind: 'danger', value: true }] });
     if (!ok) return;
     const r = await writeOnline('circuit.edit', { entity: 'CIRCUIT', circuit_id: c.circuit_id, archive: true }, { expected_version: c.record_version });
-    if (r.ok) { await afterCommit(); navigate('/circuits', { replace: true }); return; }
+    if (r.ok) { await afterCommit(); navigate('/circuits', { replace: true, from: view }); return; }
     await handleWriteError(r);
   });
   form.addEventListener('submit', async (ev) => {
@@ -757,12 +757,12 @@ export async function renderCircuitForm(view, ctx) {
     if (!p.panel_id) errs.push({ field: 'panel_id', key: 'field.required' });
     ['voltage', 'breaker_rating_a', 'cable_length_m'].forEach((k) => { if (Number.isNaN(p[k])) errs.push({ field: k, key: 'field.invalid' }); else if (p[k] === null) p[k] = ''; });
     if (errs.length) { showErrors(form, errs); return; }
-    if (c && sameAsRecord(p, c, ['entity', 'circuit_id'])) { toast(bi('form.no_change')); navigate(`/circuits/c/${c.circuit_id}`, { replace: true }); return; }
+    if (c && sameAsRecord(p, c, ['entity', 'circuit_id'])) { toast(bi('form.no_change')); navigate(`/circuits/c/${c.circuit_id}`, { replace: true, from: view }); return; }
     const btn = $('#fm-save', form);
     busy(btn, true);
     const r = await writeOnline('circuit.edit', p, { expected_version: c ? c.record_version : 0 });
     busy(btn, false);
-    if (r.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); navigate(`/circuits/c/${p.circuit_id}`, { replace: true }); return; }
+    if (r.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); navigate(`/circuits/c/${p.circuit_id}`, { replace: true, from: view }); return; }
     if (r.code === 'VALIDATION_ERROR') {
       if ((r.errors || []).some((e) => e.code === 'CIRCUIT_LOOP')) toast(bi('ci.loop_hint'), 'err');
       showErrors(form, r.errors);

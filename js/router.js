@@ -55,8 +55,12 @@ export function match(path) {
   return null;
 }
 
-/** Đi tới màn khác trong app */
-export function navigate(path, { replace = false } = {}) {
+/**
+ * Đi tới màn khác trong app. from: khung màn đang chờ máy chủ lưu — người dùng đã sang màn khác trong lúc chờ thì thôi, không kéo họ về
+ * (d4.62: máy chủ chậm 2–5 giây, sang màn khác gõ tiếp thì bị đưa về hồ sơ vừa lưu, mất chữ đang gõ).
+ */
+export function navigate(path, { replace = false, from = null } = {}) {
+  if (from && !from.isConnected) return;
   const target = '#' + path;
   if (location.hash === target) { fire(true); return; }
   if (replace) {

@@ -267,7 +267,10 @@ async function renderPane(pane, id, tab, ctx) {
   const hrs = $('#eq-hours', pane);
   if (hrs) hrs.addEventListener('click', async () => { const { hoursDialog } = await import('./maintenance.js'); if (await hoursDialog(eq.equipment_id)) repaint(); });
   const arch = $('#eq-arch', pane);
-  if (arch) arch.addEventListener('click', async () => { if (await archiveFlow(eq)) { invalidate(); retiredCache = null; if (eq.archived_at) repaint(); else navigate('/equipment', { replace: true }); } });
+  if (arch) arch.addEventListener('click', async () => {
+    const from = pane.closest('.view-page');
+    if (await archiveFlow(eq)) { invalidate(); retiredCache = null; if (eq.archived_at) repaint(); else navigate('/equipment', { replace: true, from }); }
+  });
   if (tab === 'specs') { tb.innerHTML = await specsTabHtml(eq); wireSpecs(tb, eq, repaint); }
   if (tab === 'parts') { tb.innerHTML = await partsTabHtml(eq); wirePartsTab(tb, eq, repaint); }
   if (tab === 'documents') { tb.innerHTML = await docsTabHtml('EQUIPMENT', eq); wireDocsTab(tb, 'EQUIPMENT', eq, repaint); }
@@ -501,6 +504,8 @@ function fieldLabel(form, k) {
 }
 
 async function handleConflict(r) {
+  // Đã sang màn khác trong lúc chờ lưu: biểu mẫu đang mở là của việc khác, không so và không mở lại nó
+  if (r.left) { await afterCommit().catch(() => {}); toast(`${bi('form.left_not_saved')}: ${esc(resMsg(r))}`, 'err'); return; }
   if (document.querySelector('.modal')) { await afterCommit().catch(() => {}); toast(bi('conflict.reopen'), 'err'); return; }
   const view = document.querySelector('.view-page:last-child');
   const form = view && view.querySelector('form');
@@ -656,7 +661,7 @@ export async function renderEquipmentForm(view, ctx) {
       });
       if (!payload.equipment_code) delete payload.equipment_code; // xóa trống = giữ mã đang có (tem đã in)
     }
-    if (!isNew && sameAsRecord(payload, rec, ['equipment_id'])) { await clearFormDraft(draftKey); toast(bi('form.no_change')); navigate(`/equipment/${rec.equipment_id}`, { replace: true }); return; }
+    if (!isNew && sameAsRecord(payload, rec, ['equipment_id'])) { await clearFormDraft(draftKey); toast(bi('form.no_change')); navigate(`/equipment/${rec.equipment_id}`, { replace: true, from: view }); return; }
     const btn = $('#fm-save', form);
     busy(btn, true);
     const r = await writeOnline(isNew ? 'equipment.create' : 'equipment.edit', payload, { expected_version: isNew ? 0 : rec.record_version });
@@ -665,7 +670,7 @@ export async function renderEquipmentForm(view, ctx) {
       await clearFormDraft(draftKey);
       await afterCommit();
       toast(bi('form.saved'), 'ok');
-      navigate(`/equipment/${payload.equipment_id}`, { replace: true });
+      navigate(`/equipment/${payload.equipment_id}`, { replace: true, from: view });
       return;
     }
     if (r.code === 'VALIDATION_ERROR') { showErrors(form, r.errors); return; }

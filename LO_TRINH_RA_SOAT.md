@@ -17,7 +17,7 @@ Rà lần lượt 7 phiên trong cùng một cuộc trò chuyện, xong phiên n
 | 4 | Kho vật tư, hợp đồng, kiểm định, lộ điện, nhắc hạn, Excel | Xong | d4.59 | 33 test mới, danh sách ở "Lỗi đã sửa" |
 | 5 | Báo cáo, hồ sơ tháng, bản in | Xong | d4.60 | 16 test mới, danh sách ở "Lỗi đã sửa" |
 | 6 | Đăng nhập, quyền, bảo mật | Xong | d4.61 | 22 test mới, danh sách ở "Lỗi đã sửa" |
-| 7 | Sao lưu, thử khôi phục, tốc độ, tổng kết | Chưa | | |
+| 7 | Sao lưu, thử khôi phục, tốc độ, tổng kết | Xong | d4.62 | 30 test mới, danh sách ở "Lỗi đã sửa" |
 
 ## Tệp của từng phiên
 1. **Lưu và đồng bộ** — máy chủ `00 01 02 03 04 05 08 09 12 13`; app `core sync app main router form media offline-files dict`, `pages/drafts`, `pages/docs`, `sw.js`, `index.html`, `config.js`.
@@ -130,6 +130,30 @@ App:
 - Chuyển máy sang "Máy dùng chung": PIN mở khóa ngoại tuyến cũ còn lại trên máy.
 - Đổi người trong cùng một trang: người sau thấy lô Excel đang xem trước, tệp vừa tạo của người trước.
 
+### Phiên 7 — d4.62 (test: `tests/server/audit7.test.mjs`, `tests/ui/audit7.test.mjs`)
+Máy chủ:
+- **Nặng nhất:** khôi phục từ bản tự sao lưu trước Xóa sạch rồi mở trang tiến độ thì dữ liệu vừa lấy lại bị xóa sạch lần nữa, không hỏi PIN. Nay đợt xóa, lô nhập, lưu trữ năm đang dở trong bản cũ được hủy khi khôi phục.
+- Khôi phục bản đó: ảnh vẫn riêng tư hoặc nằm trong thùng rác. Nay mở lại (nhiều ảnh thì làm dần).
+- Khôi phục: hai bản cùng số dòng thì ghi nhầm tên bản; bảng nhật ký kín đúng dòng cuối thì dừng giữa chừng.
+- Sao lưu ngay kẹt "đang chờ" khi đổi lịch hoặc trigger bị xóa; sao lưu lỗi ở bước cuối không ghi lại là lỗi; dọn bản cũ đưa vào thùng rác cả tệp đang dùng làm dữ liệu.
+- Phiên bản app tối thiểu bỏ qua phần `-dX.Y` nên đặt vào không có tác dụng; nhận cả số cao hơn máy chủ (tự khóa mọi máy).
+- Dọn nhật ký đăng nhập lỗi thì cả ngày không có email nhắc hạn.
+- Lưu trữ năm: mã "00123" thành 123, chữ bắt đầu bằng "=" thành công thức; hai lượt bấm gần nhau chạy hai lần.
+- Tốc độ: sinh phiếu bảo trì hỏi Sheets từng kế hoạch và đọc từng phiếu cũ trong lúc giữ khóa ghi (80 kế hoạch có phiếu cũ: gần 1 000 lượt gọi mỗi 3 giờ dù không có gì mới, tăng mãi theo thời gian; đủ lâu thì quá 6 phút và không sinh được phiếu). Nay khoảng 70 lượt cho cả việc nền dù bao nhiêu kế hoạch, sinh theo mẻ 30 phiếu.
+- Tốc độ: đọc các dòng của một hồ sơ (dòng Excel, kết quả từng bước, nhật ký của tôi) mỗi dòng một lượt gọi; sửa lịch cả nhóm 60 máy có phiếu cũ mất gần 2 000 lượt. Nay đọc và ghi theo khối.
+
+App:
+- Máy mở app lần đầu rồi để đó bỏ qua mọi bản mới, chạy lẫn lõi cũ với màn mới.
+- Bản mới tới đúng lúc đang gõ thì trang tự tải lại, mất chữ ở mẫu không giữ nháp (hợp đồng, tủ điện, hộp thoại).
+- Máy chủ báo "Cần cập nhật app" mà app đang mở không tự lấy bản mới, việc chờ gửi nằm lại.
+- Bấm Lưu rồi sang ngay màn khác gõ tiếp (máy chủ thường ghi 2–5 giây): lưu xong thì bị kéo về hồ sơ vừa lưu, mất chữ đang gõ; máy chủ từ chối thì không thấy báo gì, bị xung đột thì hộp so sánh lấy nhầm mẫu đang mở. Có ở mọi mẫu nhập.
+
+## Tổng kết 7 phiên (d4.55 → d4.62)
+- Đã sửa cả 7 phiên, mỗi lỗi có test dựng lại. Test máy chủ 268 → 367, giao diện 159 → 252.
+- Dạng dữ liệu gửi cho Checksheet và ISO không đổi; schema vẫn 1.5.9 (không phải chạy `migrateSchema`).
+- Chưa sửa (không làm sai dữ liệu): tài liệu tạm của một lượt in hồ sơ tháng bỏ dở chỉ được dọn khi in lần sau; tạo kế hoạch cho cả nhóm 100 máy vẫn mất chừng 15–25 giây (ước tính) vì cấp mã và tem QR cho từng máy.
+- Chưa thử được ở đây, cần xem trên máy thật sau khi cài: tốc độ thật của Google, iPhone thật, in PDF thật bằng Google Docs.
+
 ## Chờ anh quyết
 1. **Dùng lại thiết bị đã lưu trữ:** ảnh cũ vẫn ở chế độ riêng tư (chỉ tải xuống được, không hiện thẳng). Có muốn tự mở chia sẻ lại khi bấm Dùng lại không?
 2. **Lưu trữ thiết bị:** yêu cầu kiểm định của máy đó vẫn nhắc hạn cho tới khi mở yêu cầu và bấm ngừng. Có muốn app tự ngừng nhắc cùng lúc không?
@@ -141,4 +165,6 @@ App:
 - Phiên 6 đã kiểm và không thấy lỗi: 150 thao tác × 7 vai trò khi bật và khi tắt duyệt (không phiên, không quyền, hồ sơ của người khác đều bị từ chối, không dòng nào đổi);
   giá và tệp hợp đồng không lọt cho người không có quyền giá qua mọi cửa đọc, báo cáo, PDF, Excel, đồng bộ; phiên PIN tạm chỉ đổi PIN được; khóa, hạ cấp, cấp PIN mới, thu hồi phiên có hiệu lực ngay;
   chữ có mã HTML trên 78 màn (iPhone và web) chỉ hiện thành chữ; ảnh nền.
-- Phiên 7: so phiên bản app tối thiểu bỏ phần `-dX.Y`; Sao lưu ngay kẹt "đang chờ"; dọn bản sao lưu đang dùng làm dữ liệu.
+- Phiên 7 đã kiểm và không thấy lỗi: `setup`, `migrateSchema` chạy lại nhiều lần không đổi dữ liệu; khôi phục khi điện thoại đang mở app (việc chưa gửi nằm ở Nháp thế hệ dữ liệu cũ, không tự gửi);
+  máy chủ bị cắt ở từng lượt ghi rồi gửi lại (toàn bộ test máy chủ); giả lập 16 tháng sinh phiếu; dữ liệu 1 000 thiết bị, 5 000 phiếu; trang chủ, menu, màn phụ, gỡ điện nước.
+- Mã mới đọc nhiều dòng thì dùng `findAll_` / `readRowsAt_` (đọc theo khối), đừng gọi `findOne_` trong vòng lặp; việc nền chạy lâu phải nhả khóa ghi giữa các mẻ. Mẫu nhập mới: sau khi lưu chuyển màn bằng `navigate(…, { from: view })`.

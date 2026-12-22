@@ -374,7 +374,7 @@ export async function renderSubmitForm(view, ctx) {
       busy(btn, false);
       await clearFormDraft(draftKey);
       toast(bi('sync.local_saved'), 'ok');
-      navigate(`/inspections/${r.requirement_id}`, { replace: true });
+      navigate(`/inspections/${r.requirement_id}`, { replace: true, from: view });
       return;
     }
     if (!res.ok) {
@@ -394,7 +394,7 @@ export async function renderSubmitForm(view, ctx) {
     await afterCommit();
     // Tệp không gửi được phải còn trên màn, không để "Đã lưu máy chủ" đè mất (d4.59)
     if (bad.length) toast(bad.join('<br>'), 'err'); else toast(bi(queued ? 'doc.queued_offline' : 'form.saved'), 'ok');
-    navigate(`/inspections/${r.requirement_id}`, { replace: true });
+    navigate(`/inspections/${r.requirement_id}`, { replace: true, from: view });
   });
 }
 
@@ -444,12 +444,12 @@ export async function renderRequirementForm(view, ctx) {
     if (!payload.inspection_type_id) errs.push({ field: 'inspection_type_id', key: 'field.required' });
     if (!payload.equipment_id && !payload.location_id) errs.push({ field: loc ? 'location_id' : 'equipment_id', key: 'field.required' });
     if (errs.length) { showErrors(form, errs); return; }
-    if (!isNew && sameAsRecord(payload, rec, ['requirement_id'])) { toast(bi('form.no_change')); navigate(`/inspections/${rec.requirement_id}`, { replace: true }); return; }
+    if (!isNew && sameAsRecord(payload, rec, ['requirement_id'])) { toast(bi('form.no_change')); navigate(`/inspections/${rec.requirement_id}`, { replace: true, from: view }); return; }
     const btn = $('#fm-save', form);
     busy(btn, true);
     const res = await writeOnline('inspection.requirement.edit', payload, { expected_version: isNew ? 0 : rec.record_version });
     busy(btn, false);
-    if (res.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); navigate(`/inspections/${payload.requirement_id}`, { replace: true }); return; }
+    if (res.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); navigate(`/inspections/${payload.requirement_id}`, { replace: true, from: view }); return; }
     if (res.code === 'VALIDATION_ERROR') { showErrors(form, res.errors); return; }
     await handleWriteError(res);
   });

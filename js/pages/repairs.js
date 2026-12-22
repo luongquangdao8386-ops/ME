@@ -222,7 +222,7 @@ export async function renderReportForm(view, ctx) {
     if (editId) {
       const p = { repair_id: editId, ...sym, severity: v.severity, stopped_at: stopIso };
       if (v.equipment_id !== rec.equipment_id) p.equipment_id = v.equipment_id;
-      if (sameAsRecord(p, rec, ['repair_id'])) { await clearFormDraft(draftKey); toast(bi('form.no_change')); navigate(`/repairs/${editId}`, { replace: true }); return; }
+      if (sameAsRecord(p, rec, ['repair_id'])) { await clearFormDraft(draftKey); toast(bi('form.no_change')); navigate(`/repairs/${editId}`, { replace: true, from: view }); return; }
       busy(btn, true);
       const res = await writeOrQueue('repair.editReport', p, { local: rec._local || await hasPending(editId), entity_type: 'REPAIR', entity_id: editId, expected_version: Number(rec.record_version || 0), chain: true, merge: (a, b) => ({ ...a, ...b }) });
       busy(btn, false);
@@ -230,7 +230,7 @@ export async function renderReportForm(view, ctx) {
         await clearFormDraft(draftKey);
         if (res.ok) await afterCommit();
         toast(bi(res.queued ? 'sync.local_saved' : 'form.saved'), 'ok');
-        navigate(`/repairs/${editId}`, { replace: true });
+        navigate(`/repairs/${editId}`, { replace: true, from: view });
         return;
       }
       if (res.code === 'VALIDATION_ERROR') { showErrors(form, res.errors); return; }
@@ -251,7 +251,7 @@ export async function renderReportForm(view, ctx) {
       busy(btn, false);
       await clearFormDraft(draftKey);
       toast(bi('rp.saved_offline'), 'ok');
-      navigate(`/repairs/${p.repair_id}`, { replace: true });
+      navigate(`/repairs/${p.repair_id}`, { replace: true, from: view });
       return;
     }
     if (!res.ok) { busy(btn, false); if (res.code === 'VALIDATION_ERROR') { showErrors(form, res.errors); return; } await handleWriteError(res); return; }
@@ -271,7 +271,7 @@ export async function renderReportForm(view, ctx) {
     busy(btn, false);
     await afterCommit();
     toast(failed ? bi('rp.photos_failed', { N: failed }) : bi('rp.sent', { C: (res.data && res.data.display_code) || '' }), failed ? 'err' : 'ok');
-    navigate(`/repairs/${p.repair_id}`, { replace: true });
+    navigate(`/repairs/${p.repair_id}`, { replace: true, from: view });
   });
 }
 

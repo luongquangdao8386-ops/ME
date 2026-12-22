@@ -242,7 +242,7 @@ export async function renderContract(view, ctx) {
     if (reason === null) return;
     if (!reason) { toast(bi('field.reason_required'), 'err'); return; }
     const res = await writeOnline('contract.archive', { contract_id: c.contract_id, reason }, { expected_version: c.record_version });
-    if (res.ok) { await afterCommit(); navigate('/contracts', { replace: true }); } else await handleWriteError(res);
+    if (res.ok) { await afterCommit(); navigate('/contracts', { replace: true, from: view }); } else await handleWriteError(res);
   });
   on('co-rec-new', async () => { if (await serviceDialog(c, null, ces, eqs, showCost)) repaint(); });
   $$('[data-rec]', view).forEach((b) => b.addEventListener('click', async () => { const s = svcs.find((x) => x.service_id === b.dataset.rec); if (await serviceDialog(c, s, ces, eqs, showCost)) repaint(); }));
@@ -446,12 +446,12 @@ export async function renderContractForm(view, ctx) {
     p.contract_id = renew || isNew ? uuid() : base.contract_id;
     if (renew) p.previous_contract_id = base.contract_id;
     if (!isNew && !renew && !termsEditable) ['start_date', 'end_date', 'renewal_notice_date', 'value'].forEach((f) => delete p[f]);
-    if (!isNew && !renew && sameAsRecord(p, base, ['contract_id'])) { toast(bi('form.no_change')); navigate(`/contracts/${base.contract_id}`, { replace: true }); return; }
+    if (!isNew && !renew && sameAsRecord(p, base, ['contract_id'])) { toast(bi('form.no_change')); navigate(`/contracts/${base.contract_id}`, { replace: true, from: view }); return; }
     const btn = $('#fm-save', form);
     busy(btn, true);
     const res = await writeOnline(action, p, { expected_version: isNew || renew ? 0 : base.record_version });
     busy(btn, false);
-    if (res.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); navigate(`/contracts/${p.contract_id}`, { replace: true }); return; }
+    if (res.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); navigate(`/contracts/${p.contract_id}`, { replace: true, from: view }); return; }
     if (res.code === 'VALIDATION_ERROR') { showErrors(form, res.errors); return; }
     await handleWriteError(res);
   });

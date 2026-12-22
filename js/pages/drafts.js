@@ -148,7 +148,7 @@ export async function renderConflict(view, { shell, params }) {
     const ok = await dialog({ title: bi('btn.use_server'), body: `<p>${bi('conflict.use_server_confirm')}</p>`, actions: [{ label: bi('btn.cancel'), value: false }, { label: bi('btn.use_server'), kind: 'primary', value: true }] });
     if (!ok) return;
     await deleteQueued(op.operation_id);
-    navigate('/account/drafts', { replace: true });
+    navigate('/account/drafts', { replace: true, from: view });
   });
   $('#cf-edit', view).addEventListener('click', async () => {
     // Phiếu Đợt 2 (sửa nối tiếp, chỉ gửi trường đã đổi): gửi lại thay đổi của tôi trên phiên bản máy chủ hiện tại
@@ -157,7 +157,7 @@ export async function renderConflict(view, { shell, params }) {
       toast(bi('conflict.rebased'), 'ok');
       await syncNow({ quiet: true });
       const target = op.entity_type === 'WORK_ORDER' || op.entity_type === 'REPAIR' ? entityPath(op.entity_type, op.entity_id) : '/account/drafts';
-      navigate(target || '/account/drafts', { replace: true });
+      navigate(target || '/account/drafts', { replace: true, from: view });
       return;
     }
     // Thao tác tạo mới: mở hồ sơ để nhập lại như thao tác mới

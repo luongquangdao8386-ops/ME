@@ -248,7 +248,7 @@ export async function renderPlanGroupForm(view, ctx) {
     await afterCommit();
     const gens = (res.data && res.data.generated_work_orders) || [];
     toast(bi('pg.created', { N: pk.length }) + (gens.length ? ' · ' + bi('pg.wo_generated', { N: gens.length }) : ''), 'ok');
-    navigate(`/maintenance/plans/group/${p.plan_group_id}`, { replace: true });
+    navigate(`/maintenance/plans/group/${p.plan_group_id}`, { replace: true, from: view });
   });
 }
 

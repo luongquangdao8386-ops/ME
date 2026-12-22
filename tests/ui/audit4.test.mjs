@@ -58,6 +58,7 @@ test('E1 form hợp đồng: đơn giá gõ "1.200.000" hay chữ → báo ngay,
   await page.fill(inp, '1200000');
   await page.click('#fm-save');
   await until(() => price() === 1200000, 'lưu đơn giá mới');
+  await until(() => page.url().endsWith(`#/contracts/${id}`), 'về trang hợp đồng');
   await go(page, `#/contracts/${id}/edit`, inp);
   await page.fill(inp, '');
   await page.click('#fm-save');

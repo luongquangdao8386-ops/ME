@@ -355,7 +355,7 @@ export async function renderEquipmentBulk(view, ctx) {
       await clearFormDraft(DRAFT);
       await afterCommit();
       toast(bi('bk.saved', { N: total }), 'ok');
-      navigate('/equipment', { replace: true });
+      navigate('/equipment', { replace: true, from: view });
       return;
     }
     if (r.code === 'VALIDATION_ERROR') {

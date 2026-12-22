@@ -348,6 +348,7 @@ async function previewInto(view, def, filters) {
 }
 
 async function saveReport(ev, def, filters) {
+  const view = evBtn(ev).closest('.view-page');
   busy(evBtn(ev), true);
   const p = { report_run_id: uuid(), code: def.code, filters: { ...filters } };
   const r = await writeOnline('report.save', p);
@@ -355,7 +356,7 @@ async function saveReport(ev, def, filters) {
   if (!r.ok) { await handleWriteError(r); return; }
   await afterCommit();
   toast(bi('rpt.saved_toast', { C: (r.data && r.data.display_code) || '' }), 'ok');
-  navigate('/reports/saved/' + p.report_run_id); // mã trong p: bấm lại sau mất phản hồi thì là bản đã lưu lần trước
+  navigate('/reports/saved/' + p.report_run_id, { from: view }); // mã trong p: bấm lại sau mất phản hồi thì là bản đã lưu lần trước
 }
 
 /* ======================= RE-02 Báo cáo theo bộ lọc ======================= */
@@ -596,7 +597,7 @@ export async function renderTemplateForm(view, ctx) {
       busy(evBtn(ev), true);
       const r = await writeOnline('report.definition.edit', p, { expected_version: d0 ? d0.record_version : 0 });
       busy(evBtn(ev), false);
-      if (r.ok) { await afterCommit(); toast(bi('rpt.template_saved'), 'ok'); navigate('/reports/templates', { replace: true }); return; }
+      if (r.ok) { await afterCommit(); toast(bi('rpt.template_saved'), 'ok'); navigate('/reports/templates', { replace: true, from: view }); return; }
       if (r.code === 'VALIDATION_ERROR') { showErrors(form, r.errors); return; }
       await handleWriteError(r);
     });
