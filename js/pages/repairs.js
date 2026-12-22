@@ -6,7 +6,7 @@ import { isWide } from '../shell.js';
 import { recs, byId, mapOf, can, approvalOff } from '../data.js';
 import { navigate, back } from '../router.js';
 import { afterCommit, syncNow } from '../app.js';
-import { sameAsRecord, selectInput, wireForm, showErrors, writeOnline, writeOrQueue, writeWithPin, oneLang, busy, evBtn, loadFormDraft, saveFormDraft, clearFormDraft } from '../form.js';
+import { sameAsRecord, selectInput, wireForm, showErrors, writeOnline, writeOrQueue, writeWithPin, oneLang, oneLangEdit, busy, evBtn, loadFormDraft, saveFormDraft, clearFormDraft } from '../form.js';
 import { processPhoto, uploadDoc, queueLostUpload } from '../media.js';
 import { handleWriteError } from './equipment.js';
 import { excelLink } from '../excel-link.js';
@@ -15,7 +15,7 @@ import { docsTabHtml, wireDocsTab } from './docs.js';
 import { workMatHtml, wireWorkMat, workMatData, localUsageIds } from './workmat.js';
 import { replaceDialog } from './partreplace.js';
 import {
-  myQueue, overlayRepair, localCreations, repairSubmitIssues, statusBadge, prioBadges, eqText, uid, level, PRIORITIES, SEVERITIES,
+  myQueue, overlayRepair, localCreations, withLocal, repairSubmitIssues, statusBadge, prioBadges, eqText, uid, level, PRIORITIES, SEVERITIES,
   queueWork, hasPending, mergeExecPayload, workerPick, pickCached, REPAIR_OPEN, nextStepHtml, wireNextStep, issueListHtml, wireIssueList, repairSelfPeople, pendingForMe
 } from '../work.js';
 import { eqCompare } from '../eqsort.js';
@@ -40,7 +40,7 @@ function downtimeText(r) {
 /** Phiếu sửa: bản máy chủ hoặc phiếu báo trên máy chưa gửi, đã áp các mục chờ gửi của tôi */
 async function repairsAll(ops) {
   const local = localCreations(ops).reps;
-  return [...(await recs('REPAIR')), ...local].map((r) => overlayRepair(r, [], ops).repair);
+  return withLocal(await recs('REPAIR'), local, 'repair_id').map((r) => overlayRepair(r, [], ops).repair);
 }
 
 /* ======================= RP-01 / WEB-RP-01 ======================= */
@@ -150,7 +150,7 @@ export async function renderReportForm(view, ctx) {
   const preEq = v0.equipment_id && eqs.find((e) => e.equipment_id === v0.equipment_id);
   view.innerHTML = `<form class="card form-card" novalidate>
     <div class="form-grid">
-      ${selectInput('equipment_id', 'module.equipment', eqs.map((e) => [e.equipment_id, esc(eqText(e))]), v0.equipment_id, { required: true })}
+      ${selectInput('equipment_id', 'module.equipment', eqs.map((e) => [e.equipment_id, esc(eqText(e))]), v0.equipment_id, { required: true, keep: editId ? '' : null })}
       <div class="fld" data-field="symptom"><label for="f-symptom">${bi('rp.symptom')} <span class="req">*</span></label>
         <textarea class="inp" id="f-symptom" rows="3" maxlength="1000" placeholder="${esc(biText('rp.symptom_hint'))}">${esc(v0.symptom)}</textarea>
         <div class="hint">${bi('field.one_lang')}</div><div class="ferr" role="alert"></div></div>
@@ -217,7 +217,7 @@ export async function renderReportForm(view, ctx) {
     if (v.stopped && stopIso && Date.parse(stopIso) > Date.now() + 5 * 60000) errs.push({ field: 'stopped_at', key: 'mt.issue.time_order' });
     if (errs.length) { showErrors(form, errs); return; }
     const btn = $('#fm-save', form);
-    const sym = oneLang('symptom', v.symptom);
+    const sym = editId ? oneLangEdit('symptom', v.symptom, rec) : oneLang('symptom', v.symptom);
     if (editId) {
       const p = { repair_id: editId, ...sym, severity: v.severity, stopped_at: stopIso };
       if (v.equipment_id !== rec.equipment_id) p.equipment_id = v.equipment_id;
@@ -554,12 +554,12 @@ export async function renderRepair(view, ctx) {
     const btn = ev.currentTarget;
     busy(btn, true);
     // Lưu thay đổi còn trên form trước; ghi trực tuyến xong thì gửi nghiệm thu theo phiên bản mới (không thì xung đột phiên bản)
-    let ver = base.record_version;
+    let ver = base.record_version, savedFirst = false;
     if (dirty) {
       const r1 = await sendProcess(processPayload());
       if (!r1.ok) { busy(btn, false); await afterWrite(r1); return; }
       await clearFormDraft(draftKey);
-      if (!r1.queued && r1.record_version) ver = r1.record_version;
+      if (!r1.queued && r1.record_version) { ver = r1.record_version; savedFirst = true; }
     }
     const fresh = await myQueue();
     const expect = {
@@ -569,6 +569,8 @@ export async function renderRepair(view, ctx) {
     const payload = { repair_id: r.repair_id, expect };
     const res = await writeOrQueue('repair.submit', payload, { local: r._local || await hasPending(r.repair_id), entity_type: 'REPAIR', entity_id: r.repair_id, expected_version: Number(ver || 0), chain: true });
     busy(btn, false);
+    // Đã lưu mà gửi bị từ chối: lấy bản vừa lưu về rồi mới báo lỗi (không thì bấm lại gửi theo phiên bản cũ → báo xung đột)
+    if (!res.ok && savedFirst) { await afterCommit(); await repaint(); }
     await afterWrite(res, res.ok && res.data && res.data.status === 'COMPLETED' ? 'mt.completed_toast' : null);
   });
   on('rp-finish', async (ev) => {
@@ -633,7 +635,9 @@ async function askReason(titleKey) {
 /** Thêm/sửa việc con: nội dung (một thứ tiếng), người làm, kết quả */
 async function taskDialog(t, users) {
   const me = uid();
-  const opts = users.length ? users : [{ user_id: me, employee_code: '', display_name: biText('rp.me') }];
+  const opts = users.length ? users.slice() : [{ user_id: me, employee_code: '', display_name: biText('rp.me') }];
+  // Người đang được giao không có trong danh sách (mất mạng, đã ngừng làm): giữ trong ô chọn, không thì bấm Lưu là mất người làm (d4.58)
+  if (t && t.assignee_user_id && !opts.some((x) => x.user_id === t.assignee_user_id)) opts.push({ user_id: t.assignee_user_id, employee_code: '', display_name: t.assignee_name || biText('field.current_value') });
   const wrap = h(`<div class="modal" role="dialog" aria-modal="true"><div class="modal-card form-card">
     <h2>${bi(t ? 'rp.task_edit' : 'rp.task_add')}</h2>
     <label for="tk-task">${bi('rp.task')} <span class="req">*</span></label><input id="tk-task" class="inp" type="text" maxlength="300" value="${esc(t ? (t.task_vi || t.task_zh || '') : '')}">
@@ -650,9 +654,9 @@ async function taskDialog(t, users) {
     $('[data-x="save"]', wrap).addEventListener('click', () => {
       const task = $('#tk-task', wrap).value.trim();
       if (!task) { $('.form-err', wrap).textContent = biText('field.required'); return; }
-      const out = { ...oneLang('task', task), assignee_user_id: $('#tk-who', wrap).value };
+      const out = { ...oneLangEdit('task', task, t), assignee_user_id: $('#tk-who', wrap).value };
       const res = $('#tk-res', wrap).value.trim();
-      Object.assign(out, res ? oneLang('result', res) : { result_vi: '', result_zh: '' });
+      Object.assign(out, oneLangEdit('result', res, t));
       const who = opts.find((x) => x.user_id === out.assignee_user_id);
       if (who) out.assignee_name = who.display_name;
       wrap.remove(); resolve(out);

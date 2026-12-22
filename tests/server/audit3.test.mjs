@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { freshServer, ownerClient, addUser, uuid, OWNER_PIN } from '../helpers.mjs';
+import { yearModel } from '../../js/mtyear-model.js';
 
 const ok = (r) => { assert.equal(r.ok, true, JSON.stringify(r).slice(0, 600)); return r; };
 const T = (s) => s + ':00+07:00';
@@ -215,4 +216,20 @@ test('B6 phiếu sửa: việc con của người đã ngừng làm vẫn sửa 
   assert.equal(rec(env, 'RepairTasks', 'repair_task_id', t1).status, 'DONE');
   // Người/mã đã ngừng không chọn mới được
   assert.equal(c.write('repair.process', { repair_id: rp, tasks: [{ repair_task_id: uuid(), task_vi: 'Việc khác', assignee_user_id: kt }] }, { expected_version: r.record_version }).ok, false);
+});
+
+/* ---------------- B7: Kế hoạch năm, việc theo giờ chạy ---------------- */
+
+test('B7 phiếu theo giờ chạy mở từ cuối năm trước chưa làm: ước tính đầu năm nay không thêm một lần nữa cho đúng kỳ đó', () => {
+  const at = (d, h, x = {}) => ({ equipment_id: 'E1', measured_at: d + 'T08:00:00+07:00', cumulative_hours: h, ...x });
+  const inp = {
+    year: 2027, today: '2027-01-05', equipment: [{ equipment_id: 'E1', equipment_code: 'TB-1' }],
+    plans: [{ plan_id: 'P1', equipment_id: 'E1', interval_type: 'OPERATING_HOURS', interval_value: 720, operating_hours_target: 5000, active: true }],
+    readings: [at('2026-11-20', 4300), at('2026-12-20', 5020)], workOrders: []
+  };
+  const est = (m) => m.groups[0].rows[0].months.flat().map((x) => x.date);
+  const none = est(yearModel(inp));
+  const withOpen = est(yearModel({ ...inp, workOrders: [{ work_order_id: 'W1', plan_id: 'P1', equipment_id: 'E1', due_date: '2026-12-20', status: 'ASSIGNED' }] }));
+  assert.equal(none[0], '2027-01-05', 'chưa có phiếu: tới hạn ngay');
+  assert.equal(withOpen[0], '2027-02-04', 'đã có phiếu đang mở: lần kế sau một chu kỳ');
 });

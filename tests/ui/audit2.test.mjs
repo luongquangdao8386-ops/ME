@@ -292,6 +292,23 @@ test('B8b thêm nhiều thiết bị có mã nhập tay: mất phản hồi rồ
   assert.deepEqual(env.rows('Equipment').map((e) => [e.equipment_code, e.serial]), [['NK-01', 'S1']]);
 }, { ...WEB, fast: true, fault: (req) => (st8.off ? null : req.action === 'equipment.createMany' ? 'EXEC_THEN_AS_GET' : req.action === 'sync.getOperationStatus' ? 'AS_GET' : null) }));
 
+test('B8c thêm nhiều thiết bị: mất phản hồi, sửa mã một dòng thành mã đã có rồi Lưu lại → báo lỗi đúng dòng đó', openWith(async ({ env, page }) => {
+  await go(page, '#/equipment/bulk', '#bk-save');
+  await bulkFill(page, 0, 'name_vi', 'Bơm 1');
+  await bulkFill(page, 1, 'name_vi', 'Bơm 2');
+  st8.off = false;
+  await page.click('#bk-save');
+  await page.waitForFunction(() => !document.querySelector('#bk-save.busy'), null, { timeout: 30000 });
+  st8.off = true;
+  await page.waitForTimeout(300);
+  await page.evaluate(() => document.querySelectorAll('.modal').forEach((m) => m.remove()));
+  await bulkFill(page, 1, 'equipment_code', env.rows('Equipment').find((e) => e.name_vi === 'Bơm 1').equipment_code);
+  await page.click('#bk-save');
+  await page.waitForFunction(() => { const t = document.querySelector('#toast'); return t.classList.contains('err') && t.classList.contains('show'); }, null, { timeout: 20000 });
+  await page.waitForFunction(() => document.querySelector('#bk-save') && !document.querySelector('#bk-save.busy'), null, { timeout: 5000 });
+  assert.equal(await page.evaluate(() => { const f = (i) => { let n = document.querySelector(`[data-r="${i}"][data-k="equipment_code"]`); n = n.closest('tr') || n.closest('[data-row]') || n.parentElement; return !!n.querySelector('.err, .bad, .ferr:not(:empty)') || n.classList.contains('bad'); }; return `${f(0)},${f(1)}`; }), 'false,true');
+}, { ...WEB, fast: true, fault: (req) => (st8.off ? null : req.action === 'equipment.createMany' ? 'EXEC_THEN_AS_GET' : req.action === 'sync.getOperationStatus' ? 'AS_GET' : null) }));
+
 test('B10 mở thẳng địa chỉ sửa của thiết bị đã lưu trữ: về trang hồ sơ (có nút Dùng lại), không mở biểu mẫu', openWith(async ({ page, eq }) => {
   await go(page, `#/equipment/${eq}/edit`);
   await page.waitForFunction((id) => location.hash === `#/equipment/${id}`, eq, { timeout: 10000 });

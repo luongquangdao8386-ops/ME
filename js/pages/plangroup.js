@@ -6,7 +6,7 @@ import { ICON, toast, dialog, $, $$ } from '../ui.js';
 import { recs, can, today, addDays } from '../data.js';
 import { navigate, back } from '../router.js';
 import { afterCommit } from '../app.js';
-import { selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, assistedFields, busy } from '../form.js';
+import { selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, assistedFields, busy, parseNumberInput } from '../form.js';
 import { handleWriteError } from './equipment.js';
 import { checklistMap } from './maintenance.js';
 import { workerPick, eqText, PRIORITIES } from '../work.js';
@@ -111,8 +111,10 @@ function targetsOf(root, pk, hoursMap) {
   for (const e of pk) {
     if (hoursMap.get(e.equipment_id)) continue;
     const inp = $(`[data-target="${CSS.escape(e.equipment_id)}"]`, root);
-    const v = inp ? Number(String(inp.value).replace(/[\s.,]/g, '')) : NaN;
-    if (!inp || !inp.value.trim() || !(v >= 0)) missing = true; else out.set(e.equipment_id, v);
+    // "1.250" / "12 500" là phân cách nghìn; còn lại đọc như mọi ô số (1250,5 = một nghìn hai trăm năm mươi phẩy năm)
+    const raw = inp ? inp.value.trim() : '';
+    const n = /^\d{1,3}([\s.,]\d{3})+$/.test(raw) ? { value: Number(raw.replace(/[\s.,]/g, '')) } : parseNumberInput(raw);
+    if (n.error || n.value === null) missing = true; else out.set(e.equipment_id, n.value);
   }
   return { targets: out, missing };
 }

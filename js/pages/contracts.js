@@ -8,7 +8,7 @@ import { afterCommit } from '../app.js';
 import { queueItems } from '../sync.js';
 import { hasPending } from '../work.js';
 import { pickable, sameAsRecord,
-  textInput, selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeOrQueue, writeWithPin, oneLang, busy, evBtn, fieldWrap, assistedFields, retranslateButton, wireRetranslate
+  textInput, selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeOrQueue, writeWithPin, oneLang, oneLangEdit, busy, evBtn, fieldWrap, assistedFields, retranslateButton, wireRetranslate
 } from '../form.js';
 import { docsTabHtml, wireDocsTab } from './docs.js';
 import { handleWriteError } from './equipment.js';
@@ -306,8 +306,8 @@ async function serviceDialog(c, s, ces, eqs, showCost) {
       const cost = showCost ? readField(wrap, 'cost') : undefined;
       if (Number.isNaN(cost)) errs.push({ field: 'cost', key: 'field.invalid' });
       if (errs.length) { showErrors(wrap, errs); return; }
-      const p = { service_id: s ? s.service_id : uuid(), performed_at: performed, ...oneLang('result', result), vendor_contact: readField(wrap, 'vendor_contact') };
-      if (s) { if (s.result_vi && !p.result_vi) p.result_vi = ''; if (s.result_zh && !p.result_zh) p.result_zh = ''; } else { p.contract_id = c.contract_id; p.contract_equipment_id = readField(wrap, 'contract_equipment_id') || ''; }
+      const p = { service_id: s ? s.service_id : uuid(), performed_at: performed, ...(s ? oneLangEdit('result', result, s) : oneLang('result', result)), vendor_contact: readField(wrap, 'vendor_contact') };
+      if (s) { if (p.result_vi && s.result_zh) p.result_zh = ''; } else { p.contract_id = c.contract_id; p.contract_equipment_id = readField(wrap, 'contract_equipment_id') || ''; }
       if (showCost && cost !== null) p.cost = cost;
       // contract.service.record vào hàng chờ khi mất mạng (4.7); ghi lại lần nữa khi chưa gửi thì thay lần trước (d4.56: trước đây tự xung đột)
       busy(evBtn(ev), true);

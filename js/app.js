@@ -341,13 +341,13 @@ window.addEventListener('resize', () => {
 function refreshIfAccount() { if (app.shell && currentPath().startsWith('/account')) refresh(); }
 
 // Màn xem (danh sách, chi tiết phiếu) có nhãn "Đã lưu trên máy": tự gửi nháp xong thì vẽ lại theo bản máy chủ.
-// Không vẽ lại màn nhập (…/new, …/edit, Excel), khi đang mở hộp thoại hoặc đang gõ trong ô nhập (mất chữ chưa lưu).
+// Không vẽ lại màn nhập (…/new, …/bulk, …/plans/group, …/edit, Excel), khi đang mở hộp thoại hoặc đang gõ trong ô nhập (mất chữ chưa lưu).
 const VIEW_PAGE = /^\/(work|maintenance|repairs|materials|circuits|maintenance\/(wo|plans)\/[^/]+|repairs\/[^/]+|equipment\/[^/]+|contracts\/[^/]+|inspections\/[^/]+)?$/;
 function refreshAfterSend(r) {
   if (!app.shell) return;
   const path = currentPath();
   if (path.startsWith('/account')) { refresh(); return; }
-  if (!r || !r.committed || !VIEW_PAGE.test(path) || /\/(new|bulk)$/.test(path) || document.querySelector('.modal')) return;
+  if (!r || !r.committed || !VIEW_PAGE.test(path) || /\/(new|bulk|group)$/.test(path) || document.querySelector('.modal')) return;
   const a = document.activeElement;
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('.view')) return;
   refresh();

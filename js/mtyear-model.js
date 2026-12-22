@@ -199,7 +199,7 @@ export function yearModel(inp) {
       const rate = hoursRate(readsByEq.get(p.equipment_id));
       row.rate = rate;
       if (p.active !== false) {
-        const open = wos.some((w) => WO_OPEN_ST[w.status]);
+        const open = (wosByPlan.get(p.plan_id) || []).some((w) => WO_OPEN_ST[w.status]); // kể cả phiếu mở từ năm trước
         for (const d of hoursDates(p, rate, from, to, today, open)) put(row, { date: d, st: 'planned', est: true });
       }
     }

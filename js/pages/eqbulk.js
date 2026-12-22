@@ -346,7 +346,7 @@ export async function renderEquipmentBulk(view, ctx) {
       const rest = items.filter((_, j) => !made.has(j)), restMap = map.filter((_, j) => !made.has(j));
       items.splice(0, items.length, ...rest); map.splice(0, map.length, ...restMap);
       r = rest.length ? await writeOnline('equipment.createMany', { items }, { expected_version: 0 }) : { ok: true };
-      if (r.ok) r = await editSaved(old, oldMap);
+      if (r.ok) r = await editSaved(old, oldMap, map);
     }
     busy(btn, false);
     if (r.ok) {
@@ -374,8 +374,8 @@ export async function renderEquipmentBulk(view, ctx) {
     await handleWriteError(r);
   }
 
-  /** Các dòng máy chủ đã có từ lần lưu mất phản hồi: gửi phần khác với hồ sơ đang có */
-  async function editSaved(old, oldMap) {
+  /** Các dòng máy chủ đã có từ lần lưu mất phản hồi: gửi phần khác với hồ sơ đang có. Dòng bị từ chối → map chỉ còn dòng đó để báo lỗi đúng chỗ */
+  async function editSaved(old, oldMap, map) {
     await afterCommit();
     for (let j = 0; j < old.length; j++) {
       const it = old[j], rec = await findEquipment(it.equipment_id);

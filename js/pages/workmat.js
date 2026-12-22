@@ -4,7 +4,7 @@ import { bi, biText, esc, fmtDate, fmtDateTime, fmtNumber, badge, nameText, uuid
 import { ICON, toast, dialog, h, $, $$ } from '../ui.js';
 import { recs, mapOf, can, costModules, adminSelf, approvalOff } from '../data.js';
 import { afterCommit } from '../app.js';
-import { writeOnline, writeOrQueue, writeWithPin, busy, evBtn, oneLang, parseNumberInput, wireForm, readField, showErrors, dateInput, textInput } from '../form.js';
+import { writeOnline, writeOrQueue, writeWithPin, busy, evBtn, oneLangEdit, fmtInput, parseNumberInput, wireForm, readField, showErrors, dateInput, textInput } from '../form.js';
 import { handleWriteError } from './equipment.js';
 import { myQueue, hasPending, uid, level, qtyText, WO_OPEN, REPAIR_OPEN } from '../work.js';
 import { isWide } from '../shell.js';
@@ -208,8 +208,9 @@ async function askReason(titleKey) {
 }
 
 /** Chọn vật tư: linh kiện đã gắn máy lên trước (5.2 MAT-03), lọc theo chữ; đơn vị cố định là base_unit */
-async function materialOptions(equipmentId) {
-  const mats = (await recs('MATERIAL')).filter((m) => m.active !== false);
+async function materialOptions(equipmentId, lines) {
+  const using = new Set(lines.map((l) => l.material_id)); // dòng đang sửa có vật tư đã ngừng dùng: vẫn hiện để sửa số lượng
+  const mats = (await recs('MATERIAL')).filter((m) => m.active !== false || using.has(m.material_id));
   const parts = new Set((await recs('EQUIPMENT_PART')).filter((p) => p.equipment_id === equipmentId && !p.removed_at).map((p) => p.material_id));
   const lab = (m) => `${m.material_code} · ${nameText(m)}${m.part_number ? ' · ' + m.part_number : ''} (${m.base_unit || ''})`;
   const sorted = mats.slice().sort((a, b) => String(a.material_code).localeCompare(String(b.material_code)));
@@ -261,8 +262,8 @@ function wireLines(wrap, opts, mode) {
   });
 }
 
-/** Đọc các dòng; trả {lines, errors} */
-function readLines(wrap, mode) {
+/** Đọc các dòng (recs: các dòng trước khi sửa); trả {lines, errors} */
+function readLines(wrap, mode, recs0) {
   const lines = [], errs = [];
   $$('.ml-row', wrap).forEach((row) => {
     const id = row.dataset.line;
@@ -281,7 +282,7 @@ function readLines(wrap, mode) {
     if (bad) { err.textContent = biText('mat.line_invalid'); errs.push(id); return; }
     const note = $('.ml-note', row).value.trim();
     const l = mode === 'req' ? { request_line_id: id, material_id: mat, requested_qty: vals.requested_qty } : { usage_line_id: id, material_id: mat, actual_used_qty: vals.actual_used_qty || 0, scrap_qty: vals.scrap_qty || 0 };
-    Object.assign(l, note ? oneLang('note', note) : (row.dataset.new ? {} : { note_vi: '', note_zh: '' }));
+    Object.assign(l, oneLangEdit('note', note, recs0.find((x) => (mode === 'req' ? x.request_line_id : x.usage_line_id) === id)));
     lines.push(l);
   });
   return { lines, errs };
@@ -289,8 +290,8 @@ function readLines(wrap, mode) {
 
 /** Đề nghị vật tư: tạo/sửa nháp (offline được) */
 async function requestDialog(kind, work, req, reqLines = []) {
-  const opts = await materialOptions(work.equipment_id);
   const lines = req ? reqLines : [{ request_line_id: uuid() }];
+  const opts = await materialOptions(work.equipment_id, lines);
   const wrap = h(`<div class="modal" role="dialog" aria-modal="true"><div class="modal-card form-card wide-card">
     <h2>${bi(req ? 'mat.req_edit' : 'mat.req_new')}</h2>
     <p class="muted small">${bi(approvalOff() ? 'mat.req_help_off' : 'mat.req_help')}</p>
@@ -306,7 +307,7 @@ async function requestDialog(kind, work, req, reqLines = []) {
   return new Promise((resolve) => {
     $('[data-x="cancel"]', wrap).addEventListener('click', () => { wrap.remove(); resolve(false); });
     $('[data-x="save"]', wrap).addEventListener('click', async (ev) => {
-      const { lines: ls, errs } = readLines(wrap, 'req');
+      const { lines: ls, errs } = readLines(wrap, 'req', lines);
       if (errs.length) return;
       if (!ls.some((l) => !l.remove) && !req) { $('.form-err', wrap).textContent = biText('mat.line_required'); return; }
       const needed = readField(wrap, 'needed_at');
@@ -314,7 +315,7 @@ async function requestDialog(kind, work, req, reqLines = []) {
       const note = readField(wrap, 'note');
       const p = { request_id: req ? req.request_id : uuid(), lines: ls, needed_at: needed || '' };
       if (!req) { p.work_type = WT[kind]; p.work_id = work[KEY[kind]]; }
-      Object.assign(p, note ? oneLang('note', note) : (req ? { note_vi: '', note_zh: '' } : {}));
+      Object.assign(p, oneLangEdit('note', note, req));
       const ev0 = req ? Number(req.record_version || 0) : 0;
       busy(evBtn(ev), true);
       const res = await writeOrQueue('matreq.create', p, { local: (req && req._local) || work._local || await hasPending(work[KEY[kind]]), entity_type: 'MATERIAL_REQUEST', entity_id: p.request_id, expected_version: ev0, parent_id: work[KEY[kind]], chain: true, merge: mergeReq });
@@ -366,8 +367,8 @@ async function approveDialog(req, reqLines) {
 
 /** Ghi thực dùng: một hoặc nhiều dòng (offline được); dòng đã có thì sửa */
 async function usageDialog(kind, work, line) {
-  const opts = await materialOptions(work.equipment_id);
   const lines = line ? [line] : [{ usage_line_id: uuid() }];
+  const opts = await materialOptions(work.equipment_id, lines);
   const wrap = h(`<div class="modal" role="dialog" aria-modal="true"><div class="modal-card form-card wide-card">
     <h2>${bi('mat.use_record')}</h2>
     <p class="muted small">${bi(approvalOff() ? 'mat.use_help_off' : 'mat.use_help')}</p>
@@ -380,7 +381,7 @@ async function usageDialog(kind, work, line) {
   return new Promise((resolve) => {
     $('[data-x="cancel"]', wrap).addEventListener('click', () => { wrap.remove(); resolve(false); });
     $('[data-x="save"]', wrap).addEventListener('click', async (ev) => {
-      const { lines: ls, errs } = readLines(wrap, 'use');
+      const { lines: ls, errs } = readLines(wrap, 'use', lines);
       if (errs.length) return;
       if (!ls.length) { wrap.remove(); resolve(false); return; }
       if (line && !line._local && line.record_version) ls.forEach((l) => { if (l.usage_line_id === line.usage_line_id) l.expected_version = line.record_version; });
@@ -403,16 +404,15 @@ async function costDialog(kind, work) {
   const mats = await mapOf('MATERIAL');
   const usage = data.usage.filter((u) => !u._local);
   const cur = work.cost_currency || 'VND';
-  const fmt = (v) => (v === '' || v === null || v === undefined ? '' : fmtNumber(v, 2));
   const wrap = h(`<div class="modal" role="dialog" aria-modal="true"><div class="modal-card form-card">
     <h2>${bi('mat.cost_ref')}</h2>
     <p class="muted small">${bi('mat.cost_help')}</p>
-    <label>${bi('mat.labor_cost')}<input class="inp num" data-c="labor_cost" inputmode="decimal" value="${esc(fmt(work.labor_cost))}"></label>
-    ${kind === 'WO' ? `<label>${bi('mat.other_cost')}<input class="inp num" data-c="other_cost" inputmode="decimal" value="${esc(fmt(work.other_cost))}"></label>`
-      : `<label>${bi('mat.outside_cost')}<input class="inp num" data-c="outside_cost" inputmode="decimal" value="${esc(fmt(work.outside_cost))}"></label>`}
+    <label>${bi('mat.labor_cost')}<input class="inp num" data-c="labor_cost" inputmode="decimal" value="${esc(fmtInput(work.labor_cost))}"></label>
+    ${kind === 'WO' ? `<label>${bi('mat.other_cost')}<input class="inp num" data-c="other_cost" inputmode="decimal" value="${esc(fmtInput(work.other_cost))}"></label>`
+      : `<label>${bi('mat.outside_cost')}<input class="inp num" data-c="outside_cost" inputmode="decimal" value="${esc(fmtInput(work.outside_cost))}"></label>`}
     <label>${bi('mat.currency')}<input class="inp" data-c="cost_currency" maxlength="3" value="${esc(cur)}" autocapitalize="characters"></label>
     ${usage.length ? `<h4>${bi('mat.unit_cost')}</h4><table class="tbl mini"><tbody>${usage.map((u) => { const m = mats.get(u.material_id) || {}; return `<tr><td><span class="code">${esc(m.material_code || '')}</span> ${esc(nameText(m))}</td>
-      <td class="num"><input class="inp num tiny-input" data-uc="${esc(u.usage_line_id)}" inputmode="decimal" value="${esc(fmt(u.manual_unit_cost))}"></td></tr>`; }).join('')}</tbody></table>` : ''}
+      <td class="num"><input class="inp num tiny-input" data-uc="${esc(u.usage_line_id)}" inputmode="decimal" value="${esc(fmtInput(u.manual_unit_cost))}"></td></tr>`; }).join('')}</tbody></table>` : ''}
     <p class="form-err err"></p>
     <div class="modal-actions"><button type="button" class="btn" data-x="cancel">${bi('btn.cancel')}</button><button type="button" class="btn primary" data-x="save">${bi('btn.save')}</button></div></div></div>`);
   document.body.appendChild(wrap);

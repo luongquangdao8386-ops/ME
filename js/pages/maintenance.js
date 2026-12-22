@@ -19,7 +19,7 @@ import { workMatHtml, wireWorkMat, workMatData, localUsageIds } from './workmat.
 import { replaceDialog } from './partreplace.js';
 import { yearTab, wireYearTab, setYear } from './mtyear.js';
 import {
-  myQueue, overlayWorkOrder, localCreations, woSubmitIssues, outOfRange, statusBadge, prioBadges, eqText, uid, level, PRIORITIES, SEVERITIES,
+  myQueue, overlayWorkOrder, localCreations, withLocal, woSubmitIssues, outOfRange, statusBadge, prioBadges, eqText, uid, level, PRIORITIES, SEVERITIES,
   hasPending, mergeExecPayload, workerPick, WO_OPEN, nextStepHtml, wireNextStep, issueListHtml, wireIssueList, woSelfPeople, pendingForMe
 } from '../work.js';
 import { eqCompare } from '../eqsort.js';
@@ -138,7 +138,7 @@ async function woTab(wide) {
   const ops = await myQueue();
   const eqs = await mapOf('EQUIPMENT');
   const locs = await mapOf('LOCATION');
-  const all = [...(await recs('WORK_ORDER')).map((w) => overlayWorkOrder(w, [], ops).wo), ...localCreations(ops).wos];
+  const all = withLocal((await recs('WORK_ORDER')).map((w) => overlayWorkOrder(w, [], ops).wo), localCreations(ops).wos, 'work_order_id');
   const ql = st.q.trim().toLowerCase();
   const base = all.filter((w) => {
     const e = eqs.get(w.equipment_id);
@@ -214,7 +214,7 @@ async function calendarTab() {
   const from = addDays(weekStart(t), st.week * 7), to = addDays(from, 6);
   const eqs = await mapOf('EQUIPMENT');
   const ops = await myQueue();
-  const wos = [...(await recs('WORK_ORDER')).map((w) => overlayWorkOrder(w, [], ops).wo), ...localCreations(ops).wos].filter((w) => w.status !== 'CANCELLED' && w.due_date >= from && w.due_date <= to);
+  const wos = withLocal((await recs('WORK_ORDER')).map((w) => overlayWorkOrder(w, [], ops).wo), localCreations(ops).wos, 'work_order_id').filter((w) => w.status !== 'CANCELLED' && w.due_date >= from && w.due_date <= to);
   // Hạn kế hoạch chưa có phiếu trong tuần (dự kiến)
   const planned = (await recs('MAINTENANCE_PLAN')).filter((p) => p.active !== false && p.next_due_date && p.next_due_date >= from && p.next_due_date <= to && !wos.some((w) => w.plan_id === p.plan_id && w.due_date === p.next_due_date));
   const days = Array.from({ length: 7 }, (_, i) => addDays(from, i));
@@ -366,7 +366,7 @@ export async function renderPlanForm(view, ctx) {
   const users = await workerPick();
   view.innerHTML = `<form class="card form-card" novalidate>
     <div class="form-grid">
-      ${isNew ? selectInput('equipment_id', 'module.equipment', eqs.map((e) => [e.equipment_id, esc(eqText(e))]), rec.equipment_id, { required: true }) : `<div class="fld"><label>${bi('module.equipment')}</label><div>${esc(eqText(eqs.find((e) => e.equipment_id === rec.equipment_id)))}</div></div>`}
+      ${isNew ? selectInput('equipment_id', 'module.equipment', eqs.map((e) => [e.equipment_id, esc(eqText(e))]), rec.equipment_id, { required: true }) : `<div class="fld"><label>${bi('module.equipment')}</label><div>${esc(eqText(eqs.find((e) => e.equipment_id === rec.equipment_id))) || bi('field.current_value')}</div></div>`}
       ${bilingualInputs('title', rec, { labelKey: 'mt.title', suggest: 'maintenance' })}
       ${selectInput('interval_type', 'mt.interval_type', planIntervals().concat(planIntervals().includes(rec.interval_type) ? [] : [rec.interval_type]).map((x) => [x, bi('mt.interval_type.' + x)]), rec.interval_type, { empty: null, required: true })}
       <div id="pf-iv">${numberInput('interval_value', 'mt.interval_value', rec.interval_value, { integer: true, required: true })}</div>
@@ -722,7 +722,7 @@ export async function renderWorkOrder(view, ctx) {
       ${kv('mt.checklist', w.checklist_revision ? `${bi('mt.revision')} ${esc(w.checklist_revision)}` : '')}
       ${w.overall_result ? kv('mt.overall_result', badge('overall_result.' + w.overall_result)) : ''}
       ${w.approved_at ? kv(off ? 'mt.completed_by' : 'mt.accepted', `${esc(w.approved_by_name || '')} · ${esc(fmtDateTime(w.approved_at))}`) : ''}
-      ${w.next_due_date ? kv('mt.next_due', esc(fmtDate(w.next_due_date))) : ''}
+      ${w.next_due_date && w.status === 'COMPLETED' ? kv('mt.next_due', esc(fmtDate(w.next_due_date))) : ''}
       ${w.repair_id ? kv('mt.repair_created', `<a href="#/repairs/${esc(w.repair_id)}">${bi('module.repairs')}</a>`) : ''}
       ${w.cancel_reason ? kv('mt.cancel_reason', esc(w.cancel_reason)) : ''}
     </div>
@@ -838,8 +838,26 @@ export async function renderWorkOrder(view, ctx) {
   const fieldMap = { 'f-start_at': 'start_at', 'f-end_at': 'end_at', 'f-downtime_start_at': 'downtime_start_at', 'f-downtime_end_at': 'downtime_end_at' };
   for (const [id, k] of Object.entries(fieldMap)) { const el = $('#' + id, view); if (el) el.addEventListener('change', async () => { await setField(k, fromLocalInput(el.value)); afterEdit(el); }); }
   const dn = $('#f-downtime_note', view); if (dn) dn.addEventListener('change', async () => { await setField('downtime_note', dn.value.trim()); afterEdit(dn); });
-  const lm = $('#f-labor_minutes', view); if (lm) lm.addEventListener('change', async () => { const n = parseNumberInput(lm.value, { integer: true }); if (!n.error) { await setField('labor_minutes', n.value === null ? '' : n.value); afterEdit(lm); } });
-  const oh = $('#f-operating_hours', view); if (oh) oh.addEventListener('change', async () => { const n = parseNumberInput(oh.value); if (!n.error) { await setField('operating_hours', n.value === null ? '' : n.value); afterEdit(oh); } });
+  for (const [k, opt] of [['labor_minutes', { integer: true }], ['operating_hours', {}]]) {
+    const el = $('#f-' + k, view);
+    if (el) el.addEventListener('change', async () => {
+      const n = parseNumberInput(el.value, opt);
+      const err = $(`[data-field="${k}"] > .ferr`, view);
+      if (n.error) { err.textContent = biText('field.invalid'); return; }
+      err.textContent = '';
+      await setField(k, n.value === null ? '' : n.value); afterEdit(el);
+    });
+  }
+  /** Ô số đang gõ sai (chữ, hai dấu…): chỉ tới ô đó, không lưu/gửi kèm số cũ (d4.58) */
+  const badNumber = () => {
+    const el = $$('[data-mv], #f-labor_minutes, #f-operating_hours', view).find((i) => !i.disabled && parseNumberInput(i.value, { integer: i.id === 'f-labor_minutes' }).error);
+    if (!el) return false;
+    const box = el.closest('[data-field]'), err = box && $('.ferr', box);
+    if (err) err.textContent = biText('field.invalid');
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    toast(bi('field.invalid'), 'err');
+    return true;
+  };
   const rn = $('#f-result', view); if (rn) rn.addEventListener('change', async () => { const l = oneLang('result', rn.value); await setField('result_vi', l.result_vi || ''); await setField('result_zh', l.result_zh || ''); afterEdit(rn); });
   $$('[data-overall]', view).forEach((b) => b.addEventListener('click', async () => { await setField('overall_result', b.dataset.overall); repaint(); }));
   on('wo-end-now', async () => { await setField('end_at', isoNowVN()); repaint(); });
@@ -875,8 +893,9 @@ export async function renderWorkOrder(view, ctx) {
     busy(evBtn(ev), false);
     await afterWrite(res);
   });
-  on('wo-save', async (ev) => { busy(evBtn(ev), true); const res = await sendExec(execPayload()); busy(evBtn(ev), false); await afterWrite(res); });
+  on('wo-save', async (ev) => { if (badNumber()) return; busy(evBtn(ev), true); const res = await sendExec(execPayload()); busy(evBtn(ev), false); await afterWrite(res); });
   on('wo-submit', async (ev) => {
+    if (badNumber()) return;
     let severity = '';
     if (chk.anyFail && !w.repair_id) {
       severity = await dialog({
@@ -891,12 +910,12 @@ export async function renderWorkOrder(view, ctx) {
     busy(btn, true);
     // Lưu thay đổi còn trên form trước, rồi gửi nghiệm thu (gửi tuần tự, 5.1.1 mục 2); ghi trực tuyến xong thì gửi theo
     // phiên bản mới (không thì xung đột phiên bản)
-    let ver = base.record_version;
+    let ver = base.record_version, savedFirst = false;
     if (dirty) {
       const r1 = await sendExec(execPayload());
       if (!r1.ok && !r1.queued) { busy(btn, false); await afterWrite(r1); return; }
       await clearFormDraft(draftKey);
-      if (!r1.queued && r1.record_version) ver = r1.record_version;
+      if (!r1.queued && r1.record_version) { ver = r1.record_version; savedFirst = true; }
     }
     const fresh = await myQueue();
     const expect = {
@@ -906,6 +925,8 @@ export async function renderWorkOrder(view, ctx) {
     const payload = { work_order_id: w.work_order_id, expect, ...(severity ? { repair_severity: severity } : {}) };
     const res = await writeOrQueue('maintenance.submit', payload, { local: w._local || await hasPending(w.work_order_id), entity_type: 'WORK_ORDER', entity_id: w.work_order_id, expected_version: Number(ver || 0), chain: true });
     busy(btn, false);
+    // Đã lưu mà gửi bị từ chối: lấy bản vừa lưu về rồi mới báo lỗi (không thì bấm lại gửi theo phiên bản cũ → báo xung đột)
+    if (!res.ok && savedFirst) { await afterCommit(); await repaint(); }
     if (res.ok && res.data && res.data.repair) toast(bi('mt.repair_created_toast', { C: res.data.repair.repair_code }), 'ok');
     else if (res.ok && res.data && res.data.generated_work_order) toast(bi('mt.wo_generated', { C: res.data.generated_work_order.work_order_code }), 'ok');
     await afterWrite(res, res.ok && res.data && res.data.status === 'COMPLETED' ? 'mt.completed_toast' : null);

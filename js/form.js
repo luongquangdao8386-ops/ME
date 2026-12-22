@@ -340,6 +340,20 @@ export function oneLang(base, text) {
   return /[\u3400-\u9fff]/.test(t) ? { [base + '_zh']: t } : { [base + '_vi']: t };
 }
 
+/**
+ * Ô một thứ tiếng khi SỬA hồ sơ đã có (d4.58). Không đổi chữ đang hiện → không gửi gì (giữ nguyên bản dịch); gõ lại bằng thứ tiếng kia → gửi chữ
+ * mới và bỏ chữ cũ để máy chủ dịch lại (trước đây chữ cũ còn nguyên nên màn vẫn hiện như chưa sửa).
+ */
+export function oneLangEdit(base, text, rec) {
+  const t = String(text || '').trim();
+  const vi = String((rec && rec[base + '_vi']) || '').trim(), zh = String((rec && rec[base + '_zh']) || '').trim();
+  if (t === (vi || zh)) return {};
+  if (!t) return { [base + '_vi']: '', [base + '_zh']: '' };
+  const o = oneLang(base, t);
+  const shown = vi ? base + '_vi' : zh ? base + '_zh' : '';
+  return shown && !(shown in o) ? { [shown]: '', ...o } : o;
+}
+
 /* ---------------- Nháp biểu mẫu trên máy (C2: rời màn thì tự lưu, không hỏi) ---------------- */
 
 let openDraftKey = null;

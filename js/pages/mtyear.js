@@ -6,7 +6,7 @@ import { ICON, toast, $, $$ } from '../ui.js';
 import { isWide } from '../shell.js';
 import { recs, today, can } from '../data.js';
 import { navigate } from '../router.js';
-import { myQueue, overlayWorkOrder, localCreations } from '../work.js';
+import { myQueue, overlayWorkOrder, localCreations, withLocal } from '../work.js';
 import { yearModel, pct, tallyMonths, listDates } from '../mtyear-model.js';
 import { annualInfo, annualBoxHtml, baseKpiHtml, wireAnnual, rowDetailer } from './mtannual.js';
 import { loadXlsx, aoaSheet, workbookFile } from '../xlsx.js';
@@ -30,7 +30,7 @@ const stKey = (st) => 'yr.st.' + st;
 /** Dữ liệu trên máy → mô hình năm (phiếu gồm cả thay đổi chưa gửi của chính mình) */
 async function loadModel(y) {
   const ops = await myQueue();
-  const workOrders = [...(await recs('WORK_ORDER')).map((w) => overlayWorkOrder(w, [], ops).wo), ...localCreations(ops).wos];
+  const workOrders = withLocal((await recs('WORK_ORDER')).map((w) => overlayWorkOrder(w, [], ops).wo), localCreations(ops).wos, 'work_order_id');
   const [equipment, lookups, plans, readings, requirements, inspections, inspectionTypes, services, contractEquipment, contracts] = await Promise.all([
     recs('EQUIPMENT'), recs('LOOKUP'), recs('MAINTENANCE_PLAN'), recs('OPERATING_READING'), recs('INSPECTION_REQUIREMENT'), recs('INSPECTION'),
     recs('INSPECTION_TYPE'), recs('CONTRACT_SERVICE'), recs('CONTRACT_EQUIPMENT'), recs('CONTRACT')

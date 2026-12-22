@@ -13,7 +13,7 @@ Rà lần lượt 7 phiên trong cùng một cuộc trò chuyện, xong phiên n
 | Mốc | Chạy toàn bộ test trên d4.55 | Xong | d4.55 | 268/268 máy chủ, 158/159 giao diện |
 | 1 | Lưu dữ liệu, đồng bộ, mất mạng, ghi trùng | Xong | d4.56 | 37 test mới, danh sách ở "Lỗi đã sửa" |
 | 2 | Thiết bị, khu vực, cửa đọc cho Checksheet và ISO | Xong | d4.57 | 26 test mới, danh sách ở "Lỗi đã sửa" |
-| 3 | Bảo trì, lịch bảo dưỡng theo năm, sửa chữa | Chưa | | |
+| 3 | Bảo trì, lịch bảo dưỡng theo năm, sửa chữa | Xong | d4.58 | 28 test mới, danh sách ở "Lỗi đã sửa" |
 | 4 | Kho vật tư, hợp đồng, kiểm định, lộ điện, nhắc hạn, Excel | Chưa | | |
 | 5 | Báo cáo, hồ sơ tháng, bản in | Chưa | | |
 | 6 | Đăng nhập, quyền, bảo mật | Chưa | | |
@@ -67,12 +67,31 @@ App:
 - Mất mạng: quét tem vật tư, hợp đồng, tủ, lộ, báo cáo không mở được dù dữ liệu có trên máy.
 - Thêm nhiều thiết bị: mất phản hồi rồi sửa tiếp và Lưu lại thì phần sửa mất, có dòng mới hoặc mã nhập tay thì kẹt; nháp ngày hỏng khi mở trên màn khác bề rộng.
 
+### Phiên 3 — d4.58 (test: `tests/server/audit3.test.mjs`, `tests/ui/audit3.test.mjs`)
+Máy chủ:
+- Dời hạn một phiếu bảo trì thì cả lịch về sau lệch theo, hoặc làm lại lần cũ; sửa tên / người làm của kế hoạch thì hạn kế tiếp bị tính lại. Nay lịch chỉ đổi khi sửa chính lịch đó.
+- Hoàn thành phiếu của máy đã lưu trữ hoặc kế hoạch đã ngừng vẫn sinh phiếu mới.
+- Thay / đặt lại đồng hồ giờ chạy: mốc bảo dưỡng theo giờ không dời theo nên rất lâu mới (hoặc không bao giờ) tới hạn. Xóa giờ chạy ghi nhầm trên phiếu không xóa được số đã ghi.
+- Phiếu sửa có nguyên nhân, người làm việc con hoặc máy đã ngừng dùng thì sửa phần khác cũng bị báo lỗi.
+
+App:
+- Bấm Hoàn thành: phần vừa nhập đã lưu mà bước gửi bị từ chối thì bấm lại báo xung đột phiên bản.
+- Có giờ hoạt động lại mà thiếu giờ dừng máy: nút vẫn sáng, gửi khi mất mạng rồi bị từ chối. Nay nhắc ngay.
+- Số đo, phút công, giờ chạy gõ sai thì im lặng và gửi số cũ. Nay báo ở ô.
+- Mất mạng (hoặc người làm đã nghỉ) mà sửa việc con thì mất người đang được giao.
+- Gõ lại nội dung bằng thứ tiếng kia (Việt ↔ Trung) thì màn vẫn hiện chữ cũ: phiếu báo, việc con, ghi chú vật tư, dịch vụ hợp đồng, phụ tải.
+- Đơn giá có nhiều số lẻ bị làm tròn khi sửa chi phí khác; dòng vật tư đã ngừng dùng không sửa được số lượng.
+- Tạo kế hoạch cho cả loại: mốc giờ "1250,5" thành 12 505; app gửi nháp xong vẽ lại form làm mất chữ đang nhập.
+- Máy chủ đã nhận phiếu mà mất phản hồi: phiếu hiện hai lần trong danh sách. Kế hoạch năm đếm thừa một lần theo giờ chạy khi phiếu mở từ năm trước.
+- (Sửa sót của phiên 2) Thêm nhiều thiết bị: lưu lại sau mất phản hồi mà một dòng bị từ chối thì app đứng im, không báo.
+
 ## Chờ anh quyết
 1. **Dùng lại thiết bị đã lưu trữ:** ảnh cũ vẫn ở chế độ riêng tư (chỉ tải xuống được, không hiện thẳng). Có muốn tự mở chia sẻ lại khi bấm Dùng lại không?
 2. **Lưu trữ thiết bị:** yêu cầu kiểm định của máy đó vẫn nhắc hạn cho tới khi mở yêu cầu và bấm ngừng. Có muốn app tự ngừng nhắc cùng lúc không?
 
 ## Ghi chú cho phiên sau
-- Phiên 3: thao tác phụ (`usage.record`, `part.replace`, `doc.upload`) có tăng phiên bản phiếu làm hàng chờ tự xung đột không; `plangroup.js` vẽ lại làm mất chữ đang nhập (test hỏng khi máy chậm).
-- Phiên 5: giả lập Google Docs chưa có "đoạn/bảng thêm sau thừa hưởng chữ đậm" và "không xóa được đoạn cuối" như Checksheet d1.50; kiểm việc vắt tháng/năm ở hồ sơ tháng.
+- Phiên 3 đã kiểm và không thấy lỗi: thao tác phụ (`usage.record`, `part.replace`, `doc.upload`) không tăng phiên bản phiếu; dòng vật tư bỏ trước khi gửi; đề nghị vật tư của phiếu đã hủy.
+- Phiên 4: cột đơn vị vật tư để trống khi sửa bằng Excel; Excel kế hoạch đổi từ danh sách ngày sang chu kỳ mà thiếu số chu kỳ; ô số / ngày trong bảng thiết bị của form hợp đồng.
+- Phiên 5: giả lập Google Docs chưa có "đoạn/bảng thêm sau thừa hưởng chữ đậm" và "không xóa được đoạn cuối" như Checksheet d1.50; kiểm việc vắt tháng/năm ở hồ sơ tháng; số nhiều chữ số lẻ bị làm tròn khi in.
 - Phiên 6: tra bảng quyền bằng chữ người gửi (`constructor`…); PIN tạm mất phản hồi thì app chỉ báo "Đã lưu", không báo phải cấp lại; máy dùng chung.
 - Phiên 7: so phiên bản app tối thiểu bỏ phần `-dX.Y`; Sao lưu ngay kẹt "đang chờ"; dọn bản sao lưu đang dùng làm dữ liệu.

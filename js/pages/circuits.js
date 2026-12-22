@@ -9,7 +9,7 @@ import { upsertLocal } from '../sync.js';
 import { navigate, back } from '../router.js';
 import { afterCommit } from '../app.js';
 import { pickable, fmtInput, sameAsRecord,
-  textInput, selectInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeWithPin, busy, evBtn, unconfirmedAmbiguous, oneLang
+  textInput, selectInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeWithPin, busy, evBtn, unconfirmedAmbiguous, oneLangEdit
 } from '../form.js';
 import { uploadDoc, downloadDoc, shareFileNow, isTouchMobile } from '../media.js';
 import { handleWriteError } from './equipment.js';
@@ -390,7 +390,7 @@ async function loadDialog(g, c, l) {
   const target = v.kind === 'EQ' ? v.eq : v.pn;
   if (!target) { toast(bi('field.required'), 'err'); return false; }
   const p = { entity: 'LOAD', load_link_id: l ? l.load_link_id : uuid(), circuit_id: c.circuit_id, supply_role: v.role, rated_load_kw: kw.value === null ? '' : kw.value,
-    equipment_id: v.kind === 'EQ' ? target : '', downstream_panel_id: v.kind === 'PANEL' ? target : '', ...(v.note ? oneLang('note', v.note) : (l ? { note_vi: '', note_zh: '' } : {})) };
+    equipment_id: v.kind === 'EQ' ? target : '', downstream_panel_id: v.kind === 'PANEL' ? target : '', ...oneLangEdit('note', v.note, l) };
   const r = await writeOnline('circuit.edit', p, { expected_version: l ? l.record_version : 0 });
   if (r.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); return true; }
   await handleWriteError(r);

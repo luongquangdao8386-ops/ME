@@ -88,6 +88,15 @@ export function overlayRepair(rep, tasks, ops) {
   return { repair: r, tasks: ts.filter((t) => !t._removed), local: open.length > 0, pending: open, blocked: open.some((o) => o.blocked), rejected: mine.filter((o) => o.state === 'REJECTED' || o.state === 'CONFLICT') };
 }
 
+/**
+ * Bản ghi máy chủ + phiếu tạo trên máy còn trong hàng chờ. Máy chủ đã ghi mà mất phản hồi thì phiếu có ở cả hai nơi tới khi hàng chờ gửi lại xong
+ * → lấy bản máy chủ, không hiện hai lần (d4.58).
+ */
+export function withLocal(server, local, key) {
+  const has = new Set(server.map((r) => r[key]));
+  return [...server, ...local.filter((r) => !has.has(r[key]))];
+}
+
 /** Phiếu tạo trên máy chưa gửi (maintenance.wo.create, repair.report): bản giả có nhãn Chờ cấp mã */
 export function localCreations(ops) {
   const wos = [], reps = [];
@@ -131,6 +140,7 @@ export function woSubmitIssues(w, results, usage = []) {
   if (w.start_at && w.end_at && (s > e || e > Date.now() + 5 * 60000)) out.push({ field: 'end_at', key: 'mt.issue.time_order' });
   if (w.downtime_start_at && !w.downtime_end_at && !String(w.downtime_note || '').trim()) out.push({ field: 'downtime_note', key: 'mt.issue.downtime_note' });
   if (w.downtime_start_at && w.downtime_end_at && Date.parse(w.downtime_start_at) > Date.parse(w.downtime_end_at)) out.push({ field: 'downtime_end_at', key: 'mt.issue.time_order' });
+  if (w.downtime_end_at && !w.downtime_start_at) out.push({ field: 'downtime_start_at', key: 'mt.issue.downtime_start' });
   for (const u of usage) if (Number(u.actual_used_qty || 0) < 0 || Number(u.scrap_qty || 0) < 0) out.push({ field: 'usage', key: 'mt.issue.usage' });
   return { issues: out, anyFail };
 }
@@ -300,7 +310,7 @@ export async function workItems({ mine = false, kinds = ['WO', 'REPAIR'] } = {})
   Object.assign(loc, localCreations(ops));
   const out = [];
   if (kinds.includes('WO')) {
-    for (const w0 of [...(await recs('WORK_ORDER')), ...loc.wos]) {
+    for (const w0 of withLocal(await recs('WORK_ORDER'), loc.wos, 'work_order_id')) {
       if (!WO_OPEN.has(w0.status)) continue;
       const w = w0._local ? w0 : overlayWorkOrder(w0, [], ops).wo;
       if (!WO_OPEN.has(w.status)) continue; // Hoàn thành trên máy, chờ gửi
@@ -311,7 +321,7 @@ export async function workItems({ mine = false, kinds = ['WO', 'REPAIR'] } = {})
     }
   }
   if (kinds.includes('REPAIR')) {
-    for (const r0 of [...(await recs('REPAIR')), ...loc.reps]) {
+    for (const r0 of withLocal(await recs('REPAIR'), loc.reps, 'repair_id')) {
       if (!REPAIR_OPEN.has(r0.status)) continue;
       const r = overlayRepair(r0, [], ops).repair;
       if (!REPAIR_OPEN.has(r.status)) continue;
