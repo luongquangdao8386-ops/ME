@@ -233,7 +233,8 @@ function inspectionApproveWrites_(ctx, row, writes, nowIso) {
   var prevId = req.current_inspection_id;
   // Chỉ thay hồ sơ hiện hành khi lần này mới hơn (không để lần cũ duyệt muộn đè lần mới)
   var prev = prevId ? findOne_('Inspections', 'inspection_id', prevId) : null;
-  if (!prev || String(prev.inspection_date) <= String(row.inspection_date)) {
+  // hoặc hồ sơ hiện hành đã bị thu hồi (d4.59 — trước đó chứng nhận đúng có ngày sớm hơn bản nhập nhầm bị xếp "bản cũ", yêu cầu kẹt "Đã thu hồi")
+  if (!prev || prev.status !== 'APPROVED' || String(prev.inspection_date) <= String(row.inspection_date)) {
     if (prev && prev.status === 'APPROVED') {
       var pv = clone_(prev); delete pv.__row;
       pv.status = 'SUPERSEDED'; cUpdate_(ctx, pv);
@@ -352,11 +353,14 @@ function inspectionRevoke_(ctx) {
 
 /* ---------------- Xem ---------------- */
 
-/** record_status (3.17) từ lần APPROVED/REVOKED có inspection_date mới nhất; SUSPENDED theo operational_status */
+/**
+ * record_status (3.17) từ lần APPROVED/REVOKED có inspection_date mới nhất (cùng ngày: lần duyệt sau cùng); SUSPENDED theo operational_status.
+ * Lần đã thu hồi chỉ tính khi còn là hồ sơ hiện hành: đã có chứng nhận thay thì thôi (d4.59). App tính cùng quy tắc ở js/data.js.
+ */
 function requirementRecordStatus_(req, inspections) {
   if (req.operational_status === 'SUSPENDED') return 'SUSPENDED';
-  var list = inspections.filter(function (i) { return i.requirement_id === req.requirement_id && (i.status === 'APPROVED' || i.status === 'REVOKED'); });
-  list.sort(function (a, b) { return String(b.inspection_date).localeCompare(String(a.inspection_date)); });
+  var list = inspections.filter(function (i) { return i.requirement_id === req.requirement_id && (i.status === 'APPROVED' || (i.status === 'REVOKED' && i.inspection_id === req.current_inspection_id)); });
+  list.sort(function (a, b) { return String(b.inspection_date).localeCompare(String(a.inspection_date)) || String(b.approved_at || '').localeCompare(String(a.approved_at || '')); });
   var last = list[0];
   if (!last) return 'INCOMPLETE';
   if (last.status === 'REVOKED') return 'REVOKED';

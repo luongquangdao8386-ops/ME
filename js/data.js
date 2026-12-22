@@ -120,12 +120,13 @@ export function contractRefDate(c) {
 }
 
 /**
- * record_status của yêu cầu kiểm định (3.17) từ các lần APPROVED/REVOKED mới nhất
+ * record_status của yêu cầu kiểm định (3.17) từ các lần APPROVED/REVOKED mới nhất (cùng ngày: lần duyệt sau cùng);
+ * lần đã thu hồi chỉ tính khi còn là hồ sơ hiện hành (d4.59, cùng quy tắc requirementRecordStatus_ ở máy chủ)
  */
 export function requirementRecordStatus(req, inspections) {
   if (req.operational_status === 'SUSPENDED') return 'SUSPENDED';
-  const list = inspections.filter((i) => i.requirement_id === req.requirement_id && (i.status === 'APPROVED' || i.status === 'REVOKED'))
-    .sort((a, b) => String(b.inspection_date).localeCompare(String(a.inspection_date)));
+  const list = inspections.filter((i) => i.requirement_id === req.requirement_id && (i.status === 'APPROVED' || (i.status === 'REVOKED' && i.inspection_id === req.current_inspection_id)))
+    .sort((a, b) => String(b.inspection_date).localeCompare(String(a.inspection_date)) || String(b.approved_at || '').localeCompare(String(a.approved_at || '')));
   const last = list[0];
   if (!last) return 'INCOMPLETE';
   if (last.status === 'REVOKED') return 'REVOKED';

@@ -61,7 +61,8 @@ function planContractEquipment_(ctx, contractId, list, writes, errs) {
     }
     var eqId = cur ? cur.equipment_id : it.equipment_id;
     var eq = isUuidV4_(eqId) ? findOne_('Equipment', 'equipment_id', eqId) : null;
-    if (!eq || eq.archived_at) { errs.push(fieldError_(f, 'NOT_FOUND')); return; }
+    // Dòng đang có mà máy đã lưu trữ: vẫn sửa được (d4.59 — trước đó app gửi cả bảng nên không lưu được gì của hợp đồng)
+    if (!eq || (eq.archived_at && !cur)) { errs.push(fieldError_(f, 'NOT_FOUND')); return; }
     if (!cur && seenEq[eqId]) { errs.push(fieldError_(f, 'CODE_DUPLICATE')); return; }
     if (it.interval_type && INTERVAL_TYPES_.indexOf(it.interval_type) < 0) errs.push(fieldError_(f + '.interval_type', 'INVALID_VALUE'));
     if (it.interval_value !== undefined && it.interval_value !== '' && it.interval_value !== null && !(Number(it.interval_value) > 0)) errs.push(fieldError_(f + '.interval_value', 'INVALID_VALUE'));
@@ -108,6 +109,58 @@ function planContractServices_(ctx, contractId, list, writes, errs) {
   });
 }
 
+/** Dòng dịch vụ dự kiến chưa làm */
+function svcOpen_(s) { return !s.archived_at && !s.performed_at && (!s.status || s.status === 'PLANNED'); }
+
+/**
+ * Dòng dự kiến đi theo "Ngày dịch vụ tiếp theo" của từng máy (d4.59): bỏ máy khỏi hợp đồng → bỏ dòng dự kiến của máy đó;
+ * đổi ngày → dời dòng ở ngày cũ; ngày mới chưa có dòng nào → thêm. Trước đây chỉ máy mới thêm mới có dòng dự kiến nên lịch,
+ * trang chủ nhắc ngày cũ mãi hoặc không nhắc ngày mới. Gọi sau planContractEquipment_/planContractServices_.
+ */
+function syncPlannedServices_(ctx, contractId, writes) {
+  var ces = writes.filter(function (w) { return w.sheet === 'ContractEquipment'; });
+  if (!ces.length) return;
+  var svcs = findAll_('ContractServices', 'contract_id', contractId);
+  var changed = writes.filter(function (w) { return w.sheet === 'ContractServices'; }).map(function (w) { return w.row; });
+  var changedIds = {};
+  changed.forEach(function (s) { changedIds[s.service_id] = true; });
+  ces.forEach(function (w) {
+    var ce = w.row;
+    var old = w.mode === 'update' ? findOne_('ContractEquipment', 'contract_equipment_id', ce.contract_equipment_id) : null;
+    var mine = function (s) { return s.contract_equipment_id === ce.contract_equipment_id; };
+    var open = svcs.filter(function (s) { return mine(s) && svcOpen_(s) && !changedIds[s.service_id]; });
+    var put = function (s, edit) { var r = clone_(s); delete r.__row; edit(r); cUpdate_(ctx, r); writes.push({ sheet: 'ContractServices', mode: 'update', row: r }); };
+    var drop = function (r) { r.archived_at = isoVN_(now_()); };
+    if (ce.archived_at) { open.forEach(function (s) { put(s, drop); }); return; }
+    var from = old ? old.next_service_date || '' : '', to = ce.next_service_date || '';
+    if (from === to) return;
+    var has = to && svcs.concat(changed).some(function (s) { return mine(s) && !s.archived_at && s.due_date === to; });
+    open.filter(function (s) { return from && s.due_date === from; }).forEach(function (s) {
+      if (!to || has) put(s, drop); else { has = true; put(s, function (r) { r.due_date = to; }); }
+    });
+    if (to && !has) {
+      var row = { service_id: uuid_(), contract_id: contractId, contract_equipment_id: ce.contract_equipment_id, due_date: to, performed_at: '', result_vi: '', result_zh: '', vendor_contact: '', cost: '', currency: '', status: 'PLANNED', accepted_by: '', accepted_at: '', i18n_meta: {} };
+      cNew_(ctx, row);
+      writes.push({ sheet: 'ContractServices', mode: 'insert', row: row });
+    }
+  });
+}
+
+/** Phiên đang hiệu lực của cùng hợp đồng (đi theo chuỗi gia hạn); không có → null */
+function contractCurrent_(c) {
+  for (var x = c, guard = 0; x && guard < 50; guard++) {
+    if (x.lifecycle_status === 'ACTIVE') return x;
+    if (x.lifecycle_status !== 'SUPERSEDED') return null;
+    x = findAll_('Contracts', 'previous_contract_id', x.contract_id).filter(function (n) { return n.lifecycle_status; })[0] || null;
+  }
+  return null;
+}
+
+/** Dòng thiết bị tương ứng (cùng máy) ở phiên khác của hợp đồng */
+function sameEquipmentIn_(contractId, ce) {
+  return findAll_('ContractEquipment', 'contract_id', contractId).filter(function (x) { return x.equipment_id === ce.equipment_id && !x.archived_at; })[0] || null;
+}
+
 function contractResult_(ctx, row, extra) {
   var o = { entity_type: 'CONTRACT', entity_id: row.contract_id, display_code: row.contract_code, record_version: row.record_version, record: projectRow_(ctx, row, 'Contracts') };
   Object.keys(extra || {}).forEach(function (k) { o[k] = extra[k]; });
@@ -139,6 +192,7 @@ function contractCreate_(ctx) {
       planContractEquipment_(ctx, p.contract_id, p.equipment, writes, e2);
       planContractServices_(ctx, p.contract_id, p.services, writes, e2);
       if (e2.length) throw validationError_(e2);
+      syncPlannedServices_(ctx, p.contract_id, writes); // app gửi sẵn dòng dự kiến; nhập bằng Excel thì chưa có
       var su = {};
       var code = allocCode_(st, su, 'CONTRACT', null, null);
       var qrKey = allocQrKey_();
@@ -200,6 +254,7 @@ function contractEdit_(ctx) {
       planContractEquipment_(ctx, p.contract_id, p.equipment, writes, e2);
       planContractServices_(ctx, p.contract_id, p.services, writes, e2);
       if (e2.length) throw validationError_(e2);
+      if (!isDraft) syncPlannedServices_(ctx, p.contract_id, writes); // dự thảo: dòng dự kiến lập khi có hiệu lực
       var before = clone_(cur); delete before.__row;
       var row = clone_(cur); delete row.__row;
       row.title_vi = tr.values.title_vi; row.title_zh = tr.values.title_zh; row.scope_vi = tr.values.scope_vi; row.scope_zh = tr.values.scope_zh; row.i18n_meta = tr.meta;
@@ -413,8 +468,46 @@ function renewalApplyWrites_(ctx, cur, row, writes, nowIso) {
   var pv = clone_(prev); delete pv.__row;
   pv.lifecycle_status = 'SUPERSEDED'; cUpdate_(ctx, pv);
   writes.push({ sheet: 'Contracts', mode: 'update', row: pv });
+  renewalMoveServices_(ctx, prev, row, writes);
   var qr = findOne_('QrRegistry', 'entity_id', prev.contract_id);
-  if (qr) { var q2 = clone_(qr); delete q2.__row; q2.entity_id = row.contract_id; q2.label_vi = row.title_vi; q2.label_zh = row.title_zh; writes.push({ sheet: 'QrRegistry', mode: 'update', row: q2 }); }
+  // Phiên cũ đã lưu trữ (tem đã tắt) mà gia hạn vẫn được duyệt: hợp đồng có hiệu lực thì tem dùng được (d4.59)
+  if (qr) { var q2 = clone_(qr); delete q2.__row; q2.active = true; q2.entity_id = row.contract_id; q2.label_vi = row.title_vi; q2.label_zh = row.title_zh; writes.push({ sheet: 'QrRegistry', mode: 'update', row: q2 }); }
+}
+
+/**
+ * Dịch vụ dự kiến chưa làm của phiên cũ sang phiên mới (d4.59): phiên cũ hết hiệu lực không ghi kết quả được nữa mà lịch vẫn nhắc.
+ * Lần đã làm giữ ở phiên cũ. Máy không còn trong phiên mới → bỏ dòng dự kiến. Ngày dịch vụ tiếp theo của phiên mới đã làm ở phiên cũ → bỏ trống.
+ */
+function renewalMoveServices_(ctx, prev, row, writes) {
+  var old = findAll_('ContractServices', 'contract_id', prev.contract_id).filter(function (s) { return !s.archived_at; });
+  var draft = findAll_('ContractServices', 'contract_id', row.contract_id).filter(function (s) { return !s.archived_at; });
+  var ces = findAll_('ContractEquipment', 'contract_id', row.contract_id).filter(function (x) { return !x.archived_at; });
+  var have = {};
+  draft.forEach(function (s) { have[s.contract_equipment_id + '|' + s.due_date] = true; });
+  var oldCe = {};
+  findAll_('ContractEquipment', 'contract_id', prev.contract_id).forEach(function (x) { oldCe[x.contract_equipment_id] = x; });
+  old.filter(svcOpen_).forEach(function (s) {
+    var r = clone_(s); delete r.__row;
+    var o = s.contract_equipment_id ? oldCe[s.contract_equipment_id] : null;
+    var n = o ? ces.filter(function (x) { return x.equipment_id === o.equipment_id; })[0] : null;
+    if (n && o.next_service_date && s.due_date === o.next_service_date && n.next_service_date) r.due_date = n.next_service_date;
+    if (s.contract_equipment_id && (!n || have[n.contract_equipment_id + '|' + r.due_date])) r.archived_at = isoVN_(now_());
+    else { r.contract_id = row.contract_id; r.contract_equipment_id = n ? n.contract_equipment_id : ''; have[r.contract_equipment_id + '|' + r.due_date] = true; }
+    cUpdate_(ctx, r);
+    writes.push({ sheet: 'ContractServices', mode: 'update', row: r });
+  });
+  ces.forEach(function (n) {
+    if (!n.next_service_date || have[n.contract_equipment_id + '|' + n.next_service_date]) return;
+    var done = old.some(function (s) { return s.performed_at && s.due_date === n.next_service_date && (oldCe[s.contract_equipment_id] || {}).equipment_id === n.equipment_id; });
+    if (done) {
+      var c2 = clone_(n); delete c2.__row; c2.next_service_date = ''; cUpdate_(ctx, c2);
+      writes.push({ sheet: 'ContractEquipment', mode: 'update', row: c2 });
+      return;
+    }
+    var sv = { service_id: uuid_(), contract_id: row.contract_id, contract_equipment_id: n.contract_equipment_id, due_date: n.next_service_date, performed_at: '', result_vi: '', result_zh: '', vendor_contact: '', cost: '', currency: '', status: 'PLANNED', accepted_by: '', accepted_at: '', i18n_meta: {} };
+    cNew_(ctx, sv);
+    writes.push({ sheet: 'ContractServices', mode: 'insert', row: sv });
+  });
 }
 
 /**
@@ -481,22 +574,32 @@ function contractServiceRecord_(ctx) {
       // d4.51: không bắt duyệt → ghi kết quả là đã nghiệm thu (vẫn sửa được)
       var off = approvalOff_();
       var cur = findOne_('ContractServices', 'service_id', p.service_id);
-      var contractId = cur ? cur.contract_id : p.contract_id;
-      var c = findOne_('Contracts', 'contract_id', contractId);
+      // Ghi lúc mất mạng, trong lúc đó hợp đồng đã gia hạn: vào phiên đang hiệu lực (d4.59 — trước đó bị từ chối, mất phiếu đã ghi)
+      // (sửa lại lần đã có kết quả thì vẫn chỉ ở phiên của nó)
+      var c0 = findOne_('Contracts', 'contract_id', cur ? cur.contract_id : p.contract_id);
+      var c = cur && cur.performed_at ? c0 : contractCurrent_(c0);
+      var contractId = c ? c.contract_id : '';
       if (!c || c.archived_at || c.lifecycle_status !== 'ACTIVE') throw validationError_([fieldError_('contract_id', 'NOT_FOUND')]);
       if (cur) {
         assertVersion_(ctx, cur, 'CONTRACT_SERVICE', 'ContractServices');
         if (cur.status === 'ACCEPTED' && !off) throw validationError_([fieldError_('service_id', 'INVALID_VALUE')]);
       }
-      if (p.contract_equipment_id) {
-        var ce = findOne_('ContractEquipment', 'contract_equipment_id', p.contract_equipment_id);
-        if (!ce || ce.contract_id !== contractId) throw validationError_([fieldError_('contract_equipment_id', 'NOT_FOUND')]);
+      var ceId = p.contract_equipment_id !== undefined ? p.contract_equipment_id || '' : (cur ? cur.contract_equipment_id || '' : '');
+      if (ceId) {
+        var ce = findOne_('ContractEquipment', 'contract_equipment_id', ceId);
+        if (ce && ce.contract_id !== contractId) {
+          var from = findOne_('Contracts', 'contract_id', ce.contract_id);
+          ce = from && from.contract_code === c.contract_code ? sameEquipmentIn_(contractId, ce) : null;
+          ceId = ce ? ce.contract_equipment_id : '';
+        }
+        if (!ce && p.contract_equipment_id) throw validationError_([fieldError_('contract_equipment_id', 'NOT_FOUND')]);
       }
       var row = cur ? clone_(cur) : { service_id: p.service_id, contract_id: contractId, due_date: p.due_date || '', accepted_by: '', accepted_at: '' };
       delete row.__row;
       var before = cur ? { performed_at: cur.performed_at, status: cur.status } : null;
-      if (p.contract_equipment_id !== undefined) row.contract_equipment_id = p.contract_equipment_id || '';
-      if (!cur && !row.contract_equipment_id) row.contract_equipment_id = '';
+      row.contract_id = contractId;
+      row.contract_equipment_id = ceId;
+      row.archived_at = ''; // dòng dự kiến đã bị bỏ mà vẫn làm và ghi kết quả: hiện lại (d4.59 — trước đó kết quả nằm ở dòng ẩn)
       row.performed_at = String(p.performed_at);
       row.result_vi = tr.values.result_vi; row.result_zh = tr.values.result_zh; row.i18n_meta = tr.meta;
       if (p.vendor_contact !== undefined) row.vendor_contact = trimStr_(p.vendor_contact).slice(0, 120);

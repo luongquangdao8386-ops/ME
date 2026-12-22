@@ -58,6 +58,7 @@ export async function calendarItems(from, to, { plans = false } = {}) {
     if (s.performed_at || !s.due_date) continue;
     if (s.due_date >= from && s.due_date <= to) {
       const c = contracts.get(s.contract_id);
+      if (!c || c.lifecycle_status !== 'ACTIVE') continue; // hợp đồng đã kết thúc, đã thay phiên, dự thảo: không nhắc (d4.59)
       out.push({ date: s.due_date, kind: 'SERVICE', code: c ? c.contract_code : '', href: '/contracts/' + s.contract_id, title: c ? nameText(c, 'title') : '' });
     }
   }
@@ -90,8 +91,9 @@ async function todayWorkHtml() {
     const l = locs.get(x.location_id || (e && e.location_id));
     rows.push({ kind: x.kind, code: x.code, href: x.href, text: await deadlineText(x), where: [e ? e.equipment_code : '', l ? l.location_code : ''].filter(Boolean).join(' · '), date: x.date, due: x.due, owner: x.rec.owner_name || '' });
   }
+  const contracts = await mapOf('CONTRACT');
   for (const s of await recs('CONTRACT_SERVICE')) {
-    if (s.performed_at || !s.due_date || s.due_date > t) continue;
+    if (s.performed_at || !s.due_date || s.due_date > t || (contracts.get(s.contract_id) || {}).lifecycle_status !== 'ACTIVE') continue;
     const d = daysBetween(t, s.due_date);
     rows.push({ kind: 'SERVICE', code: '', href: '/contracts/' + s.contract_id, text: '', where: '', date: s.due_date, due: d === 0 ? { key: 'due_state.DUE_TODAY' } : { key: 'due_state.OVERDUE', vars: { N: -d } }, owner: '' });
   }
@@ -157,8 +159,8 @@ async function overdueWork(t) {
   }
   const contracts = await mapOf('CONTRACT');
   for (const s of await recs('CONTRACT_SERVICE')) {
-    if (s.performed_at || !s.due_date || s.due_date >= t) continue;
     const c = contracts.get(s.contract_id);
+    if (s.performed_at || !s.due_date || s.due_date >= t || !c || c.lifecycle_status !== 'ACTIVE') continue;
     out.push({ kind: 'SERVICE', code: c ? c.contract_code : '', href: '/contracts/' + s.contract_id, date: s.due_date, title: c ? nameText(c, 'title') : '',
       due: { state: 'OVERDUE', days: daysBetween(t, s.due_date) } });
   }

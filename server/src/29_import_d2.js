@@ -196,8 +196,8 @@ function importRowCheckD2_(x) {
       else if (!String(v('plan_dates') || '') && !x.errs.some(function (e) { return e[0] === 'plan_dates'; })) x.errs.push(['plan_dates', 'REQUIRED']);
       if (x.vals.interval_value !== undefined && x.vals.interval_value !== '') x.errs.push(['interval_value', 'INVALID_VALUE']);
       iv = '';
-    } else if (it && x.action === 'ADD' && (iv === undefined || iv === '')) x.errs.push(['interval_value', 'REQUIRED']);
-    if (it && it !== 'DATES' && iv !== undefined && iv !== '') {
+    } else if (it && (iv === undefined || iv === '' || iv === null)) x.errs.push(['interval_value', 'REQUIRED']);
+    if (it && it !== 'DATES' && iv !== undefined && iv !== '' && iv !== null) {
       var maxV = it === 'MONTH' ? 120 : (it === 'DAY' ? 3650 : 100000);
       if (!(Number(iv) >= 1 && Number(iv) <= maxV)) x.errs.push(['interval_value', 'INVALID_VALUE']);
     }

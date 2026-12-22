@@ -371,11 +371,13 @@ var REPORT_DATASETS_ = {
       var today = todayVN_();
       var vendors = {};
       readRows_('Vendors').forEach(function (v) { vendors[v.vendor_id] = v.vendor_code + ' · ' + v.name; });
-      var ce = {}, nextSvc = {}, lastSvc = {}, openSvc = {};
+      var ce = {}, nextSvc = {}, lastSvc = {}, openSvc = {}, doneSvc = {};
+      // Ngày dịch vụ tiếp theo đã làm rồi thì không còn là "hạn kế tiếp" (d4.59)
+      readRows_('ContractServices').forEach(function (x) { if (!x.archived_at && x.performed_at) doneSvc[x.contract_equipment_id + '|' + x.due_date] = true; });
       readRows_('ContractEquipment').forEach(function (x) {
         if (x.archived_at) return;
         ce[x.contract_id] = (ce[x.contract_id] || 0) + 1;
-        if (isDateStr_(x.next_service_date) && (!nextSvc[x.contract_id] || x.next_service_date < nextSvc[x.contract_id])) nextSvc[x.contract_id] = x.next_service_date;
+        if (isDateStr_(x.next_service_date) && !doneSvc[x.contract_equipment_id + '|' + x.next_service_date] && (!nextSvc[x.contract_id] || x.next_service_date < nextSvc[x.contract_id])) nextSvc[x.contract_id] = x.next_service_date;
       });
       readRows_('ContractServices').forEach(function (x) {
         if (x.archived_at) return;
@@ -425,6 +427,9 @@ var REPORT_DATASETS_ = {
       readRows_('Contracts').forEach(function (c) { cons[c.contract_id] = c; });
       readRows_('ContractEquipment').forEach(function (x) { ces[x.contract_equipment_id] = x; });
       var rows = readRows_('ContractServices').filter(function (s) {
+        // Dịch vụ dự kiến chỉ tính của hợp đồng đang hiệu lực: đã kết thúc, đã thay phiên thì không còn "quá hạn chưa làm" (d4.59)
+        var con = cons[s.contract_id] || {};
+        if (!s.performed_at && (con.archived_at || con.lifecycle_status !== 'ACTIVE')) return false;
         return !s.archived_at && rptInRange_(s.performed_at || s.due_date, f) && (!f.status || s.status === f.status);
       }).map(function (s) {
         var c = cons[s.contract_id] || {}, ce = ces[s.contract_equipment_id] || {};

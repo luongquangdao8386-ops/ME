@@ -368,6 +368,8 @@ function validateImportBatch_(ctx, t, batchId) {
       readRows_(table).forEach(function (r) {
         if (r.archived_at) return;
         if (group && r.group_key !== group) return;
+        // Các phiên gia hạn dùng chung mã hợp đồng: mã trong file là phiên đang hiệu lực, không phải dự thảo/phiên cũ (d4.59)
+        if (table === 'Contracts' && r.lifecycle_status !== 'ACTIVE') return;
         var code = String(r[REF_CODE_COL_[table]] || '');
         m[table === 'LookupValues' || table === 'Users' ? code.toUpperCase() : code] = r;
       });
@@ -430,6 +432,8 @@ function validateImportBatch_(ctx, t, batchId) {
       if (req && (x.vals[c.key] === undefined || x.vals[c.key] === '') && !x.errs.some(function (e) { return e[0] === c.key; })) {
         if (x.action === 'ADD' || x.vals[c.key] === '') x.errs.push([c.key, 'REQUIRED']);
       }
+      // Ô bắt buộc lúc thêm mà xóa trống khi sửa: báo ngay ở xem trước (d4.59 — trước đây báo "sẵn sàng" rồi hỏng lúc ghi). Cột khóa để trống = giữ nguyên
+      if (c.req === 'add' && !c.fixed && x.action === 'UPDATE' && x.vals[c.key] === '') x.errs.push([c.key, 'REQUIRED']);
     });
     // Cặp song ngữ bắt buộc một bên
     var pairs = {};
@@ -481,7 +485,7 @@ function validateImportBatch_(ctx, t, batchId) {
     if (sh.table === 'Contracts') {
       sh.cols.forEach(function (c) {
         if (!c.term || x.vals[c.key] === undefined) return;
-        if (x.action === 'ADD' ? x.vals[c.key] !== '' : String(x.vals[c.key]) !== String(x.cur[c.key] === undefined ? '' : x.cur[c.key])) sensitive = true;
+        if (x.action === 'ADD' ? x.vals[c.key] !== '' : !importSame_(x.cur[c.key], x.vals[c.key])) sensitive = true;
       });
     }
   });
@@ -495,16 +499,23 @@ function validateImportBatch_(ctx, t, batchId) {
       if (c.lookupCode && x.vals[c.key]) {
         // Mã danh mục lưu nguyên mã (vd nguyên nhân sự cố), không đổi sang ID
         var lk = codeMap('LookupValues', c.lookupCode)[String(x.vals[c.key]).toUpperCase()];
+        if ((!lk || lk.active === false) && x.cur && String(x.cur[c.key] || '') === String(x.vals[c.key])) return; // mã đang có, không đổi
         if (!lk || lk.active === false) x.errs.push([c.key, 'NOT_FOUND']); else x.vals[c.key] = lk.code;
         return;
       }
       if (c.type !== 'ref' || x.vals[c.key] === undefined) return;
       var code = String(x.vals[c.key]);
-      if (!code) { x.refs[c.to] = ''; return; }
+      if (!code) { x.refs[c.to] = x.cur && c.fixed ? x.cur[c.to] : ''; return; }
+      // Dòng đang có mà mã không đổi: giữ nguyên, kể cả người/hồ sơ đó đã ngừng dùng, lưu trữ (d4.59 — trước đây xuất rồi nhập lại báo "không tìm thấy")
+      if (x.cur && x.cur[c.to] && refCodeIs_(rowById, c, x.cur[c.to], code)) { x.refs[c.to] = x.cur[c.to]; return; }
       var up = c.ref === 'LookupValues' || c.ref === 'Users' ? code.toUpperCase() : code;
       var inFileSheet = c.fileSheet || (c.self ? x.sh.name : null) || t.sheets.filter(function (s) { return s.table === c.ref; }).map(function (s) { return s.name; })[0];
       var fid = inFileSheet ? (fileKeys[inFileSheet + '|' + code] || fileKeys['rk|' + inFileSheet + '|' + code.toUpperCase()]) : null;
-      if (fid) { x.refs[c.to] = fid; if (fid !== x.entityId) x.deps.push(fid); else x.errs.push([c.key, 'INVALID_VALUE']); return; }
+      if (fid) {
+        x.refs[c.to] = fid;
+        if (fid === x.entityId || (x.cur && c.fixed && fid !== x.cur[c.to])) x.errs.push([c.key, 'INVALID_VALUE']); else x.deps.push(fid);
+        return;
+      }
       if (c.ref === 'ChecklistTemplates') {
         var cr = checklistRef_(code);
         if (cr.err) x.errs.push([c.key, cr.err]); else x.refs[c.to] = cr.id;
@@ -513,6 +524,8 @@ function validateImportBatch_(ctx, t, batchId) {
       var r = codeMap(c.ref, c.group)[up];
       if (!r || (c.ref === 'Users' && !r.active)) { x.errs.push([c.key, 'NOT_FOUND']); return; }
       x.refs[c.to] = r[sheetSchema_(c.ref).key];
+      // Cột khóa của dòng đang có (vật tư của liên kết, thiết bị của kế hoạch…) không đổi được: báo lỗi, không lặng lẽ bỏ qua lúc ghi (d4.59)
+      if (x.cur && c.fixed && x.refs[c.to] !== x.cur[c.to]) x.errs.push([c.key, 'INVALID_VALUE']);
     });
     // Ngừng sử dụng chỉ đặt bằng Lưu trữ trong app (như equipment.create/edit)
     if (x.sh.table === 'Equipment' && x.vals.status === 'RETIRED' && !(x.cur && x.cur.status === 'RETIRED')) x.errs.push(['status', 'INVALID_VALUE']);
@@ -535,6 +548,7 @@ function validateImportBatch_(ctx, t, batchId) {
       if (x.cur && (x.cur.lifecycle_status !== 'ACTIVE' || x.cur.status !== 'APPROVED')) x.errs.push(['contract_id', 'INVALID_VALUE']);
     }
   });
+  importSelfLoopCheck_(ctx, t, parsed, rowById);
   // Ghi kết quả (dưới khóa, ghi theo khối)
   var nowIso = isoVN_(now_());
   parsed.forEach(function (x) {
@@ -562,6 +576,38 @@ function validateImportBatch_(ctx, t, batchId) {
     return b;
   });
   return importSummary_(ctx, batch, false, { mt_fields: mtN, sensitive: sensitive, parsed: parsed });
+}
+
+/** Mã trong file đúng là mã của hồ sơ đang được tham chiếu (id) */
+function refCodeIs_(rowById, c, id, code) {
+  if (c.ref === 'ChecklistTemplates') return code.trim().toLowerCase() === String(id).toLowerCase();
+  var r = rowById(c.ref, id);
+  return !!r && String(r[REF_CODE_COL_[c.ref]] || '').toUpperCase() === code.toUpperCase();
+}
+
+/**
+ * Các dòng tham chiếu lẫn nhau thành vòng (khu vực cha, lộ cấp trên): báo lỗi ngay ở xem trước (d4.59 — trước đây xem trước "sẵn sàng",
+ * lúc ghi dòng nào cũng chờ dòng kia nên lô không bao giờ xong).
+ */
+function importSelfLoopCheck_(ctx, t, parsed, rowById) {
+  t.sheets.forEach(function (sh) {
+    var c = sh.cols.filter(function (k) { return k.type === 'ref' && k.self; })[0];
+    if (!c) return;
+    var inFile = {};
+    parsed.forEach(function (x) { if (x.sh === sh && x.entityId) inFile[x.entityId] = x; });
+    var up = function (id) {
+      var x = inFile[id];
+      if (x && x.refs && x.refs[c.to] !== undefined) return x.refs[c.to];
+      return (rowById(sh.table, id) || {})[c.to] || '';
+    };
+    Object.keys(inFile).forEach(function (id) {
+      if (!inFile[id].refs || !inFile[id].refs[c.to]) return;
+      for (var p = up(id), guard = 0; p && guard < 200; guard++) {
+        if (p === id) { inFile[id].errs.push([c.key, sh.table === 'Circuits' ? 'CIRCUIT_LOOP' : 'INVALID_VALUE']); return; }
+        p = up(p);
+      }
+    });
+  });
 }
 
 var READ_CACHE_ = {};
@@ -595,7 +641,7 @@ function batchSensitive_(t, rows) {
     var v = np.v || {};
     if (r.action === 'ADD') return ['start_date', 'end_date', 'renewal_notice_date', 'value', 'currency'].some(function (f) { return v[f] !== undefined && v[f] !== ''; });
     var cur = findOne_('Contracts', 'contract_id', r.entity_id) || {};
-    return ['start_date', 'end_date', 'renewal_notice_date', 'value', 'currency'].some(function (f) { return v[f] !== undefined && String(v[f]) !== String(cur[f] === undefined ? '' : cur[f]); });
+    return ['start_date', 'end_date', 'renewal_notice_date', 'value', 'currency'].some(function (f) { return v[f] !== undefined && !importSame_(cur[f], v[f]); });
   });
 }
 
@@ -834,7 +880,7 @@ function commitImportRow_(ctx, t, b, sh, r, importer, group) {
       } else {
         var cur = findOne_('Contracts', 'contract_id', r.entity_id);
         var changed = {};
-        Object.keys(terms).forEach(function (f) { if (String(terms[f]) !== String(cur[f] === undefined ? '' : cur[f])) changed[f] = terms[f]; });
+        Object.keys(terms).forEach(function (f) { if (!importSame_(cur[f], terms[f])) changed[f] = terms[f]; });
         if (eqList.length) p.equipment = eqList;
         res = run('contract.edit', p, r.import_row_id, ev);
         if (Object.keys(changed).length) {
@@ -852,7 +898,9 @@ function commitImportRow_(ctx, t, b, sh, r, importer, group) {
       var cc = findOne_('Contracts', 'contract_id', cid);
       if (!cc) throw apiError_('NOT_FOUND');
       var q = rowPayload_(sh, r); delete q.contract_id; if (r.action === 'UPDATE') delete q.equipment_id;
-      res = run('contract.edit', { contract_id: cid, equipment: [q] }, r.import_row_id, cc.record_version);
+      // Lần trước đã ghi mà chưa kịp đánh dấu dòng: gửi lại đúng phiên bản lần đó để nhận ra là một thao tác (d4.59)
+      var ex0 = findOne_('Operations', 'operation_id', r.import_row_id);
+      res = run('contract.edit', { contract_id: cid, equipment: [q] }, r.import_row_id, ex0 ? Number(ex0.expected_version) : cc.record_version);
       break;
     }
     case 'ChecklistTemplates': res = commitChecklistGroup_(r, group, run); break;
@@ -911,6 +959,13 @@ function importCommit_(ctx) {
   });
   var b1 = batchById_(p.import_batch_id);
   var importer = userCached_(b1.imported_by);
+  // Không còn dòng chờ mà còn dòng lỗi: bấm Nhập dữ liệu lần nữa = ghi lại đúng các dòng lỗi (d4.59 — trước đây bấm không làm gì mà vẫn báo đã nhập).
+  // Mỗi dòng có operation_id riêng nên dòng đã ghi không ghi trùng.
+  if (!rows0.some(function (r) { return r.validation_status === 'OK'; })) {
+    var retry = rows0.filter(function (r) { return r.validation_status === 'FAILED'; });
+    retry.forEach(function (r) { r.validation_status = 'OK'; r.error_text = ''; });
+    if (retry.length) withWriteLock_(function () { writeRowsBulk_('ImportRows', retry); });
+  }
   var t0 = Date.now();
   var done = 0;
   var order = t.sheets.map(function (s) { return s.name; });
@@ -957,8 +1012,8 @@ function importCommit_(ctx) {
   });
   MT_DEFER_ = true;
   try {
-    var progressed = true;
-    while (progressed && done < IMPORT_COMMIT_MAX_ && Date.now() - t0 < IMPORT_COMMIT_BUDGET_MS_) {
+    var progressed = true, busy = false;
+    while (progressed && !busy && done < IMPORT_COMMIT_MAX_ && Date.now() - t0 < IMPORT_COMMIT_BUDGET_MS_) {
       progressed = false;
       for (var i = 0; i < pending.length && done < IMPORT_COMMIT_MAX_ && Date.now() - t0 < IMPORT_COMMIT_BUDGET_MS_; i++) {
         var r = pending[i];
@@ -982,6 +1037,8 @@ function importCommit_(ctx) {
           commitImportRow_(ctx, t, b1, sh, r, importer, group);
           status = 'COMMITTED';
         } catch (e) {
+          // Người khác đang ghi, hết giờ chờ khóa: dòng giữ nguyên "chờ ghi", lượt sau ghi tiếp (d4.59 — trước đây thành dòng lỗi)
+          if (e && e.apiCode === 'SERVER_BUSY') { busy = true; break; }
           status = 'FAILED';
           var code = e && e.apiCode ? e.apiCode : 'INTERNAL_ERROR';
           var list = e && e.apiErrors && e.apiErrors.length ? e.apiErrors.map(function (x) { return { field: x.field, code: x.code }; }) : [{ field: '', code: code }];

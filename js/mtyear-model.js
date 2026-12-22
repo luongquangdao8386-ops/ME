@@ -245,7 +245,7 @@ export function yearModel(inp) {
       if (s.performed_at) {
         const dd = dayOf(s.performed_at);
         put(row, { date: inYear(dd) ? dd : s.due_date, st: s.due_date && dd > s.due_date ? 'late' : 'done', ref: s });
-      } else if (s.due_date) put(row, { date: s.due_date, st: s.due_date < today ? 'missed' : 'planned', ref: s });
+      } else if (s.due_date && c.lifecycle_status === 'ACTIVE') put(row, { date: s.due_date, st: s.due_date < today ? 'missed' : 'planned', ref: s });
     }
     if (c.lifecycle_status === 'ACTIVE' && inYear(ce.next_service_date) && !svcs.some((s) => s.due_date === ce.next_service_date)) {
       put(row, { date: ce.next_service_date, st: ce.next_service_date < today ? 'missed' : 'planned' });

@@ -4342,7 +4342,8 @@ function inspectionApproveWrites_(ctx, row, writes, nowIso) {
   var prevId = req.current_inspection_id;
   // Chỉ thay hồ sơ hiện hành khi lần này mới hơn (không để lần cũ duyệt muộn đè lần mới)
   var prev = prevId ? findOne_('Inspections', 'inspection_id', prevId) : null;
-  if (!prev || String(prev.inspection_date) <= String(row.inspection_date)) {
+  // hoặc hồ sơ hiện hành đã bị thu hồi (d4.59 — trước đó chứng nhận đúng có ngày sớm hơn bản nhập nhầm bị xếp "bản cũ", yêu cầu kẹt "Đã thu hồi")
+  if (!prev || prev.status !== 'APPROVED' || String(prev.inspection_date) <= String(row.inspection_date)) {
     if (prev && prev.status === 'APPROVED') {
       var pv = clone_(prev); delete pv.__row;
       pv.status = 'SUPERSEDED'; cUpdate_(ctx, pv);
@@ -4461,11 +4462,14 @@ function inspectionRevoke_(ctx) {
 
 /* ---------------- Xem ---------------- */
 
-/** record_status (3.17) từ lần APPROVED/REVOKED có inspection_date mới nhất; SUSPENDED theo operational_status */
+/**
+ * record_status (3.17) từ lần APPROVED/REVOKED có inspection_date mới nhất (cùng ngày: lần duyệt sau cùng); SUSPENDED theo operational_status.
+ * Lần đã thu hồi chỉ tính khi còn là hồ sơ hiện hành: đã có chứng nhận thay thì thôi (d4.59). App tính cùng quy tắc ở js/data.js.
+ */
 function requirementRecordStatus_(req, inspections) {
   if (req.operational_status === 'SUSPENDED') return 'SUSPENDED';
-  var list = inspections.filter(function (i) { return i.requirement_id === req.requirement_id && (i.status === 'APPROVED' || i.status === 'REVOKED'); });
-  list.sort(function (a, b) { return String(b.inspection_date).localeCompare(String(a.inspection_date)); });
+  var list = inspections.filter(function (i) { return i.requirement_id === req.requirement_id && (i.status === 'APPROVED' || (i.status === 'REVOKED' && i.inspection_id === req.current_inspection_id)); });
+  list.sort(function (a, b) { return String(b.inspection_date).localeCompare(String(a.inspection_date)) || String(b.approved_at || '').localeCompare(String(a.approved_at || '')); });
   var last = list[0];
   if (!last) return 'INCOMPLETE';
   if (last.status === 'REVOKED') return 'REVOKED';
@@ -6302,7 +6306,8 @@ function planContractEquipment_(ctx, contractId, list, writes, errs) {
     }
     var eqId = cur ? cur.equipment_id : it.equipment_id;
     var eq = isUuidV4_(eqId) ? findOne_('Equipment', 'equipment_id', eqId) : null;
-    if (!eq || eq.archived_at) { errs.push(fieldError_(f, 'NOT_FOUND')); return; }
+    // Dòng đang có mà máy đã lưu trữ: vẫn sửa được (d4.59 — trước đó app gửi cả bảng nên không lưu được gì của hợp đồng)
+    if (!eq || (eq.archived_at && !cur)) { errs.push(fieldError_(f, 'NOT_FOUND')); return; }
     if (!cur && seenEq[eqId]) { errs.push(fieldError_(f, 'CODE_DUPLICATE')); return; }
     if (it.interval_type && INTERVAL_TYPES_.indexOf(it.interval_type) < 0) errs.push(fieldError_(f + '.interval_type', 'INVALID_VALUE'));
     if (it.interval_value !== undefined && it.interval_value !== '' && it.interval_value !== null && !(Number(it.interval_value) > 0)) errs.push(fieldError_(f + '.interval_value', 'INVALID_VALUE'));
@@ -6349,6 +6354,58 @@ function planContractServices_(ctx, contractId, list, writes, errs) {
   });
 }
 
+/** Dòng dịch vụ dự kiến chưa làm */
+function svcOpen_(s) { return !s.archived_at && !s.performed_at && (!s.status || s.status === 'PLANNED'); }
+
+/**
+ * Dòng dự kiến đi theo "Ngày dịch vụ tiếp theo" của từng máy (d4.59): bỏ máy khỏi hợp đồng → bỏ dòng dự kiến của máy đó;
+ * đổi ngày → dời dòng ở ngày cũ; ngày mới chưa có dòng nào → thêm. Trước đây chỉ máy mới thêm mới có dòng dự kiến nên lịch,
+ * trang chủ nhắc ngày cũ mãi hoặc không nhắc ngày mới. Gọi sau planContractEquipment_/planContractServices_.
+ */
+function syncPlannedServices_(ctx, contractId, writes) {
+  var ces = writes.filter(function (w) { return w.sheet === 'ContractEquipment'; });
+  if (!ces.length) return;
+  var svcs = findAll_('ContractServices', 'contract_id', contractId);
+  var changed = writes.filter(function (w) { return w.sheet === 'ContractServices'; }).map(function (w) { return w.row; });
+  var changedIds = {};
+  changed.forEach(function (s) { changedIds[s.service_id] = true; });
+  ces.forEach(function (w) {
+    var ce = w.row;
+    var old = w.mode === 'update' ? findOne_('ContractEquipment', 'contract_equipment_id', ce.contract_equipment_id) : null;
+    var mine = function (s) { return s.contract_equipment_id === ce.contract_equipment_id; };
+    var open = svcs.filter(function (s) { return mine(s) && svcOpen_(s) && !changedIds[s.service_id]; });
+    var put = function (s, edit) { var r = clone_(s); delete r.__row; edit(r); cUpdate_(ctx, r); writes.push({ sheet: 'ContractServices', mode: 'update', row: r }); };
+    var drop = function (r) { r.archived_at = isoVN_(now_()); };
+    if (ce.archived_at) { open.forEach(function (s) { put(s, drop); }); return; }
+    var from = old ? old.next_service_date || '' : '', to = ce.next_service_date || '';
+    if (from === to) return;
+    var has = to && svcs.concat(changed).some(function (s) { return mine(s) && !s.archived_at && s.due_date === to; });
+    open.filter(function (s) { return from && s.due_date === from; }).forEach(function (s) {
+      if (!to || has) put(s, drop); else { has = true; put(s, function (r) { r.due_date = to; }); }
+    });
+    if (to && !has) {
+      var row = { service_id: uuid_(), contract_id: contractId, contract_equipment_id: ce.contract_equipment_id, due_date: to, performed_at: '', result_vi: '', result_zh: '', vendor_contact: '', cost: '', currency: '', status: 'PLANNED', accepted_by: '', accepted_at: '', i18n_meta: {} };
+      cNew_(ctx, row);
+      writes.push({ sheet: 'ContractServices', mode: 'insert', row: row });
+    }
+  });
+}
+
+/** Phiên đang hiệu lực của cùng hợp đồng (đi theo chuỗi gia hạn); không có → null */
+function contractCurrent_(c) {
+  for (var x = c, guard = 0; x && guard < 50; guard++) {
+    if (x.lifecycle_status === 'ACTIVE') return x;
+    if (x.lifecycle_status !== 'SUPERSEDED') return null;
+    x = findAll_('Contracts', 'previous_contract_id', x.contract_id).filter(function (n) { return n.lifecycle_status; })[0] || null;
+  }
+  return null;
+}
+
+/** Dòng thiết bị tương ứng (cùng máy) ở phiên khác của hợp đồng */
+function sameEquipmentIn_(contractId, ce) {
+  return findAll_('ContractEquipment', 'contract_id', contractId).filter(function (x) { return x.equipment_id === ce.equipment_id && !x.archived_at; })[0] || null;
+}
+
 function contractResult_(ctx, row, extra) {
   var o = { entity_type: 'CONTRACT', entity_id: row.contract_id, display_code: row.contract_code, record_version: row.record_version, record: projectRow_(ctx, row, 'Contracts') };
   Object.keys(extra || {}).forEach(function (k) { o[k] = extra[k]; });
@@ -6380,6 +6437,7 @@ function contractCreate_(ctx) {
       planContractEquipment_(ctx, p.contract_id, p.equipment, writes, e2);
       planContractServices_(ctx, p.contract_id, p.services, writes, e2);
       if (e2.length) throw validationError_(e2);
+      syncPlannedServices_(ctx, p.contract_id, writes); // app gửi sẵn dòng dự kiến; nhập bằng Excel thì chưa có
       var su = {};
       var code = allocCode_(st, su, 'CONTRACT', null, null);
       var qrKey = allocQrKey_();
@@ -6441,6 +6499,7 @@ function contractEdit_(ctx) {
       planContractEquipment_(ctx, p.contract_id, p.equipment, writes, e2);
       planContractServices_(ctx, p.contract_id, p.services, writes, e2);
       if (e2.length) throw validationError_(e2);
+      if (!isDraft) syncPlannedServices_(ctx, p.contract_id, writes); // dự thảo: dòng dự kiến lập khi có hiệu lực
       var before = clone_(cur); delete before.__row;
       var row = clone_(cur); delete row.__row;
       row.title_vi = tr.values.title_vi; row.title_zh = tr.values.title_zh; row.scope_vi = tr.values.scope_vi; row.scope_zh = tr.values.scope_zh; row.i18n_meta = tr.meta;
@@ -6654,8 +6713,46 @@ function renewalApplyWrites_(ctx, cur, row, writes, nowIso) {
   var pv = clone_(prev); delete pv.__row;
   pv.lifecycle_status = 'SUPERSEDED'; cUpdate_(ctx, pv);
   writes.push({ sheet: 'Contracts', mode: 'update', row: pv });
+  renewalMoveServices_(ctx, prev, row, writes);
   var qr = findOne_('QrRegistry', 'entity_id', prev.contract_id);
-  if (qr) { var q2 = clone_(qr); delete q2.__row; q2.entity_id = row.contract_id; q2.label_vi = row.title_vi; q2.label_zh = row.title_zh; writes.push({ sheet: 'QrRegistry', mode: 'update', row: q2 }); }
+  // Phiên cũ đã lưu trữ (tem đã tắt) mà gia hạn vẫn được duyệt: hợp đồng có hiệu lực thì tem dùng được (d4.59)
+  if (qr) { var q2 = clone_(qr); delete q2.__row; q2.active = true; q2.entity_id = row.contract_id; q2.label_vi = row.title_vi; q2.label_zh = row.title_zh; writes.push({ sheet: 'QrRegistry', mode: 'update', row: q2 }); }
+}
+
+/**
+ * Dịch vụ dự kiến chưa làm của phiên cũ sang phiên mới (d4.59): phiên cũ hết hiệu lực không ghi kết quả được nữa mà lịch vẫn nhắc.
+ * Lần đã làm giữ ở phiên cũ. Máy không còn trong phiên mới → bỏ dòng dự kiến. Ngày dịch vụ tiếp theo của phiên mới đã làm ở phiên cũ → bỏ trống.
+ */
+function renewalMoveServices_(ctx, prev, row, writes) {
+  var old = findAll_('ContractServices', 'contract_id', prev.contract_id).filter(function (s) { return !s.archived_at; });
+  var draft = findAll_('ContractServices', 'contract_id', row.contract_id).filter(function (s) { return !s.archived_at; });
+  var ces = findAll_('ContractEquipment', 'contract_id', row.contract_id).filter(function (x) { return !x.archived_at; });
+  var have = {};
+  draft.forEach(function (s) { have[s.contract_equipment_id + '|' + s.due_date] = true; });
+  var oldCe = {};
+  findAll_('ContractEquipment', 'contract_id', prev.contract_id).forEach(function (x) { oldCe[x.contract_equipment_id] = x; });
+  old.filter(svcOpen_).forEach(function (s) {
+    var r = clone_(s); delete r.__row;
+    var o = s.contract_equipment_id ? oldCe[s.contract_equipment_id] : null;
+    var n = o ? ces.filter(function (x) { return x.equipment_id === o.equipment_id; })[0] : null;
+    if (n && o.next_service_date && s.due_date === o.next_service_date && n.next_service_date) r.due_date = n.next_service_date;
+    if (s.contract_equipment_id && (!n || have[n.contract_equipment_id + '|' + r.due_date])) r.archived_at = isoVN_(now_());
+    else { r.contract_id = row.contract_id; r.contract_equipment_id = n ? n.contract_equipment_id : ''; have[r.contract_equipment_id + '|' + r.due_date] = true; }
+    cUpdate_(ctx, r);
+    writes.push({ sheet: 'ContractServices', mode: 'update', row: r });
+  });
+  ces.forEach(function (n) {
+    if (!n.next_service_date || have[n.contract_equipment_id + '|' + n.next_service_date]) return;
+    var done = old.some(function (s) { return s.performed_at && s.due_date === n.next_service_date && (oldCe[s.contract_equipment_id] || {}).equipment_id === n.equipment_id; });
+    if (done) {
+      var c2 = clone_(n); delete c2.__row; c2.next_service_date = ''; cUpdate_(ctx, c2);
+      writes.push({ sheet: 'ContractEquipment', mode: 'update', row: c2 });
+      return;
+    }
+    var sv = { service_id: uuid_(), contract_id: row.contract_id, contract_equipment_id: n.contract_equipment_id, due_date: n.next_service_date, performed_at: '', result_vi: '', result_zh: '', vendor_contact: '', cost: '', currency: '', status: 'PLANNED', accepted_by: '', accepted_at: '', i18n_meta: {} };
+    cNew_(ctx, sv);
+    writes.push({ sheet: 'ContractServices', mode: 'insert', row: sv });
+  });
 }
 
 /**
@@ -6722,22 +6819,32 @@ function contractServiceRecord_(ctx) {
       // d4.51: không bắt duyệt → ghi kết quả là đã nghiệm thu (vẫn sửa được)
       var off = approvalOff_();
       var cur = findOne_('ContractServices', 'service_id', p.service_id);
-      var contractId = cur ? cur.contract_id : p.contract_id;
-      var c = findOne_('Contracts', 'contract_id', contractId);
+      // Ghi lúc mất mạng, trong lúc đó hợp đồng đã gia hạn: vào phiên đang hiệu lực (d4.59 — trước đó bị từ chối, mất phiếu đã ghi)
+      // (sửa lại lần đã có kết quả thì vẫn chỉ ở phiên của nó)
+      var c0 = findOne_('Contracts', 'contract_id', cur ? cur.contract_id : p.contract_id);
+      var c = cur && cur.performed_at ? c0 : contractCurrent_(c0);
+      var contractId = c ? c.contract_id : '';
       if (!c || c.archived_at || c.lifecycle_status !== 'ACTIVE') throw validationError_([fieldError_('contract_id', 'NOT_FOUND')]);
       if (cur) {
         assertVersion_(ctx, cur, 'CONTRACT_SERVICE', 'ContractServices');
         if (cur.status === 'ACCEPTED' && !off) throw validationError_([fieldError_('service_id', 'INVALID_VALUE')]);
       }
-      if (p.contract_equipment_id) {
-        var ce = findOne_('ContractEquipment', 'contract_equipment_id', p.contract_equipment_id);
-        if (!ce || ce.contract_id !== contractId) throw validationError_([fieldError_('contract_equipment_id', 'NOT_FOUND')]);
+      var ceId = p.contract_equipment_id !== undefined ? p.contract_equipment_id || '' : (cur ? cur.contract_equipment_id || '' : '');
+      if (ceId) {
+        var ce = findOne_('ContractEquipment', 'contract_equipment_id', ceId);
+        if (ce && ce.contract_id !== contractId) {
+          var from = findOne_('Contracts', 'contract_id', ce.contract_id);
+          ce = from && from.contract_code === c.contract_code ? sameEquipmentIn_(contractId, ce) : null;
+          ceId = ce ? ce.contract_equipment_id : '';
+        }
+        if (!ce && p.contract_equipment_id) throw validationError_([fieldError_('contract_equipment_id', 'NOT_FOUND')]);
       }
       var row = cur ? clone_(cur) : { service_id: p.service_id, contract_id: contractId, due_date: p.due_date || '', accepted_by: '', accepted_at: '' };
       delete row.__row;
       var before = cur ? { performed_at: cur.performed_at, status: cur.status } : null;
-      if (p.contract_equipment_id !== undefined) row.contract_equipment_id = p.contract_equipment_id || '';
-      if (!cur && !row.contract_equipment_id) row.contract_equipment_id = '';
+      row.contract_id = contractId;
+      row.contract_equipment_id = ceId;
+      row.archived_at = ''; // dòng dự kiến đã bị bỏ mà vẫn làm và ghi kết quả: hiện lại (d4.59 — trước đó kết quả nằm ở dòng ẩn)
       row.performed_at = String(p.performed_at);
       row.result_vi = tr.values.result_vi; row.result_zh = tr.values.result_zh; row.i18n_meta = tr.meta;
       if (p.vendor_contact !== undefined) row.vendor_contact = trimStr_(p.vendor_contact).slice(0, 120);
@@ -9200,6 +9307,8 @@ function validateImportBatch_(ctx, t, batchId) {
       readRows_(table).forEach(function (r) {
         if (r.archived_at) return;
         if (group && r.group_key !== group) return;
+        // Các phiên gia hạn dùng chung mã hợp đồng: mã trong file là phiên đang hiệu lực, không phải dự thảo/phiên cũ (d4.59)
+        if (table === 'Contracts' && r.lifecycle_status !== 'ACTIVE') return;
         var code = String(r[REF_CODE_COL_[table]] || '');
         m[table === 'LookupValues' || table === 'Users' ? code.toUpperCase() : code] = r;
       });
@@ -9262,6 +9371,8 @@ function validateImportBatch_(ctx, t, batchId) {
       if (req && (x.vals[c.key] === undefined || x.vals[c.key] === '') && !x.errs.some(function (e) { return e[0] === c.key; })) {
         if (x.action === 'ADD' || x.vals[c.key] === '') x.errs.push([c.key, 'REQUIRED']);
       }
+      // Ô bắt buộc lúc thêm mà xóa trống khi sửa: báo ngay ở xem trước (d4.59 — trước đây báo "sẵn sàng" rồi hỏng lúc ghi). Cột khóa để trống = giữ nguyên
+      if (c.req === 'add' && !c.fixed && x.action === 'UPDATE' && x.vals[c.key] === '') x.errs.push([c.key, 'REQUIRED']);
     });
     // Cặp song ngữ bắt buộc một bên
     var pairs = {};
@@ -9313,7 +9424,7 @@ function validateImportBatch_(ctx, t, batchId) {
     if (sh.table === 'Contracts') {
       sh.cols.forEach(function (c) {
         if (!c.term || x.vals[c.key] === undefined) return;
-        if (x.action === 'ADD' ? x.vals[c.key] !== '' : String(x.vals[c.key]) !== String(x.cur[c.key] === undefined ? '' : x.cur[c.key])) sensitive = true;
+        if (x.action === 'ADD' ? x.vals[c.key] !== '' : !importSame_(x.cur[c.key], x.vals[c.key])) sensitive = true;
       });
     }
   });
@@ -9327,16 +9438,23 @@ function validateImportBatch_(ctx, t, batchId) {
       if (c.lookupCode && x.vals[c.key]) {
         // Mã danh mục lưu nguyên mã (vd nguyên nhân sự cố), không đổi sang ID
         var lk = codeMap('LookupValues', c.lookupCode)[String(x.vals[c.key]).toUpperCase()];
+        if ((!lk || lk.active === false) && x.cur && String(x.cur[c.key] || '') === String(x.vals[c.key])) return; // mã đang có, không đổi
         if (!lk || lk.active === false) x.errs.push([c.key, 'NOT_FOUND']); else x.vals[c.key] = lk.code;
         return;
       }
       if (c.type !== 'ref' || x.vals[c.key] === undefined) return;
       var code = String(x.vals[c.key]);
-      if (!code) { x.refs[c.to] = ''; return; }
+      if (!code) { x.refs[c.to] = x.cur && c.fixed ? x.cur[c.to] : ''; return; }
+      // Dòng đang có mà mã không đổi: giữ nguyên, kể cả người/hồ sơ đó đã ngừng dùng, lưu trữ (d4.59 — trước đây xuất rồi nhập lại báo "không tìm thấy")
+      if (x.cur && x.cur[c.to] && refCodeIs_(rowById, c, x.cur[c.to], code)) { x.refs[c.to] = x.cur[c.to]; return; }
       var up = c.ref === 'LookupValues' || c.ref === 'Users' ? code.toUpperCase() : code;
       var inFileSheet = c.fileSheet || (c.self ? x.sh.name : null) || t.sheets.filter(function (s) { return s.table === c.ref; }).map(function (s) { return s.name; })[0];
       var fid = inFileSheet ? (fileKeys[inFileSheet + '|' + code] || fileKeys['rk|' + inFileSheet + '|' + code.toUpperCase()]) : null;
-      if (fid) { x.refs[c.to] = fid; if (fid !== x.entityId) x.deps.push(fid); else x.errs.push([c.key, 'INVALID_VALUE']); return; }
+      if (fid) {
+        x.refs[c.to] = fid;
+        if (fid === x.entityId || (x.cur && c.fixed && fid !== x.cur[c.to])) x.errs.push([c.key, 'INVALID_VALUE']); else x.deps.push(fid);
+        return;
+      }
       if (c.ref === 'ChecklistTemplates') {
         var cr = checklistRef_(code);
         if (cr.err) x.errs.push([c.key, cr.err]); else x.refs[c.to] = cr.id;
@@ -9345,6 +9463,8 @@ function validateImportBatch_(ctx, t, batchId) {
       var r = codeMap(c.ref, c.group)[up];
       if (!r || (c.ref === 'Users' && !r.active)) { x.errs.push([c.key, 'NOT_FOUND']); return; }
       x.refs[c.to] = r[sheetSchema_(c.ref).key];
+      // Cột khóa của dòng đang có (vật tư của liên kết, thiết bị của kế hoạch…) không đổi được: báo lỗi, không lặng lẽ bỏ qua lúc ghi (d4.59)
+      if (x.cur && c.fixed && x.refs[c.to] !== x.cur[c.to]) x.errs.push([c.key, 'INVALID_VALUE']);
     });
     // Ngừng sử dụng chỉ đặt bằng Lưu trữ trong app (như equipment.create/edit)
     if (x.sh.table === 'Equipment' && x.vals.status === 'RETIRED' && !(x.cur && x.cur.status === 'RETIRED')) x.errs.push(['status', 'INVALID_VALUE']);
@@ -9367,6 +9487,7 @@ function validateImportBatch_(ctx, t, batchId) {
       if (x.cur && (x.cur.lifecycle_status !== 'ACTIVE' || x.cur.status !== 'APPROVED')) x.errs.push(['contract_id', 'INVALID_VALUE']);
     }
   });
+  importSelfLoopCheck_(ctx, t, parsed, rowById);
   // Ghi kết quả (dưới khóa, ghi theo khối)
   var nowIso = isoVN_(now_());
   parsed.forEach(function (x) {
@@ -9394,6 +9515,38 @@ function validateImportBatch_(ctx, t, batchId) {
     return b;
   });
   return importSummary_(ctx, batch, false, { mt_fields: mtN, sensitive: sensitive, parsed: parsed });
+}
+
+/** Mã trong file đúng là mã của hồ sơ đang được tham chiếu (id) */
+function refCodeIs_(rowById, c, id, code) {
+  if (c.ref === 'ChecklistTemplates') return code.trim().toLowerCase() === String(id).toLowerCase();
+  var r = rowById(c.ref, id);
+  return !!r && String(r[REF_CODE_COL_[c.ref]] || '').toUpperCase() === code.toUpperCase();
+}
+
+/**
+ * Các dòng tham chiếu lẫn nhau thành vòng (khu vực cha, lộ cấp trên): báo lỗi ngay ở xem trước (d4.59 — trước đây xem trước "sẵn sàng",
+ * lúc ghi dòng nào cũng chờ dòng kia nên lô không bao giờ xong).
+ */
+function importSelfLoopCheck_(ctx, t, parsed, rowById) {
+  t.sheets.forEach(function (sh) {
+    var c = sh.cols.filter(function (k) { return k.type === 'ref' && k.self; })[0];
+    if (!c) return;
+    var inFile = {};
+    parsed.forEach(function (x) { if (x.sh === sh && x.entityId) inFile[x.entityId] = x; });
+    var up = function (id) {
+      var x = inFile[id];
+      if (x && x.refs && x.refs[c.to] !== undefined) return x.refs[c.to];
+      return (rowById(sh.table, id) || {})[c.to] || '';
+    };
+    Object.keys(inFile).forEach(function (id) {
+      if (!inFile[id].refs || !inFile[id].refs[c.to]) return;
+      for (var p = up(id), guard = 0; p && guard < 200; guard++) {
+        if (p === id) { inFile[id].errs.push([c.key, sh.table === 'Circuits' ? 'CIRCUIT_LOOP' : 'INVALID_VALUE']); return; }
+        p = up(p);
+      }
+    });
+  });
 }
 
 var READ_CACHE_ = {};
@@ -9427,7 +9580,7 @@ function batchSensitive_(t, rows) {
     var v = np.v || {};
     if (r.action === 'ADD') return ['start_date', 'end_date', 'renewal_notice_date', 'value', 'currency'].some(function (f) { return v[f] !== undefined && v[f] !== ''; });
     var cur = findOne_('Contracts', 'contract_id', r.entity_id) || {};
-    return ['start_date', 'end_date', 'renewal_notice_date', 'value', 'currency'].some(function (f) { return v[f] !== undefined && String(v[f]) !== String(cur[f] === undefined ? '' : cur[f]); });
+    return ['start_date', 'end_date', 'renewal_notice_date', 'value', 'currency'].some(function (f) { return v[f] !== undefined && !importSame_(cur[f], v[f]); });
   });
 }
 
@@ -9666,7 +9819,7 @@ function commitImportRow_(ctx, t, b, sh, r, importer, group) {
       } else {
         var cur = findOne_('Contracts', 'contract_id', r.entity_id);
         var changed = {};
-        Object.keys(terms).forEach(function (f) { if (String(terms[f]) !== String(cur[f] === undefined ? '' : cur[f])) changed[f] = terms[f]; });
+        Object.keys(terms).forEach(function (f) { if (!importSame_(cur[f], terms[f])) changed[f] = terms[f]; });
         if (eqList.length) p.equipment = eqList;
         res = run('contract.edit', p, r.import_row_id, ev);
         if (Object.keys(changed).length) {
@@ -9684,7 +9837,9 @@ function commitImportRow_(ctx, t, b, sh, r, importer, group) {
       var cc = findOne_('Contracts', 'contract_id', cid);
       if (!cc) throw apiError_('NOT_FOUND');
       var q = rowPayload_(sh, r); delete q.contract_id; if (r.action === 'UPDATE') delete q.equipment_id;
-      res = run('contract.edit', { contract_id: cid, equipment: [q] }, r.import_row_id, cc.record_version);
+      // Lần trước đã ghi mà chưa kịp đánh dấu dòng: gửi lại đúng phiên bản lần đó để nhận ra là một thao tác (d4.59)
+      var ex0 = findOne_('Operations', 'operation_id', r.import_row_id);
+      res = run('contract.edit', { contract_id: cid, equipment: [q] }, r.import_row_id, ex0 ? Number(ex0.expected_version) : cc.record_version);
       break;
     }
     case 'ChecklistTemplates': res = commitChecklistGroup_(r, group, run); break;
@@ -9743,6 +9898,13 @@ function importCommit_(ctx) {
   });
   var b1 = batchById_(p.import_batch_id);
   var importer = userCached_(b1.imported_by);
+  // Không còn dòng chờ mà còn dòng lỗi: bấm Nhập dữ liệu lần nữa = ghi lại đúng các dòng lỗi (d4.59 — trước đây bấm không làm gì mà vẫn báo đã nhập).
+  // Mỗi dòng có operation_id riêng nên dòng đã ghi không ghi trùng.
+  if (!rows0.some(function (r) { return r.validation_status === 'OK'; })) {
+    var retry = rows0.filter(function (r) { return r.validation_status === 'FAILED'; });
+    retry.forEach(function (r) { r.validation_status = 'OK'; r.error_text = ''; });
+    if (retry.length) withWriteLock_(function () { writeRowsBulk_('ImportRows', retry); });
+  }
   var t0 = Date.now();
   var done = 0;
   var order = t.sheets.map(function (s) { return s.name; });
@@ -9789,8 +9951,8 @@ function importCommit_(ctx) {
   });
   MT_DEFER_ = true;
   try {
-    var progressed = true;
-    while (progressed && done < IMPORT_COMMIT_MAX_ && Date.now() - t0 < IMPORT_COMMIT_BUDGET_MS_) {
+    var progressed = true, busy = false;
+    while (progressed && !busy && done < IMPORT_COMMIT_MAX_ && Date.now() - t0 < IMPORT_COMMIT_BUDGET_MS_) {
       progressed = false;
       for (var i = 0; i < pending.length && done < IMPORT_COMMIT_MAX_ && Date.now() - t0 < IMPORT_COMMIT_BUDGET_MS_; i++) {
         var r = pending[i];
@@ -9814,6 +9976,8 @@ function importCommit_(ctx) {
           commitImportRow_(ctx, t, b1, sh, r, importer, group);
           status = 'COMMITTED';
         } catch (e) {
+          // Người khác đang ghi, hết giờ chờ khóa: dòng giữ nguyên "chờ ghi", lượt sau ghi tiếp (d4.59 — trước đây thành dòng lỗi)
+          if (e && e.apiCode === 'SERVER_BUSY') { busy = true; break; }
           status = 'FAILED';
           var code = e && e.apiCode ? e.apiCode : 'INTERNAL_ERROR';
           var list = e && e.apiErrors && e.apiErrors.length ? e.apiErrors.map(function (x) { return { field: x.field, code: x.code }; }) : [{ field: '', code: code }];
@@ -12640,8 +12804,8 @@ function importRowCheckD2_(x) {
       else if (!String(v('plan_dates') || '') && !x.errs.some(function (e) { return e[0] === 'plan_dates'; })) x.errs.push(['plan_dates', 'REQUIRED']);
       if (x.vals.interval_value !== undefined && x.vals.interval_value !== '') x.errs.push(['interval_value', 'INVALID_VALUE']);
       iv = '';
-    } else if (it && x.action === 'ADD' && (iv === undefined || iv === '')) x.errs.push(['interval_value', 'REQUIRED']);
-    if (it && it !== 'DATES' && iv !== undefined && iv !== '') {
+    } else if (it && (iv === undefined || iv === '' || iv === null)) x.errs.push(['interval_value', 'REQUIRED']);
+    if (it && it !== 'DATES' && iv !== undefined && iv !== '' && iv !== null) {
       var maxV = it === 'MONTH' ? 120 : (it === 'DAY' ? 3650 : 100000);
       if (!(Number(iv) >= 1 && Number(iv) <= maxV)) x.errs.push(['interval_value', 'INVALID_VALUE']);
     }
@@ -13746,11 +13910,13 @@ var REPORT_DATASETS_ = {
       var today = todayVN_();
       var vendors = {};
       readRows_('Vendors').forEach(function (v) { vendors[v.vendor_id] = v.vendor_code + ' · ' + v.name; });
-      var ce = {}, nextSvc = {}, lastSvc = {}, openSvc = {};
+      var ce = {}, nextSvc = {}, lastSvc = {}, openSvc = {}, doneSvc = {};
+      // Ngày dịch vụ tiếp theo đã làm rồi thì không còn là "hạn kế tiếp" (d4.59)
+      readRows_('ContractServices').forEach(function (x) { if (!x.archived_at && x.performed_at) doneSvc[x.contract_equipment_id + '|' + x.due_date] = true; });
       readRows_('ContractEquipment').forEach(function (x) {
         if (x.archived_at) return;
         ce[x.contract_id] = (ce[x.contract_id] || 0) + 1;
-        if (isDateStr_(x.next_service_date) && (!nextSvc[x.contract_id] || x.next_service_date < nextSvc[x.contract_id])) nextSvc[x.contract_id] = x.next_service_date;
+        if (isDateStr_(x.next_service_date) && !doneSvc[x.contract_equipment_id + '|' + x.next_service_date] && (!nextSvc[x.contract_id] || x.next_service_date < nextSvc[x.contract_id])) nextSvc[x.contract_id] = x.next_service_date;
       });
       readRows_('ContractServices').forEach(function (x) {
         if (x.archived_at) return;
@@ -13800,6 +13966,9 @@ var REPORT_DATASETS_ = {
       readRows_('Contracts').forEach(function (c) { cons[c.contract_id] = c; });
       readRows_('ContractEquipment').forEach(function (x) { ces[x.contract_equipment_id] = x; });
       var rows = readRows_('ContractServices').filter(function (s) {
+        // Dịch vụ dự kiến chỉ tính của hợp đồng đang hiệu lực: đã kết thúc, đã thay phiên thì không còn "quá hạn chưa làm" (d4.59)
+        var con = cons[s.contract_id] || {};
+        if (!s.performed_at && (con.archived_at || con.lifecycle_status !== 'ACTIVE')) return false;
         return !s.archived_at && rptInRange_(s.performed_at || s.due_date, f) && (!f.status || s.status === f.status);
       }).map(function (s) {
         var c = cons[s.contract_id] || {}, ce = ces[s.contract_equipment_id] || {};
