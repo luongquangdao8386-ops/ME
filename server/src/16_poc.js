@@ -380,5 +380,5 @@ function pocResetPin() {
     });
     writeAudit_({ user_id: SYSTEM_USER, action: 'user.resetPin', entity_type: 'USER', entity_id: u.user_id, before_json: null, after_json: { temp_pin_issued: true }, auth_basis: 'OWNER' });
   });
-  log_('Đã cấp PIN tạm cho ' + code + ' (hạn 72 giờ), mọi phiên cũ của người này đã bị thu hồi.');
+  log_('Đã cấp PIN tạm cho ' + code + ' (hạn ' + setting_('temp_pin_hours') + ' giờ), mọi phiên cũ của người này đã bị thu hồi.');
 }

@@ -215,7 +215,11 @@ function maintenancePlanGroupEdit_(ctx) {
         var seen = {};
         throw validationError_(e2.filter(function (e) { var k = e.field + ':' + e.code; if (seen[k]) return false; seen[k] = true; return true; }));
       }
-      var su = {}, writes = [], out = [], gens = [];
+      var su = {}, writes = [], qrWrites = [], out = [], gens = [];
+      // Phiếu đang mở, thiết bị, tem QR: đọc một lượt cho cả nhóm (trước d4.62 hỏi Sheets cho từng máy — 100 máy quá giờ chờ của app)
+      var wos = planWorkOrders_(), qrOf = {}, pre = { equipment: {}, checklists: {} };
+      readRows_('Equipment').forEach(function (e) { pre.equipment[e.equipment_id] = e; });
+      if (titleCh || ch.active !== undefined) readRows_('QrRegistry').forEach(function (q) { if (wantIds[q.entity_id] && !qrOf[q.entity_id]) qrOf[q.entity_id] = q; });
       rows.forEach(function (cur) {
         var row = clone_(cur); delete row.__row;
         var resumed = cur.active === false && ch.active === true;
@@ -235,23 +239,23 @@ function maintenancePlanGroupEdit_(ctx) {
         if (ch.estimated_minutes !== undefined) row.estimated_minutes = ch.estimated_minutes === '' || ch.estimated_minutes === null ? '' : Number(ch.estimated_minutes);
         if (ch.active !== undefined) row.active = ch.active;
         if (scheduleChanged) {
-          var openWo = openWorkOrderOfPlan_(row.plan_id);
+          var openWo = openWorkOrderOfPlan_(row.plan_id, wos[row.plan_id] || []);
           if (row.interval_type === 'OPERATING_HOURS') row.next_due_date = openWo ? openWo.due_date : '';
           else if (openWo) row.next_due_date = openWo.due_date;
-          else row.next_due_date = planNextDue_(row, cur);
+          else row.next_due_date = planNextDue_(row, cur, wos[row.plan_id] || []);
         }
         cUpdate_(ctx, row);
         writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: row });
         if (titleCh || ch.active !== undefined) {
-          var qr = findOne_('QrRegistry', 'entity_id', row.plan_id);
+          var qr = qrOf[row.plan_id];
           var lv = row.title_vi || row.title_zh, lz = row.title_zh || row.title_vi;
           if (qr && (qr.active !== (row.active !== false) || qr.label_vi !== lv || qr.label_zh !== lz)) {
             var q2 = clone_(qr); delete q2.__row; q2.active = row.active !== false; q2.label_vi = lv; q2.label_zh = lz;
-            writes.push({ sheet: 'QrRegistry', mode: 'update', row: q2 });
+            qrWrites.push({ sheet: 'QrRegistry', mode: 'update', row: q2 });
           }
         }
         if (scheduleChanged) {
-          var gen = maybeGenerateForPlan_(st, su, row, writes);
+          var gen = openWorkOrderOfPlan_(row.plan_id, wos[row.plan_id] || []) ? null : maybeGenerateForPlan_(st, su, row, writes, pre);
           if (gen) {
             if (row.interval_type === 'OPERATING_HOURS') row.next_due_date = gen.due_date;
             gens.push({ plan_id: row.plan_id, work_order_id: gen.work_order_id, work_order_code: gen.work_order_code, due_date: gen.due_date });
@@ -262,7 +266,7 @@ function maintenancePlanGroupEdit_(ctx) {
       var after = {};
       Object.keys(ch).forEach(function (k) { after[k] = ch[k]; });
       return {
-        writes: writes, state: su,
+        writes: writes.concat(qrWrites), state: su,
         result: { entity_type: 'MAINTENANCE_PLAN', plan_group_id: p.plan_group_id, plans: out, generated_work_orders: gens },
         record_version: out.length ? out[0].record_version : 0,
         audit: {

@@ -196,13 +196,13 @@ function adminSetupOwner() {
   });
   ['SETUP_OWNER_CODE', 'SETUP_OWNER_NAME', 'SETUP_OWNER_TEMP_PIN'].forEach(delProp_);
   if (created === 'EXISTS') log_('Đã có owner đang hoạt động — không tạo thêm. Đã xóa 3 khóa SETUP_OWNER_*.');
-  else log_('Đã tạo owner ' + code + ' (cấp 4). Đăng nhập bằng PIN tạm trong 72 giờ, app sẽ bắt đổi PIN. Đã xóa 3 khóa SETUP_OWNER_*.');
+  else log_('Đã tạo owner ' + code + ' (cấp 4). Đăng nhập bằng PIN tạm trong ' + setting_('temp_pin_hours') + ' giờ, app sẽ bắt đổi PIN. Đã xóa 3 khóa SETUP_OWNER_*.');
 }
 
 /**
  * Owner quên PIN (cả THỬ lẫn THẬT): trong app không ai được động tới owner trừ chính owner (4.4.16 ⁹),
  * nên người giữ tài khoản Google M&E cấp PIN tạm từ trình soạn. Đặt OWNER_RESET_TEMP_PIN (6 số) rồi chạy hàm này;
- * khóa tự xóa ngay, không ghi PIN vào log. Owner đăng nhập bằng PIN tạm trong 72 giờ và phải đổi PIN; mọi phiên cũ bị thu hồi.
+ * khóa tự xóa ngay, không ghi PIN vào log. Owner đăng nhập bằng PIN tạm trong hạn (temp_pin_hours, mặc định 72 giờ) và phải đổi PIN; mọi phiên cũ bị thu hồi.
  */
 function adminResetOwnerPin() {
   if (!prop_('BUSINESS_SPREADSHEET_ID')) throw new Error('Chưa setup — chạy setup trước.');
@@ -226,7 +226,7 @@ function adminResetOwnerPin() {
     writeAudit_({ user_id: SYSTEM_USER, action: 'user.resetPin', entity_type: 'USER', entity_id: u.user_id, before_json: null, after_json: { temp_pin_issued: true, by: 'adminResetOwnerPin' }, auth_basis: 'OWNER' });
     return u.employee_code;
   });
-  log_('Đã cấp PIN tạm cho owner ' + code + ' (hạn 72 giờ). Mọi phiên cũ của owner đã bị thu hồi; đăng nhập rồi đổi PIN ngay. Đã xóa OWNER_RESET_TEMP_PIN.');
+  log_('Đã cấp PIN tạm cho owner ' + code + ' (hạn ' + setting_('temp_pin_hours') + ' giờ). Mọi phiên cũ của owner đã bị thu hồi; đăng nhập rồi đổi PIN ngay. Đã xóa OWNER_RESET_TEMP_PIN.');
 }
 
 var TRIGGER_FUNCS_ = ['sendExpiryDigest', 'runBackgroundJobs', 'backupData'];

@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshServer, ownerClient, makeClient, userClient, uuid, fakeJpegB64, OWNER_CODE, OWNER_PIN } from '../helpers.mjs';
+import { world } from '../world.mjs';
 
 const MIN = 60000;
 const reauth = (c) => c.call('auth.reauth', { pin: OWNER_PIN }).data.reauth_token;
@@ -255,4 +256,138 @@ test('R12 lưu trữ theo năm: hai lượt gọi gần như cùng lúc thì ch�
   assert.equal(run.phase, 'BACKUP');
   assert.equal(env.g.listBackups_().length, n);
   assert.equal(Number(env.props.getProperty('ARCHIVE_LEASE')), t + 5 * MIN, 'không gỡ chỗ của lượt A');
+});
+
+/* ---------------- Tốc độ khi dữ liệu nhiều ---------------- */
+
+/** Số lượt gọi Google Sheets (đọc, ghi, tìm) trong fn — trên Google thật mỗi lượt khoảng 0,05–0,2 giây */
+function sheetCalls(env, fn) {
+  const sheet = env.ssApp.openById(env.props.getProperty('BUSINESS_SPREADSHEET_ID')).getSheets()[0];
+  const protos = [Object.getPrototypeOf(sheet), Object.getPrototypeOf(sheet.getRange(1, 1))];
+  const names = ['getLastRow', 'getValues', 'getValue', 'setValues', 'setValue', 'createTextFinder'];
+  let n = 0, inner = 0;
+  const saved = [];
+  protos.forEach((P) => names.filter((m) => typeof P[m] === 'function').forEach((m) => {
+    const f = P[m]; saved.push([P, m, f]);
+    P[m] = function (...a) { if (!inner) n++; inner++; try { return f.apply(this, a); } finally { inner--; } };
+  }));
+  try { fn(); } finally { saved.forEach(([P, m, f]) => { P[m] = f; }); }
+  return n;
+}
+/** Chép dòng đầu của bảng thành n dòng mới (ghi thẳng, như dữ liệu đã có từ trước) */
+function clone(env, name, key, n, over) {
+  const base = env.rows(name)[0];
+  const rows = Array.from({ length: n }, (_, i) => { const r = { ...base, [key]: uuid(), ...over(i) }; delete r.__row; return r; });
+  env.g.dbReset_();
+  env.g.withWriteLock_(() => env.g.insertRows_(name, rows));
+  env.g.dbReset_();
+  return rows;
+}
+/** n kế hoạch, mỗi máy một kế hoạch, hạn `due` */
+function plansWorld(n, due) {
+  const w = world({ approval: false });
+  const { env } = w;
+  const eqs = clone(env, 'Equipment', 'equipment_id', n, (i) => ({ equipment_code: 'TB-' + (2000 + i) }));
+  const plans = clone(env, 'MaintenancePlans', 'plan_id', n, (i) => ({ plan_code: 'KH-' + (2000 + i), equipment_id: eqs[i].equipment_id, active: true, archived_at: '', next_due_date: due }));
+  return { ...w, eqs, plans };
+}
+
+test('R13 việc nền sinh phiếu bảo trì: số lượt gọi Sheets không tăng theo số kế hoạch và số phiếu cũ (giữ khóa ghi suốt lúc đó)', () => {
+  const { env, plans } = plansWorld(80, '2027-06-01');
+  // Hai năm phiếu đã đóng, xen kẽ giữa các kế hoạch
+  clone(env, 'WorkOrders', 'work_order_id', 80 * 8, (i) => ({ work_order_code: 'BT-OLD-' + i, plan_id: plans[i % 80].plan_id, status: 'COMPLETED', archived_at: '' }));
+  clone(env, 'WorkOrders', 'work_order_id', 40, (i) => ({ work_order_code: 'BT-MO-' + i, plan_id: plans[i].plan_id, status: 'ASSIGNED', archived_at: '' }));
+  env.g.dbReset_();
+  assert.equal(env.g.generateDueWorkOrders_(), 0);
+  env.g.dbReset_();
+  const n = sheetCalls(env, () => env.g.generateDueWorkOrders_());
+  assert.ok(n <= 40, n + ' lượt gọi Sheets cho 80 kế hoạch chưa có gì để sinh');
+});
+
+test('R14 nhiều kế hoạch tới hạn cùng ngày: sinh theo mẻ, nhả khóa ghi giữa các mẻ; Google ngắt giữa chừng thì các mẻ trước vẫn còn, lượt sau làm nốt', () => {
+  const { env, plans } = plansWorld(90, '2026-12-14');
+  const mine = () => env.rows('WorkOrders').filter((x) => plans.some((p) => p.plan_id === x.plan_id));
+  const before = env.rows('WorkOrders').length;
+  const real = env.g.newWorkOrder_;
+  let made = 0;
+  env.g.newWorkOrder_ = (...a) => { if (++made > 60) throw new Error('Exceeded maximum execution time'); return real(...a); };
+  try { env.g.generateDueWorkOrders_(); } catch (e) { /* lượt trigger bị Google ngắt */ }
+  env.g.newWorkOrder_ = real;
+  const first = mine().length;
+  assert.ok(first >= 20 && first < 90, 'mẻ đầu đã ghi: ' + first);
+  env.g.dbReset_();
+  const n = sheetCalls(env, () => env.g.generateDueWorkOrders_());
+  const rows = mine();
+  assert.equal(rows.length, 90);
+  assert.equal(new Set(rows.map((x) => x.plan_id)).size, 90, 'mỗi kế hoạch đúng một phiếu');
+  assert.equal(new Set(env.rows('WorkOrders').map((x) => x.work_order_code)).size, env.rows('WorkOrders').length, 'mã phiếu không trùng');
+  assert.ok(env.rows('WorkOrders').length >= before + 90);
+  const ids = new Set(rows.map((x) => x.work_order_id));
+  assert.equal(env.rows('AuditLogs').filter((a) => a.action === 'maintenance.wo.create' && ids.has(a.entity_id)).length, 90, 'nhật ký đủ từng phiếu');
+  assert.ok(rows.every((x) => x.sync_revision > 0));
+  assert.equal(env.g.generateDueWorkOrders_(), 0);
+  assert.ok(n <= (90 - first) * 5 + 80, n + ' lượt gọi Sheets cho ' + (90 - first) + ' phiếu');
+});
+
+test('R15 đọc các dòng của một hồ sơ (kết quả từng bước, dòng Excel, nhật ký…): đọc theo khối, kết quả giống hệt đọc từng dòng', () => {
+  const { env } = world({ approval: false });
+  const { g } = env;
+  const b = uuid(), other = uuid();
+  const mk = (id, i) => ({ import_row_id: uuid(), import_batch_id: id, row_number: i, validation_status: 'PENDING', normalized_payload_json: JSON.stringify({ s: 'x', raw: { a: 'ô ' + i } }) });
+  g.withWriteLock_(() => g.insertRows_('ImportRows', [
+    ...Array.from({ length: 150 }, (_, i) => mk(b, i + 1)), ...Array.from({ length: 70 }, (_, i) => mk(other, i + 1)),
+    ...Array.from({ length: 30 }, (_, i) => mk(i % 3 ? other : b, 200 + i))]));
+  g.dbReset_();
+  const one = g.findRowNums_('ImportRows', 'import_batch_id', b).map((r) => g.readRowAt_('ImportRows', r));
+  g.dbReset_();
+  let all;
+  const n = sheetCalls(env, () => { all = g.findAll_('ImportRows', 'import_batch_id', b); });
+  assert.equal(all.length, 160);
+  assert.equal(JSON.stringify(all), JSON.stringify(one));
+  assert.ok(n <= 8, n + ' lượt gọi Sheets để đọc 160 dòng');
+  assert.equal(g.findAll_('ImportRows', 'import_batch_id', uuid()).length, 0);
+});
+
+test('R16 sửa lịch cả nhóm 60 máy: không hỏi Sheets cho từng máy (trước: 100 máy quá giờ chờ của app, khóa ghi hơn một phút); kết quả từng máy vẫn đúng', () => {
+  const { env, o, x, plans } = plansWorld(60, '2027-03-05');
+  const gid = uuid();
+  const plansOf = () => env.rows('MaintenancePlans').filter((p) => p.plan_group_id === gid);
+  const items = plans.map((p, i) => ({ plan_id: uuid(), equipment_id: p.equipment_id, anchor_date: i < 3 ? '2026-12-12' : '2027-03-01' }));
+  const cr = o.write('maintenance.plan.group', { plan_group_id: gid, title_vi: 'Bảo dưỡng nhóm', interval_type: 'MONTH', interval_value: 1, plans: items }, x);
+  assert.equal(cr.ok, true, json(cr));
+  assert.equal(cr.data.generated_work_orders.length, 3, '3 máy tới hạn có phiếu ngay');
+  // Phiếu cũ đã đóng của các máy trong nhóm
+  clone(env, 'WorkOrders', 'work_order_id', 300, (i) => ({ work_order_code: 'BT-G-' + i, plan_id: items[i % 60].plan_id, status: 'COMPLETED', archived_at: '' }));
+  const before = plansOf();
+  let r;
+  const n = sheetCalls(env, () => {
+    r = o.write('maintenance.plan.group_edit', { plan_group_id: gid, plan_ids: before.map((p) => p.plan_id), versions: Object.fromEntries(before.map((p) => [p.plan_id, p.record_version])),
+      changes: { interval_value: 2, title_vi: 'Bảo dưỡng nhóm 2 tháng' }, reason: 'đổi chu kỳ' }, x);
+  });
+  assert.equal(r.ok, true, json(r));
+  const after = plansOf();
+  assert.equal(after.length, 60);
+  after.forEach((p) => {
+    const b = before.find((q) => q.plan_id === p.plan_id);
+    assert.equal(p.interval_value, 2);
+    assert.equal(p.title_vi, 'Bảo dưỡng nhóm 2 tháng');
+    assert.equal(p.record_version, b.record_version + 1);
+    assert.equal(p.equipment_id, b.equipment_id);
+    assert.equal(p.next_due_date, b.anchor_date === '2026-12-12' ? '2026-12-12' : '2027-03-01', 'hạn theo phiếu đang mở / ngày mốc');
+    assert.equal(env.rows('QrRegistry').find((q) => q.entity_id === p.plan_id).label_vi, 'Bảo dưỡng nhóm 2 tháng');
+    assert.equal(p.sync_revision, after[0].sync_revision);
+  });
+  assert.ok(n <= 120, n + ' lượt gọi Sheets để sửa 60 máy');
+});
+
+test('R17 owner quên PIN: nhật ký trình soạn ghi đúng số giờ hạn PIN tạm theo Cấu hình', () => {
+  const env = freshServer();
+  const c = ownerClient(env);
+  const r = c.write('settings.edit', { changes: { temp_pin_hours: 24 }, reason: 'x' }, { reauth_token: reauth(c) });
+  assert.equal(r.ok, true, json(r));
+  env.props.setProperty('OWNER_RESET_TEMP_PIN', '739152');
+  env.g.adminResetOwnerPin();
+  const u = env.rows('Users').find((x) => x.employee_code === OWNER_CODE);
+  assert.equal(Math.round((Date.parse(u.temp_pin_expires_at) - env.g.now_().getTime()) / 3600000), 24);
+  assert.match(env.logs.join('\n'), /hạn 24 giờ/);
 });

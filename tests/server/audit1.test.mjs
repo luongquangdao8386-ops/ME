@@ -162,8 +162,9 @@ test('S1i thao tác rất dài (không lưu được nội dung) đứt giữa c
   const { env, c, kt2, wo, steps } = setup({ items: 100 });
   const id = wo();
   const o = op('maintenance.execute', { work_order_id: id, results: steps(id).map((s) => ({ result_id: s.result_id, result_status: 'PASS', note_vi: 'ghi chú dài '.repeat(150), note_zh: '备注'.repeat(300) })) }, { expected_version: 1 });
-  const real = env.g.writeRow_; let n = 0;
-  env.g.writeRow_ = (...a) => { if (++n === 40) { env.g.writeRow_ = real; throw new Error('Service Spreadsheets failed'); } return real(...a); };
+  // Đứt sau khi ghi dòng phiếu, trước khi ghi khối kết quả từng bước (d4.62: các dòng liền nhau ghi một lượt)
+  const real = env.g.writeRowBlock_; let n = 0;
+  env.g.writeRowBlock_ = (...a) => { if (++n === 2) { env.g.writeRowBlock_ = real; throw new Error('Service Spreadsheets failed'); } return real(...a); };
   assert.equal(push(c, o).code, 'INTERNAL_ERROR');
   const cur = cursorOf(kt2);
   const r = push(c, o);

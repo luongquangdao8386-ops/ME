@@ -142,9 +142,10 @@ function latestChecklist_(templateId, allRows) {
 }
 
 /** Chụp checklist vào phiếu: dòng WorkOrderResults PENDING (nhãn, đơn vị, giới hạn lúc làm) */
-function snapshotResults_(ctxUser, woId, templateId) {
+function snapshotResults_(ctxUser, woId, templateId, lists) {
   if (!templateId) return { revision: '', rows: [] };
-  var cl = latestChecklist_(templateId);
+  var cl = lists && lists[templateId] || latestChecklist_(templateId);
+  if (lists) lists[templateId] = cl;
   var nowIso = isoVN_(now_());
   var rows = cl.items.map(function (it) {
     return {
@@ -163,11 +164,11 @@ function snapshotResults_(ctxUser, woId, templateId) {
 
 /**
  * Dòng phiếu mới (chưa ghi). opts: {id, equipment_id, title_vi, title_zh, title_meta, due_date, priority, assignee, plan,
- * template_id, source, created_by}. Trả {wo, results, qr, su}.
+ * template_id, source, created_by, equipment? (đã đọc), checklists? {template_id: checklist đã đọc}}. Trả {wo, results, qr, su}.
  */
 function newWorkOrder_(st, su, opts) {
   var code = allocCode_(st, su, 'WORK_ORDER', null, opts.due_date);
-  var snap = snapshotResults_(opts.created_by, opts.id, opts.template_id);
+  var snap = snapshotResults_(opts.created_by, opts.id, opts.template_id, opts.checklists);
   var nowIso = isoVN_(now_());
   var wo = {
     work_order_id: opts.id, work_order_code: code, plan_id: opts.plan ? opts.plan.plan_id : '', equipment_id: opts.equipment_id,
@@ -182,7 +183,7 @@ function newWorkOrder_(st, su, opts) {
     updated_at: nowIso, updated_by: opts.created_by, archived_at: ''
   };
   var qrKey = allocQrKey_();
-  var eq = findOne_('Equipment', 'equipment_id', opts.equipment_id);
+  var eq = opts.equipment || findOne_('Equipment', 'equipment_id', opts.equipment_id);
   var qr = qrRow_(qrKey, 'WORK_ORDER', opts.id, code, wo.title_vi || wo.title_zh, wo.title_zh || wo.title_vi);
   return { wo: wo, results: snap.rows, qr: qr, qr_key: qrKey, equipment: eq };
 }
@@ -194,9 +195,21 @@ function openWorkOrderOfPlan_(planId, rows) {
   })[0] || null;
 }
 
+/** Phiếu của mọi kế hoạch, đọc một lượt: {plan_id: [{work_order_id, plan_id, status, archived_at, due_date, next_due_date}]} */
+function planWorkOrders_() {
+  var out = {};
+  readCols_('WorkOrders', ['plan_id', 'status', 'archived_at', 'due_date', 'next_due_date']).forEach(function (w) {
+    if (w.plan_id) (out[w.plan_id] = out[w.plan_id] || []).push(w);
+  });
+  return out;
+}
+
 /** Lượt đọc giờ chạy mới nhất (theo lúc đọc, cùng lúc thì lượt ghi sau) */
 function latestHours_(equipmentId) {
   var list = findAll_('OperatingReadings', 'equipment_id', equipmentId).filter(function (r) { return !r.archived_at; });
+  return newestHours_(list);
+}
+function newestHours_(list) {
   list.sort(function (a, b) {
     return String(b.measured_at).localeCompare(String(a.measured_at)) || String(b.created_at).localeCompare(String(a.created_at)) ||
       Number(b.cumulative_hours) - Number(a.cumulative_hours);
@@ -242,12 +255,12 @@ function hoursFloor_(equipmentId, at, excludeWoId) {
 /**
  * Kế hoạch tới hạn → thêm phiếu vào writes (dưới khóa). Lịch: hạn − hôm nay ≤ wo_generate_days_ahead.
  * Giờ chạy: giờ đọc mới nhất ≥ target. Không sinh khi kế hoạch ngừng, thiết bị lưu trữ hoặc đang có phiếu mở.
- * Trả phiếu mới hoặc null.
+ * Trả phiếu mới hoặc null. pre (việc nền, đã đọc sẵn cho mọi kế hoạch): {equipment: {id: dòng}, checklists: {}} — kế hoạch không có phiếu mở.
  */
-function maybeGenerateForPlan_(st, su, plan, writes) {
+function maybeGenerateForPlan_(st, su, plan, writes, pre) {
   if (!plan || plan.active === false || plan.archived_at) return null;
-  if (openWorkOrderOfPlan_(plan.plan_id)) return null;
-  var eq = findOne_('Equipment', 'equipment_id', plan.equipment_id);
+  if (!pre && openWorkOrderOfPlan_(plan.plan_id)) return null;
+  var eq = pre ? pre.equipment[plan.equipment_id] : findOne_('Equipment', 'equipment_id', plan.equipment_id);
   if (!eq || eq.archived_at) return null;
   var today = todayVN_();
   var due = '';
@@ -267,7 +280,8 @@ function maybeGenerateForPlan_(st, su, plan, writes) {
     id: uuid_(), equipment_id: plan.equipment_id, title_vi: plan.title_vi, title_zh: plan.title_zh,
     title_meta: plan.i18n_meta && plan.i18n_meta.title, due_date: due, priority: plan.priority || 'NORMAL',
     assignee: plan.assignee_user_id && workerOk_(plan.assignee_user_id) ? plan.assignee_user_id : '', plan: plan,
-    template_id: plan.checklist_template_id, source: 'PLAN', created_by: SYSTEM_USER
+    template_id: plan.checklist_template_id, source: 'PLAN', created_by: SYSTEM_USER,
+    equipment: eq, checklists: pre && pre.checklists
   });
   writes.push({ sheet: 'WorkOrders', mode: 'insert', row: gen.wo });
   gen.results.forEach(function (r) { writes.push({ sheet: 'WorkOrderResults', mode: 'insert', row: r }); });
@@ -278,38 +292,70 @@ function maybeGenerateForPlan_(st, su, plan, writes) {
 /**
  * Trigger: sinh phiếu cho mọi kế hoạch tới hạn (SYSTEM). Ghi dưới khóa, tăng sync_revision, AuditLogs.
  * Gọi từ runBackgroundJobs (3 giờ/lần) và sendExpiryDigest (hằng ngày). Trả số phiếu đã sinh.
+ * d4.62: đọc phiếu đang mở, thiết bị, giờ chạy một lượt cho mọi kế hoạch (trước hỏi Sheets cho từng kế hoạch, đọc từng phiếu cũ — vài trăm kế
+ * hoạch thì khóa ghi vài phút mỗi 3 giờ); sinh từng mẻ WO_GEN_BATCH_ phiếu, nhả khóa giữa các mẻ (Google ngắt thì các mẻ trước vẫn còn).
  */
+var WO_GEN_BATCH_ = 30;
 function generateDueWorkOrders_() {
   if (releasedDot_() < 2) return 0;
-  return withWriteLock_(function () {
-    var st = readState_();
-    var su = {}, writes = [];
-    var made = [];
-    readRows_('MaintenancePlans').forEach(function (plan) {
-      var wo = maybeGenerateForPlan_(st, su, plan, writes);
-      if (!wo) return;
-      made.push(wo);
-      if (plan.interval_type === 'OPERATING_HOURS') {
-        var pl = clone_(plan); delete pl.__row; pl.next_due_date = wo.due_date;
-        cUpdate_({ user: { user_id: SYSTEM_USER } }, pl);
-        writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: pl });
-      }
-    });
-    if (!writes.length) return 0;
-    var rev = Number(stateGet_(st, 'sync_revision', 0)) + 1;
-    var touched = {};
-    writes.forEach(function (w) {
-      if (sheetSchema_(w.sheet).cols.indexOf('sync_revision') >= 0) w.row.sync_revision = rev;
-      touched[w.sheet] = true;
-    });
-    su.sync_revision = ['INT', rev];
-    Object.keys(touched).forEach(function (s) { su['table_rev.' + s] = ['INT', rev]; });
-    commitRows_(st, su, SYSTEM_USER, function () { applyWrites_(writes, false); });
-    made.forEach(function (wo) {
-      writeAudit_({ user_id: SYSTEM_USER, action: 'maintenance.wo.create', entity_type: 'WORK_ORDER', entity_id: wo.work_order_id, before_json: null, after_json: { work_order_code: wo.work_order_code, plan_id: wo.plan_id, due_date: wo.due_date, source: 'PLAN' }, auth_basis: 'SYSTEM' });
-    });
-    return made.length;
+  for (var total = 0; ;) {
+    var r = withWriteLock_(generateDueBatch_);
+    total += r.made;
+    if (!r.more || !r.made) return total;
+    dbReset_();
+  }
+}
+
+/** Kế hoạch đang chạy, chưa có phiếu mở và tới hạn (planMayBeDue_); equipment = các máy còn dùng. Mỗi bảng đọc một lượt. */
+function duePlans_() {
+  var plans = readRows_('MaintenancePlans').filter(function (p) { return p.active !== false && !p.archived_at; });
+  if (!plans.length) return { plans: [], equipment: {} };
+  var latest = {};
+  if (plans.some(function (p) { return p.interval_type === 'OPERATING_HOURS'; })) {
+    readRows_('OperatingReadings').forEach(function (r) { if (!r.archived_at) (latest[r.equipment_id] = latest[r.equipment_id] || []).push(r); });
+    Object.keys(latest).forEach(function (id) { latest[id] = newestHours_(latest[id]); });
+  }
+  plans = plans.filter(function (p) { return planMayBeDue_(p, latest[p.equipment_id]); });
+  if (!plans.length) return { plans: [], equipment: {} };
+  var wos = planWorkOrders_();
+  plans = plans.filter(function (p) { return !openWorkOrderOfPlan_(p.plan_id, wos[p.plan_id] || []); });
+  var equipment = {};
+  if (plans.length) readRows_('Equipment').forEach(function (e) { if (!e.archived_at) equipment[e.equipment_id] = e; });
+  return { plans: plans.filter(function (p) { return !!equipment[p.equipment_id]; }), equipment: equipment };
+}
+
+/** Một mẻ (dưới khóa ghi): {made, more} */
+function generateDueBatch_() {
+  var due = duePlans_();
+  if (!due.plans.length) return { made: 0, more: false };
+  var st = readState_();
+  var su = {}, writes = [];
+  var made = [];
+  var pre = { equipment: due.equipment, checklists: {} };
+  due.plans.slice(0, WO_GEN_BATCH_).forEach(function (plan) {
+    var wo = maybeGenerateForPlan_(st, su, plan, writes, pre);
+    if (!wo) return;
+    made.push(wo);
+    if (plan.interval_type === 'OPERATING_HOURS') {
+      var pl = clone_(plan); delete pl.__row; pl.next_due_date = wo.due_date;
+      cUpdate_({ user: { user_id: SYSTEM_USER } }, pl);
+      writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: pl });
+    }
   });
+  if (!writes.length) return { made: 0, more: false };
+  var rev = Number(stateGet_(st, 'sync_revision', 0)) + 1;
+  var touched = {};
+  writes.forEach(function (w) {
+    if (sheetSchema_(w.sheet).cols.indexOf('sync_revision') >= 0) w.row.sync_revision = rev;
+    touched[w.sheet] = true;
+  });
+  su.sync_revision = ['INT', rev];
+  Object.keys(touched).forEach(function (s) { su['table_rev.' + s] = ['INT', rev]; });
+  commitRows_(st, su, SYSTEM_USER, function () { applyWrites_(writes, false); });
+  writeAudits_(made.map(function (wo) {
+    return { user_id: SYSTEM_USER, action: 'maintenance.wo.create', entity_type: 'WORK_ORDER', entity_id: wo.work_order_id, before_json: null, after_json: { work_order_code: wo.work_order_code, plan_id: wo.plan_id, due_date: wo.due_date, source: 'PLAN' }, auth_basis: 'SYSTEM' };
+  }));
+  return { made: made.length, more: due.plans.length > WO_GEN_BATCH_ };
 }
 
 /* ---------------- Mẫu checklist ---------------- */
@@ -1065,10 +1111,10 @@ function repairFromWorkOrder_(ctx, st, su, w, results, severity) {
 
 /* ---------------- Nghiệm thu, hủy ---------------- */
 
-/** Hạn muộn nhất trong các phiếu đã đóng (xong/hủy) của một kế hoạch ('' nếu chưa có) */
-function planLastClosedDue_(planId) {
+/** Hạn muộn nhất trong các phiếu đã đóng (xong/hủy) của một kế hoạch ('' nếu chưa có); wos: phiếu của kế hoạch, đã đọc sẵn */
+function planLastClosedDue_(planId, wos) {
   var last = '';
-  findAll_('WorkOrders', 'plan_id', planId).forEach(function (w) {
+  (wos || findAll_('WorkOrders', 'plan_id', planId)).forEach(function (w) {
     if (w.archived_at || (w.status !== 'COMPLETED' && w.status !== 'CANCELLED')) return;
     if (isDateStr_(w.due_date) && w.due_date > last) last = w.due_date;
     if (w.status === 'CANCELLED' && isDateStr_(w.next_due_date) && w.next_due_date > last) last = w.next_due_date; // kỳ gốc của phiếu dời hạn
@@ -1079,9 +1125,9 @@ function planLastClosedDue_(planId) {
 /**
  * Hạn kế tiếp khi tạo/sửa/chạy lại kế hoạch lịch đang không có phiếu mở (cur: bản trước khi sửa, null khi tạo mới). Không đưa lại kỳ
  * đã làm hoặc đã hủy (d4.58): lịch không đổi thì giữ hạn kế tiếp đang có; đổi lịch thì tính sau hạn phiếu đã đóng muộn nhất. Riêng ngày mốc
- * mới đặt từ hôm nay trở đi thì theo đúng ngày mốc đó.
+ * mới đặt từ hôm nay trở đi thì theo đúng ngày mốc đó. wos: phiếu của kế hoạch, đã đọc sẵn (sửa cả nhóm).
  */
-function planNextDue_(row, cur) {
+function planNextDue_(row, cur, wos) {
   var today = todayVN_();
   if (!cur) return occurrenceFrom_(row, today, false);
   var dates = row.interval_type === 'DATES';
@@ -1090,7 +1136,7 @@ function planNextDue_(row, cur) {
     : String(cur.interval_value) === String(row.interval_value) && String(cur.anchor_date || '') === String(row.anchor_date || ''));
   if (same && nd >= today && occurrenceFrom_(row, nd, false) === nd) return nd;
   if (!dates && String(cur.anchor_date || '') !== String(row.anchor_date || '') && String(row.anchor_date || '') >= today) return occurrenceFrom_(row, today, false);
-  var last = planLastClosedDue_(cur.plan_id);
+  var last = planLastClosedDue_(cur.plan_id, wos);
   // Theo ngày KH năm: mọi ngày của danh sách cũ trước hạn kế tiếp đều đã có phiếu (kể cả phiếu dời hạn sớm hơn ngày kế hoạch)
   if (last && dates && cur.interval_type === 'DATES') planDatesOf_(cur).forEach(function (d) { if ((!nd || d < nd) && d > last) last = d; });
   return last && last >= today ? occurrenceFrom_(row, last, true) : occurrenceFrom_(row, today, false);

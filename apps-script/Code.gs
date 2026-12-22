@@ -1,5 +1,5 @@
 /**
- * M&E · 机电管理 — Code.gs 1.0.0-d4.61
+ * M&E · 机电管理 — Code.gs 1.0.0-d4.62
  * TỆP TẠO TỰ ĐỘNG từ server/src/*.js bằng "npm run build". Không sửa tay.
  * Dán toàn bộ nội dung vào tệp Code.gs của dự án Apps Script M&E.
  * Không chứa ID, khóa bí mật hay dữ liệu: các giá trị đó nằm trong Thuộc tính tập lệnh.
@@ -13,7 +13,7 @@
  * ===================================================================== */
 
 var APP_ID = 'ME';
-var SERVER_VERSION = '1.0.0-d4.61';
+var SERVER_VERSION = '1.0.0-d4.62';
 var API_CONTRACT_VERSION = '1.0';
 var SCHEMA_VERSION = '1.5.9';  // 1.5.0 = Đợt 1; 1.5.2 = thêm 10 sheet Đợt 2; 1.5.3 = thêm 10 sheet Đợt 3; 1.5.4 = thêm ResetRuns, ResetFiles (Đợt 4);
                                // 1.5.5 = kế hoạch năm: MaintenancePlans.plan_group_id + sheet AnnualPlans ("đợt" 5, d4.18);
@@ -1022,7 +1022,26 @@ function findOne_(name, col, value) {
 }
 
 function findAll_(name, col, value) {
-  return findRowNums_(name, col, value).map(function (r) { return readRowAt_(name, r); });
+  return readRowsAt_(name, findRowNums_(name, col, value));
+}
+
+/**
+ * Đọc các dòng theo số dòng (giữ thứ tự): dòng gần nhau (cách ≤ READ_GAP_) gom thành một khối, mỗi khối một lượt gọi Sheets. Trước d4.62 mỗi
+ * dòng một lượt gọi → lô Excel 1 000 dòng, phiếu nhiều bước, kế hoạch có nhiều phiếu cũ rất chậm.
+ */
+var READ_GAP_ = 40;
+var READ_BLOCK_ = 2000;
+function readRowsAt_(name, nums) {
+  if (!nums.length) return [];
+  var h = hdr_(name), sheet = sh_(name), at = {};
+  var asc = nums.slice().sort(function (a, b) { return a - b; });
+  var i = 0;
+  while (i < asc.length) {
+    var start = asc[i], end = start;
+    while (i < asc.length && asc[i] - end <= READ_GAP_ && asc[i] - start < READ_BLOCK_) { end = asc[i]; i++; }
+    sheet.getRange(start, 1, end - start + 1, h.cols.length).getValues().forEach(function (v, k) { at[start + k] = v; });
+  }
+  return nums.map(function (r) { return rowToObj_(name, h, at[r], r); });
 }
 
 function ensureRows_(sheet, needLastRow, name) {
@@ -1059,6 +1078,13 @@ function insertRows_(name, objs) {
 function writeRow_(name, rowNum, obj) {
   var h = hdr_(name);
   sh_(name).getRange(rowNum, 1, 1, h.cols.length).setValues([objToRow_(name, h, obj)]);
+}
+
+/** Ghi nhiều dòng liền nhau từ dòng start, một lượt gọi Sheets */
+function writeRowBlock_(name, start, objs) {
+  if (objs.length === 1) { writeRow_(name, start, objs[0]); return; }
+  var h = hdr_(name);
+  sh_(name).getRange(start, 1, objs.length, h.cols.length).setValues(objs.map(function (o) { return objToRow_(name, h, o); }));
 }
 
 /** Ghi một vài ô của một dòng */
@@ -2599,18 +2625,22 @@ function normalizeForHash_(o) {
   return out;
 }
 
-function writeAudit_(a) {
+function writeAudit_(a) { writeAudits_([a]); }
+
+/** Nhiều dòng nhật ký một lượt ghi */
+function writeAudits_(list) {
+  if (!list.length) return;
   var lim = function (v) {
     if (v === null || v === undefined) return '';
     var s = JSON.stringify(redact_(v));
     return s.length > 4000 ? JSON.stringify({ truncated: true, size: s.length }) : s;
   };
-  insertRows_('AuditLogs', [{
+  insertRows_('AuditLogs', list.map(function (a) { return {
     audit_id: uuid_(), occurred_at: isoVN_(now_()), user_id: a.user_id, device_id: isUuidV4_(a.device_id) ? a.device_id : '',
     action: a.action, entity_type: a.entity_type || '', entity_id: a.entity_id || '', before_json: lim(a.before_json),
     after_json: lim(a.after_json), operation_id: a.operation_id || '', import_batch_id: a.import_batch_id || '',
     dataset_epoch: sysProps_().dataset_epoch, reason: a.reason || '', auth_basis: a.auth_basis || ''
-  }]);
+  }; }));
 }
 
 /**
@@ -2642,9 +2672,28 @@ function existingOpResponse_(ctx, ex, hash) {
   throw apiError_('RECOVERY_REQUIRED', { operation_state: ex.state });
 }
 
-/** Ghi các dòng của kế hoạch. Chế độ replay: bỏ qua dòng đã có/đã áp. */
+/**
+ * Ghi các dòng của kế hoạch. Chế độ replay: bỏ qua dòng đã có/đã áp.
+ * Nhiều dòng sửa cùng bảng (sửa cả nhóm máy, nghiệm thu nhiều kết quả): tìm số dòng một lượt, các dòng nằm liền nhau ghi một lượt — vẫn đúng
+ * thứ tự trong writes (opMarks_ dựa vào thứ tự này để biết đã ghi tới đâu).
+ */
+var BULK_UPDATE_MIN_ = 6;
 function applyWrites_(writes, replay) {
-  var inserts = {};
+  var inserts = {}, nUp = {}, rowOf = {}, run = null;
+  writes.forEach(function (w) { if (w.mode === 'update') nUp[w.sheet] = (nUp[w.sheet] || 0) + 1; });
+  var rowNum = function (sheet, key, id) {
+    if (nUp[sheet] < BULK_UPDATE_MIN_) return findRowNums_(sheet, key, id)[0];
+    if (!rowOf[sheet]) {
+      rowOf[sheet] = {};
+      readCols_(sheet, [key]).forEach(function (r) { if (!rowOf[sheet][r[key]]) rowOf[sheet][r[key]] = r.__row; });
+    }
+    return rowOf[sheet][id];
+  };
+  var flush = function () {
+    var r = run;
+    run = null;
+    if (r) writeRowBlock_(r.sheet, r.start, r.rows);
+  };
   writes.forEach(function (w) {
     if (w.mode === 'insert') {
       if (replay) {
@@ -2654,15 +2703,18 @@ function applyWrites_(writes, replay) {
       (inserts[w.sheet] = inserts[w.sheet] || []).push(w.row);
     } else if (w.mode === 'update') {
       var keyU = sheetSchema_(w.sheet).key;
-      var rn = findRowNums_(w.sheet, keyU, w.row[keyU])[0];
-      if (!rn) throw apiError_('RECOVERY_REQUIRED', { missing: w.sheet });
+      var rn = rowNum(w.sheet, keyU, w.row[keyU]);
+      if (!rn) { flush(); throw apiError_('RECOVERY_REQUIRED', { missing: w.sheet }); }
       if (replay && w.row.record_version !== undefined) {
         var cur = readRowAt_(w.sheet, rn);
         if ((cur.record_version || 0) >= w.row.record_version) return;
       }
-      if (w.partial) writeCells_(w.sheet, rn, w.row); else writeRow_(w.sheet, rn, w.row);
+      if (w.partial) { flush(); writeCells_(w.sheet, rn, w.row); return; }
+      if (run && run.sheet === w.sheet && rn === run.start + run.rows.length) run.rows.push(w.row);
+      else { flush(); run = { sheet: w.sheet, start: rn, rows: [w.row] }; }
     }
   });
+  flush();
   Object.keys(inserts).forEach(function (s) { insertRows_(s, inserts[s]); });
 }
 
@@ -5460,13 +5512,13 @@ function adminSetupOwner() {
   });
   ['SETUP_OWNER_CODE', 'SETUP_OWNER_NAME', 'SETUP_OWNER_TEMP_PIN'].forEach(delProp_);
   if (created === 'EXISTS') log_('Đã có owner đang hoạt động — không tạo thêm. Đã xóa 3 khóa SETUP_OWNER_*.');
-  else log_('Đã tạo owner ' + code + ' (cấp 4). Đăng nhập bằng PIN tạm trong 72 giờ, app sẽ bắt đổi PIN. Đã xóa 3 khóa SETUP_OWNER_*.');
+  else log_('Đã tạo owner ' + code + ' (cấp 4). Đăng nhập bằng PIN tạm trong ' + setting_('temp_pin_hours') + ' giờ, app sẽ bắt đổi PIN. Đã xóa 3 khóa SETUP_OWNER_*.');
 }
 
 /**
  * Owner quên PIN (cả THỬ lẫn THẬT): trong app không ai được động tới owner trừ chính owner (4.4.16 ⁹),
  * nên người giữ tài khoản Google M&E cấp PIN tạm từ trình soạn. Đặt OWNER_RESET_TEMP_PIN (6 số) rồi chạy hàm này;
- * khóa tự xóa ngay, không ghi PIN vào log. Owner đăng nhập bằng PIN tạm trong 72 giờ và phải đổi PIN; mọi phiên cũ bị thu hồi.
+ * khóa tự xóa ngay, không ghi PIN vào log. Owner đăng nhập bằng PIN tạm trong hạn (temp_pin_hours, mặc định 72 giờ) và phải đổi PIN; mọi phiên cũ bị thu hồi.
  */
 function adminResetOwnerPin() {
   if (!prop_('BUSINESS_SPREADSHEET_ID')) throw new Error('Chưa setup — chạy setup trước.');
@@ -5490,7 +5542,7 @@ function adminResetOwnerPin() {
     writeAudit_({ user_id: SYSTEM_USER, action: 'user.resetPin', entity_type: 'USER', entity_id: u.user_id, before_json: null, after_json: { temp_pin_issued: true, by: 'adminResetOwnerPin' }, auth_basis: 'OWNER' });
     return u.employee_code;
   });
-  log_('Đã cấp PIN tạm cho owner ' + code + ' (hạn 72 giờ). Mọi phiên cũ của owner đã bị thu hồi; đăng nhập rồi đổi PIN ngay. Đã xóa OWNER_RESET_TEMP_PIN.');
+  log_('Đã cấp PIN tạm cho owner ' + code + ' (hạn ' + setting_('temp_pin_hours') + ' giờ). Mọi phiên cũ của owner đã bị thu hồi; đăng nhập rồi đổi PIN ngay. Đã xóa OWNER_RESET_TEMP_PIN.');
 }
 
 var TRIGGER_FUNCS_ = ['sendExpiryDigest', 'runBackgroundJobs', 'backupData'];
@@ -5935,7 +5987,7 @@ function pocResetPin() {
     });
     writeAudit_({ user_id: SYSTEM_USER, action: 'user.resetPin', entity_type: 'USER', entity_id: u.user_id, before_json: null, after_json: { temp_pin_issued: true }, auth_basis: 'OWNER' });
   });
-  log_('Đã cấp PIN tạm cho ' + code + ' (hạn 72 giờ), mọi phiên cũ của người này đã bị thu hồi.');
+  log_('Đã cấp PIN tạm cho ' + code + ' (hạn ' + setting_('temp_pin_hours') + ' giờ), mọi phiên cũ của người này đã bị thu hồi.');
 }
 
 // ===== 17_materials.js =====
@@ -10400,9 +10452,10 @@ function latestChecklist_(templateId, allRows) {
 }
 
 /** Chụp checklist vào phiếu: dòng WorkOrderResults PENDING (nhãn, đơn vị, giới hạn lúc làm) */
-function snapshotResults_(ctxUser, woId, templateId) {
+function snapshotResults_(ctxUser, woId, templateId, lists) {
   if (!templateId) return { revision: '', rows: [] };
-  var cl = latestChecklist_(templateId);
+  var cl = lists && lists[templateId] || latestChecklist_(templateId);
+  if (lists) lists[templateId] = cl;
   var nowIso = isoVN_(now_());
   var rows = cl.items.map(function (it) {
     return {
@@ -10421,11 +10474,11 @@ function snapshotResults_(ctxUser, woId, templateId) {
 
 /**
  * Dòng phiếu mới (chưa ghi). opts: {id, equipment_id, title_vi, title_zh, title_meta, due_date, priority, assignee, plan,
- * template_id, source, created_by}. Trả {wo, results, qr, su}.
+ * template_id, source, created_by, equipment? (đã đọc), checklists? {template_id: checklist đã đọc}}. Trả {wo, results, qr, su}.
  */
 function newWorkOrder_(st, su, opts) {
   var code = allocCode_(st, su, 'WORK_ORDER', null, opts.due_date);
-  var snap = snapshotResults_(opts.created_by, opts.id, opts.template_id);
+  var snap = snapshotResults_(opts.created_by, opts.id, opts.template_id, opts.checklists);
   var nowIso = isoVN_(now_());
   var wo = {
     work_order_id: opts.id, work_order_code: code, plan_id: opts.plan ? opts.plan.plan_id : '', equipment_id: opts.equipment_id,
@@ -10440,7 +10493,7 @@ function newWorkOrder_(st, su, opts) {
     updated_at: nowIso, updated_by: opts.created_by, archived_at: ''
   };
   var qrKey = allocQrKey_();
-  var eq = findOne_('Equipment', 'equipment_id', opts.equipment_id);
+  var eq = opts.equipment || findOne_('Equipment', 'equipment_id', opts.equipment_id);
   var qr = qrRow_(qrKey, 'WORK_ORDER', opts.id, code, wo.title_vi || wo.title_zh, wo.title_zh || wo.title_vi);
   return { wo: wo, results: snap.rows, qr: qr, qr_key: qrKey, equipment: eq };
 }
@@ -10452,9 +10505,21 @@ function openWorkOrderOfPlan_(planId, rows) {
   })[0] || null;
 }
 
+/** Phiếu của mọi kế hoạch, đọc một lượt: {plan_id: [{work_order_id, plan_id, status, archived_at, due_date, next_due_date}]} */
+function planWorkOrders_() {
+  var out = {};
+  readCols_('WorkOrders', ['plan_id', 'status', 'archived_at', 'due_date', 'next_due_date']).forEach(function (w) {
+    if (w.plan_id) (out[w.plan_id] = out[w.plan_id] || []).push(w);
+  });
+  return out;
+}
+
 /** Lượt đọc giờ chạy mới nhất (theo lúc đọc, cùng lúc thì lượt ghi sau) */
 function latestHours_(equipmentId) {
   var list = findAll_('OperatingReadings', 'equipment_id', equipmentId).filter(function (r) { return !r.archived_at; });
+  return newestHours_(list);
+}
+function newestHours_(list) {
   list.sort(function (a, b) {
     return String(b.measured_at).localeCompare(String(a.measured_at)) || String(b.created_at).localeCompare(String(a.created_at)) ||
       Number(b.cumulative_hours) - Number(a.cumulative_hours);
@@ -10500,12 +10565,12 @@ function hoursFloor_(equipmentId, at, excludeWoId) {
 /**
  * Kế hoạch tới hạn → thêm phiếu vào writes (dưới khóa). Lịch: hạn − hôm nay ≤ wo_generate_days_ahead.
  * Giờ chạy: giờ đọc mới nhất ≥ target. Không sinh khi kế hoạch ngừng, thiết bị lưu trữ hoặc đang có phiếu mở.
- * Trả phiếu mới hoặc null.
+ * Trả phiếu mới hoặc null. pre (việc nền, đã đọc sẵn cho mọi kế hoạch): {equipment: {id: dòng}, checklists: {}} — kế hoạch không có phiếu mở.
  */
-function maybeGenerateForPlan_(st, su, plan, writes) {
+function maybeGenerateForPlan_(st, su, plan, writes, pre) {
   if (!plan || plan.active === false || plan.archived_at) return null;
-  if (openWorkOrderOfPlan_(plan.plan_id)) return null;
-  var eq = findOne_('Equipment', 'equipment_id', plan.equipment_id);
+  if (!pre && openWorkOrderOfPlan_(plan.plan_id)) return null;
+  var eq = pre ? pre.equipment[plan.equipment_id] : findOne_('Equipment', 'equipment_id', plan.equipment_id);
   if (!eq || eq.archived_at) return null;
   var today = todayVN_();
   var due = '';
@@ -10525,7 +10590,8 @@ function maybeGenerateForPlan_(st, su, plan, writes) {
     id: uuid_(), equipment_id: plan.equipment_id, title_vi: plan.title_vi, title_zh: plan.title_zh,
     title_meta: plan.i18n_meta && plan.i18n_meta.title, due_date: due, priority: plan.priority || 'NORMAL',
     assignee: plan.assignee_user_id && workerOk_(plan.assignee_user_id) ? plan.assignee_user_id : '', plan: plan,
-    template_id: plan.checklist_template_id, source: 'PLAN', created_by: SYSTEM_USER
+    template_id: plan.checklist_template_id, source: 'PLAN', created_by: SYSTEM_USER,
+    equipment: eq, checklists: pre && pre.checklists
   });
   writes.push({ sheet: 'WorkOrders', mode: 'insert', row: gen.wo });
   gen.results.forEach(function (r) { writes.push({ sheet: 'WorkOrderResults', mode: 'insert', row: r }); });
@@ -10536,38 +10602,70 @@ function maybeGenerateForPlan_(st, su, plan, writes) {
 /**
  * Trigger: sinh phiếu cho mọi kế hoạch tới hạn (SYSTEM). Ghi dưới khóa, tăng sync_revision, AuditLogs.
  * Gọi từ runBackgroundJobs (3 giờ/lần) và sendExpiryDigest (hằng ngày). Trả số phiếu đã sinh.
+ * d4.62: đọc phiếu đang mở, thiết bị, giờ chạy một lượt cho mọi kế hoạch (trước hỏi Sheets cho từng kế hoạch, đọc từng phiếu cũ — vài trăm kế
+ * hoạch thì khóa ghi vài phút mỗi 3 giờ); sinh từng mẻ WO_GEN_BATCH_ phiếu, nhả khóa giữa các mẻ (Google ngắt thì các mẻ trước vẫn còn).
  */
+var WO_GEN_BATCH_ = 30;
 function generateDueWorkOrders_() {
   if (releasedDot_() < 2) return 0;
-  return withWriteLock_(function () {
-    var st = readState_();
-    var su = {}, writes = [];
-    var made = [];
-    readRows_('MaintenancePlans').forEach(function (plan) {
-      var wo = maybeGenerateForPlan_(st, su, plan, writes);
-      if (!wo) return;
-      made.push(wo);
-      if (plan.interval_type === 'OPERATING_HOURS') {
-        var pl = clone_(plan); delete pl.__row; pl.next_due_date = wo.due_date;
-        cUpdate_({ user: { user_id: SYSTEM_USER } }, pl);
-        writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: pl });
-      }
-    });
-    if (!writes.length) return 0;
-    var rev = Number(stateGet_(st, 'sync_revision', 0)) + 1;
-    var touched = {};
-    writes.forEach(function (w) {
-      if (sheetSchema_(w.sheet).cols.indexOf('sync_revision') >= 0) w.row.sync_revision = rev;
-      touched[w.sheet] = true;
-    });
-    su.sync_revision = ['INT', rev];
-    Object.keys(touched).forEach(function (s) { su['table_rev.' + s] = ['INT', rev]; });
-    commitRows_(st, su, SYSTEM_USER, function () { applyWrites_(writes, false); });
-    made.forEach(function (wo) {
-      writeAudit_({ user_id: SYSTEM_USER, action: 'maintenance.wo.create', entity_type: 'WORK_ORDER', entity_id: wo.work_order_id, before_json: null, after_json: { work_order_code: wo.work_order_code, plan_id: wo.plan_id, due_date: wo.due_date, source: 'PLAN' }, auth_basis: 'SYSTEM' });
-    });
-    return made.length;
+  for (var total = 0; ;) {
+    var r = withWriteLock_(generateDueBatch_);
+    total += r.made;
+    if (!r.more || !r.made) return total;
+    dbReset_();
+  }
+}
+
+/** Kế hoạch đang chạy, chưa có phiếu mở và tới hạn (planMayBeDue_); equipment = các máy còn dùng. Mỗi bảng đọc một lượt. */
+function duePlans_() {
+  var plans = readRows_('MaintenancePlans').filter(function (p) { return p.active !== false && !p.archived_at; });
+  if (!plans.length) return { plans: [], equipment: {} };
+  var latest = {};
+  if (plans.some(function (p) { return p.interval_type === 'OPERATING_HOURS'; })) {
+    readRows_('OperatingReadings').forEach(function (r) { if (!r.archived_at) (latest[r.equipment_id] = latest[r.equipment_id] || []).push(r); });
+    Object.keys(latest).forEach(function (id) { latest[id] = newestHours_(latest[id]); });
+  }
+  plans = plans.filter(function (p) { return planMayBeDue_(p, latest[p.equipment_id]); });
+  if (!plans.length) return { plans: [], equipment: {} };
+  var wos = planWorkOrders_();
+  plans = plans.filter(function (p) { return !openWorkOrderOfPlan_(p.plan_id, wos[p.plan_id] || []); });
+  var equipment = {};
+  if (plans.length) readRows_('Equipment').forEach(function (e) { if (!e.archived_at) equipment[e.equipment_id] = e; });
+  return { plans: plans.filter(function (p) { return !!equipment[p.equipment_id]; }), equipment: equipment };
+}
+
+/** Một mẻ (dưới khóa ghi): {made, more} */
+function generateDueBatch_() {
+  var due = duePlans_();
+  if (!due.plans.length) return { made: 0, more: false };
+  var st = readState_();
+  var su = {}, writes = [];
+  var made = [];
+  var pre = { equipment: due.equipment, checklists: {} };
+  due.plans.slice(0, WO_GEN_BATCH_).forEach(function (plan) {
+    var wo = maybeGenerateForPlan_(st, su, plan, writes, pre);
+    if (!wo) return;
+    made.push(wo);
+    if (plan.interval_type === 'OPERATING_HOURS') {
+      var pl = clone_(plan); delete pl.__row; pl.next_due_date = wo.due_date;
+      cUpdate_({ user: { user_id: SYSTEM_USER } }, pl);
+      writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: pl });
+    }
   });
+  if (!writes.length) return { made: 0, more: false };
+  var rev = Number(stateGet_(st, 'sync_revision', 0)) + 1;
+  var touched = {};
+  writes.forEach(function (w) {
+    if (sheetSchema_(w.sheet).cols.indexOf('sync_revision') >= 0) w.row.sync_revision = rev;
+    touched[w.sheet] = true;
+  });
+  su.sync_revision = ['INT', rev];
+  Object.keys(touched).forEach(function (s) { su['table_rev.' + s] = ['INT', rev]; });
+  commitRows_(st, su, SYSTEM_USER, function () { applyWrites_(writes, false); });
+  writeAudits_(made.map(function (wo) {
+    return { user_id: SYSTEM_USER, action: 'maintenance.wo.create', entity_type: 'WORK_ORDER', entity_id: wo.work_order_id, before_json: null, after_json: { work_order_code: wo.work_order_code, plan_id: wo.plan_id, due_date: wo.due_date, source: 'PLAN' }, auth_basis: 'SYSTEM' };
+  }));
+  return { made: made.length, more: due.plans.length > WO_GEN_BATCH_ };
 }
 
 /* ---------------- Mẫu checklist ---------------- */
@@ -11323,10 +11421,10 @@ function repairFromWorkOrder_(ctx, st, su, w, results, severity) {
 
 /* ---------------- Nghiệm thu, hủy ---------------- */
 
-/** Hạn muộn nhất trong các phiếu đã đóng (xong/hủy) của một kế hoạch ('' nếu chưa có) */
-function planLastClosedDue_(planId) {
+/** Hạn muộn nhất trong các phiếu đã đóng (xong/hủy) của một kế hoạch ('' nếu chưa có); wos: phiếu của kế hoạch, đã đọc sẵn */
+function planLastClosedDue_(planId, wos) {
   var last = '';
-  findAll_('WorkOrders', 'plan_id', planId).forEach(function (w) {
+  (wos || findAll_('WorkOrders', 'plan_id', planId)).forEach(function (w) {
     if (w.archived_at || (w.status !== 'COMPLETED' && w.status !== 'CANCELLED')) return;
     if (isDateStr_(w.due_date) && w.due_date > last) last = w.due_date;
     if (w.status === 'CANCELLED' && isDateStr_(w.next_due_date) && w.next_due_date > last) last = w.next_due_date; // kỳ gốc của phiếu dời hạn
@@ -11337,9 +11435,9 @@ function planLastClosedDue_(planId) {
 /**
  * Hạn kế tiếp khi tạo/sửa/chạy lại kế hoạch lịch đang không có phiếu mở (cur: bản trước khi sửa, null khi tạo mới). Không đưa lại kỳ
  * đã làm hoặc đã hủy (d4.58): lịch không đổi thì giữ hạn kế tiếp đang có; đổi lịch thì tính sau hạn phiếu đã đóng muộn nhất. Riêng ngày mốc
- * mới đặt từ hôm nay trở đi thì theo đúng ngày mốc đó.
+ * mới đặt từ hôm nay trở đi thì theo đúng ngày mốc đó. wos: phiếu của kế hoạch, đã đọc sẵn (sửa cả nhóm).
  */
-function planNextDue_(row, cur) {
+function planNextDue_(row, cur, wos) {
   var today = todayVN_();
   if (!cur) return occurrenceFrom_(row, today, false);
   var dates = row.interval_type === 'DATES';
@@ -11348,7 +11446,7 @@ function planNextDue_(row, cur) {
     : String(cur.interval_value) === String(row.interval_value) && String(cur.anchor_date || '') === String(row.anchor_date || ''));
   if (same && nd >= today && occurrenceFrom_(row, nd, false) === nd) return nd;
   if (!dates && String(cur.anchor_date || '') !== String(row.anchor_date || '') && String(row.anchor_date || '') >= today) return occurrenceFrom_(row, today, false);
-  var last = planLastClosedDue_(cur.plan_id);
+  var last = planLastClosedDue_(cur.plan_id, wos);
   // Theo ngày KH năm: mọi ngày của danh sách cũ trước hạn kế tiếp đều đã có phiếu (kể cả phiếu dời hạn sớm hơn ngày kế hoạch)
   if (last && dates && cur.interval_type === 'DATES') planDatesOf_(cur).forEach(function (d) { if ((!nd || d < nd) && d > last) last = d; });
   return last && last >= today ? occurrenceFrom_(row, last, true) : occurrenceFrom_(row, today, false);
@@ -16233,7 +16331,11 @@ function maintenancePlanGroupEdit_(ctx) {
         var seen = {};
         throw validationError_(e2.filter(function (e) { var k = e.field + ':' + e.code; if (seen[k]) return false; seen[k] = true; return true; }));
       }
-      var su = {}, writes = [], out = [], gens = [];
+      var su = {}, writes = [], qrWrites = [], out = [], gens = [];
+      // Phiếu đang mở, thiết bị, tem QR: đọc một lượt cho cả nhóm (trước d4.62 hỏi Sheets cho từng máy — 100 máy quá giờ chờ của app)
+      var wos = planWorkOrders_(), qrOf = {}, pre = { equipment: {}, checklists: {} };
+      readRows_('Equipment').forEach(function (e) { pre.equipment[e.equipment_id] = e; });
+      if (titleCh || ch.active !== undefined) readRows_('QrRegistry').forEach(function (q) { if (wantIds[q.entity_id] && !qrOf[q.entity_id]) qrOf[q.entity_id] = q; });
       rows.forEach(function (cur) {
         var row = clone_(cur); delete row.__row;
         var resumed = cur.active === false && ch.active === true;
@@ -16253,23 +16355,23 @@ function maintenancePlanGroupEdit_(ctx) {
         if (ch.estimated_minutes !== undefined) row.estimated_minutes = ch.estimated_minutes === '' || ch.estimated_minutes === null ? '' : Number(ch.estimated_minutes);
         if (ch.active !== undefined) row.active = ch.active;
         if (scheduleChanged) {
-          var openWo = openWorkOrderOfPlan_(row.plan_id);
+          var openWo = openWorkOrderOfPlan_(row.plan_id, wos[row.plan_id] || []);
           if (row.interval_type === 'OPERATING_HOURS') row.next_due_date = openWo ? openWo.due_date : '';
           else if (openWo) row.next_due_date = openWo.due_date;
-          else row.next_due_date = planNextDue_(row, cur);
+          else row.next_due_date = planNextDue_(row, cur, wos[row.plan_id] || []);
         }
         cUpdate_(ctx, row);
         writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: row });
         if (titleCh || ch.active !== undefined) {
-          var qr = findOne_('QrRegistry', 'entity_id', row.plan_id);
+          var qr = qrOf[row.plan_id];
           var lv = row.title_vi || row.title_zh, lz = row.title_zh || row.title_vi;
           if (qr && (qr.active !== (row.active !== false) || qr.label_vi !== lv || qr.label_zh !== lz)) {
             var q2 = clone_(qr); delete q2.__row; q2.active = row.active !== false; q2.label_vi = lv; q2.label_zh = lz;
-            writes.push({ sheet: 'QrRegistry', mode: 'update', row: q2 });
+            qrWrites.push({ sheet: 'QrRegistry', mode: 'update', row: q2 });
           }
         }
         if (scheduleChanged) {
-          var gen = maybeGenerateForPlan_(st, su, row, writes);
+          var gen = openWorkOrderOfPlan_(row.plan_id, wos[row.plan_id] || []) ? null : maybeGenerateForPlan_(st, su, row, writes, pre);
           if (gen) {
             if (row.interval_type === 'OPERATING_HOURS') row.next_due_date = gen.due_date;
             gens.push({ plan_id: row.plan_id, work_order_id: gen.work_order_id, work_order_code: gen.work_order_code, due_date: gen.due_date });
@@ -16280,7 +16382,7 @@ function maintenancePlanGroupEdit_(ctx) {
       var after = {};
       Object.keys(ch).forEach(function (k) { after[k] = ch[k]; });
       return {
-        writes: writes, state: su,
+        writes: writes.concat(qrWrites), state: su,
         result: { entity_type: 'MAINTENANCE_PLAN', plan_group_id: p.plan_group_id, plans: out, generated_work_orders: gens },
         record_version: out.length ? out[0].record_version : 0,
         audit: {

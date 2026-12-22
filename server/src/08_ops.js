@@ -23,18 +23,22 @@ function normalizeForHash_(o) {
   return out;
 }
 
-function writeAudit_(a) {
+function writeAudit_(a) { writeAudits_([a]); }
+
+/** Nhiều dòng nhật ký một lượt ghi */
+function writeAudits_(list) {
+  if (!list.length) return;
   var lim = function (v) {
     if (v === null || v === undefined) return '';
     var s = JSON.stringify(redact_(v));
     return s.length > 4000 ? JSON.stringify({ truncated: true, size: s.length }) : s;
   };
-  insertRows_('AuditLogs', [{
+  insertRows_('AuditLogs', list.map(function (a) { return {
     audit_id: uuid_(), occurred_at: isoVN_(now_()), user_id: a.user_id, device_id: isUuidV4_(a.device_id) ? a.device_id : '',
     action: a.action, entity_type: a.entity_type || '', entity_id: a.entity_id || '', before_json: lim(a.before_json),
     after_json: lim(a.after_json), operation_id: a.operation_id || '', import_batch_id: a.import_batch_id || '',
     dataset_epoch: sysProps_().dataset_epoch, reason: a.reason || '', auth_basis: a.auth_basis || ''
-  }]);
+  }; }));
 }
 
 /**
@@ -66,9 +70,28 @@ function existingOpResponse_(ctx, ex, hash) {
   throw apiError_('RECOVERY_REQUIRED', { operation_state: ex.state });
 }
 
-/** Ghi các dòng của kế hoạch. Chế độ replay: bỏ qua dòng đã có/đã áp. */
+/**
+ * Ghi các dòng của kế hoạch. Chế độ replay: bỏ qua dòng đã có/đã áp.
+ * Nhiều dòng sửa cùng bảng (sửa cả nhóm máy, nghiệm thu nhiều kết quả): tìm số dòng một lượt, các dòng nằm liền nhau ghi một lượt — vẫn đúng
+ * thứ tự trong writes (opMarks_ dựa vào thứ tự này để biết đã ghi tới đâu).
+ */
+var BULK_UPDATE_MIN_ = 6;
 function applyWrites_(writes, replay) {
-  var inserts = {};
+  var inserts = {}, nUp = {}, rowOf = {}, run = null;
+  writes.forEach(function (w) { if (w.mode === 'update') nUp[w.sheet] = (nUp[w.sheet] || 0) + 1; });
+  var rowNum = function (sheet, key, id) {
+    if (nUp[sheet] < BULK_UPDATE_MIN_) return findRowNums_(sheet, key, id)[0];
+    if (!rowOf[sheet]) {
+      rowOf[sheet] = {};
+      readCols_(sheet, [key]).forEach(function (r) { if (!rowOf[sheet][r[key]]) rowOf[sheet][r[key]] = r.__row; });
+    }
+    return rowOf[sheet][id];
+  };
+  var flush = function () {
+    var r = run;
+    run = null;
+    if (r) writeRowBlock_(r.sheet, r.start, r.rows);
+  };
   writes.forEach(function (w) {
     if (w.mode === 'insert') {
       if (replay) {
@@ -78,15 +101,18 @@ function applyWrites_(writes, replay) {
       (inserts[w.sheet] = inserts[w.sheet] || []).push(w.row);
     } else if (w.mode === 'update') {
       var keyU = sheetSchema_(w.sheet).key;
-      var rn = findRowNums_(w.sheet, keyU, w.row[keyU])[0];
-      if (!rn) throw apiError_('RECOVERY_REQUIRED', { missing: w.sheet });
+      var rn = rowNum(w.sheet, keyU, w.row[keyU]);
+      if (!rn) { flush(); throw apiError_('RECOVERY_REQUIRED', { missing: w.sheet }); }
       if (replay && w.row.record_version !== undefined) {
         var cur = readRowAt_(w.sheet, rn);
         if ((cur.record_version || 0) >= w.row.record_version) return;
       }
-      if (w.partial) writeCells_(w.sheet, rn, w.row); else writeRow_(w.sheet, rn, w.row);
+      if (w.partial) { flush(); writeCells_(w.sheet, rn, w.row); return; }
+      if (run && run.sheet === w.sheet && rn === run.start + run.rows.length) run.rows.push(w.row);
+      else { flush(); run = { sheet: w.sheet, start: rn, rows: [w.row] }; }
     }
   });
+  flush();
   Object.keys(inserts).forEach(function (s) { insertRows_(s, inserts[s]); });
 }
 

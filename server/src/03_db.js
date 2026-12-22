@@ -184,7 +184,26 @@ function findOne_(name, col, value) {
 }
 
 function findAll_(name, col, value) {
-  return findRowNums_(name, col, value).map(function (r) { return readRowAt_(name, r); });
+  return readRowsAt_(name, findRowNums_(name, col, value));
+}
+
+/**
+ * Đọc các dòng theo số dòng (giữ thứ tự): dòng gần nhau (cách ≤ READ_GAP_) gom thành một khối, mỗi khối một lượt gọi Sheets. Trước d4.62 mỗi
+ * dòng một lượt gọi → lô Excel 1 000 dòng, phiếu nhiều bước, kế hoạch có nhiều phiếu cũ rất chậm.
+ */
+var READ_GAP_ = 40;
+var READ_BLOCK_ = 2000;
+function readRowsAt_(name, nums) {
+  if (!nums.length) return [];
+  var h = hdr_(name), sheet = sh_(name), at = {};
+  var asc = nums.slice().sort(function (a, b) { return a - b; });
+  var i = 0;
+  while (i < asc.length) {
+    var start = asc[i], end = start;
+    while (i < asc.length && asc[i] - end <= READ_GAP_ && asc[i] - start < READ_BLOCK_) { end = asc[i]; i++; }
+    sheet.getRange(start, 1, end - start + 1, h.cols.length).getValues().forEach(function (v, k) { at[start + k] = v; });
+  }
+  return nums.map(function (r) { return rowToObj_(name, h, at[r], r); });
 }
 
 function ensureRows_(sheet, needLastRow, name) {
@@ -221,6 +240,13 @@ function insertRows_(name, objs) {
 function writeRow_(name, rowNum, obj) {
   var h = hdr_(name);
   sh_(name).getRange(rowNum, 1, 1, h.cols.length).setValues([objToRow_(name, h, obj)]);
+}
+
+/** Ghi nhiều dòng liền nhau từ dòng start, một lượt gọi Sheets */
+function writeRowBlock_(name, start, objs) {
+  if (objs.length === 1) { writeRow_(name, start, objs[0]); return; }
+  var h = hdr_(name);
+  sh_(name).getRange(start, 1, objs.length, h.cols.length).setValues(objs.map(function (o) { return objToRow_(name, h, o); }));
 }
 
 /** Ghi một vài ô của một dòng */

@@ -215,7 +215,7 @@ export function reviewHooks(env, st) {
   const diffT = (a, b) => Object.keys(a).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k])).map((k) => { const x = a[k] || [], y = b[k] || []; return { t: k, want: x.length, got: y.length, miss: x.filter((r) => !y.includes(r)).slice(0, 1), extra: y.filter((r) => !x.includes(r)).slice(0, 1) }; });
   const resend = (req) => {
     const S0 = snap();
-    const names = ['insertRows_', 'writeCells_', 'writeRow_', 'writeRowsBulk_', 'deleteWhere_'];
+    const names = ['insertRows_', 'writeCells_', 'writeRow_', 'writeRowBlock_', 'writeRowsBulk_', 'deleteWhere_'];
     const real = {}; names.forEach((n) => { real[n] = g[n]; });
     let n = 0, cut = 0, armed = false;
     names.forEach((nm) => { if (real[nm]) g[nm] = (...a) => { if (armed) { n++; if (cut && n === cut) { cut = 0; throw new Error('Service Spreadsheets failed'); } } return real[nm](...a); }; });
