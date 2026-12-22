@@ -4,7 +4,7 @@ import { ICON, toast, dialog, h, $, $$ } from '../ui.js';
 import { recs, can, canSync, boot } from '../data.js';
 import { afterCommit, sendSoon } from '../app.js';
 import { enqueue } from '../sync.js';
-import { processPhoto, uploadDoc, queueLostUpload, downloadDoc, shareFileNow, isTouchMobile } from '../media.js';
+import { photoOrNull, uploadDoc, queueLostUpload, downloadDoc, shareFileNow, isTouchMobile } from '../media.js';
 import { writeOnline, busy } from '../form.js';
 import { hasPending } from '../work.js';
 import { offlineFiles, offlineFilesAllowed, saveOfflineFile, removeOfflineFile, fileOf } from '../offline-files.js';
@@ -120,7 +120,8 @@ export function wireDocsTab(tb, type, rec, repaint) {
     if (!f) return;
     let payload;
     if (inp.dataset.up === 'photo') {
-      const ph = await processPhoto(f);
+      const ph = await photoOrNull(f);
+      if (!ph) { toast(bi('bg.bad_image'), 'err'); return; }
       const named = inp.dataset.tvi ? { title_vi: inp.dataset.tvi, title_zh: inp.dataset.tzh || '' } : titlePayload(f.name.replace(/\.[^.]+$/, ''));
       payload = { entity_type: type, entity_id: id, kind: PHOTO_KIND[type], blob: ph.main, mime: 'image/jpeg', thumb: ph.thumb, ...named };
     } else {

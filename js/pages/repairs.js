@@ -7,7 +7,7 @@ import { recs, byId, mapOf, can, approvalOff } from '../data.js';
 import { navigate, back } from '../router.js';
 import { afterCommit, syncNow } from '../app.js';
 import { sameAsRecord, selectInput, wireForm, showErrors, writeOnline, writeOrQueue, writeWithPin, oneLang, oneLangEdit, busy, evBtn, loadFormDraft, saveFormDraft, clearFormDraft } from '../form.js';
-import { processPhoto, uploadDoc, queueLostUpload } from '../media.js';
+import { photoOrNull, uploadDoc, queueLostUpload } from '../media.js';
 import { handleWriteError } from './equipment.js';
 import { excelLink } from '../excel-link.js';
 import { reportLink, recordPdfBtn, wireRecordPdf } from '../report-link.js';
@@ -201,7 +201,8 @@ export async function renderReportForm(view, ctx) {
     const f = pin.files[0];
     pin.value = '';
     if (!f || v.photos.length >= MAX_PHOTOS) return;
-    const ph = await processPhoto(f);
+    const ph = await photoOrNull(f);
+    if (!ph) { toast(bi('bg.bad_image'), 'err'); return; }
     v.photos.push({ main_b64: await blobToB64(ph.main), thumb_b64: ph.thumb ? await blobToB64(ph.thumb) : '' });
     await saveDraft();
     paintPhotos();

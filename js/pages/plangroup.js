@@ -6,7 +6,7 @@ import { ICON, toast, dialog, $, $$ } from '../ui.js';
 import { recs, can, today, addDays } from '../data.js';
 import { navigate, back } from '../router.js';
 import { afterCommit } from '../app.js';
-import { selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, assistedFields, busy, parseNumberInput } from '../form.js';
+import { selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, assistedFields, busy, parseNumberInput, ambiguousErrors } from '../form.js';
 import { handleWriteError } from './equipment.js';
 import { checklistMap } from './maintenance.js';
 import { workerPick, eqText, PRIORITIES } from '../work.js';
@@ -204,6 +204,7 @@ export async function renderPlanGroupForm(view, ctx) {
     if (!p.title_vi && !p.title_zh) errs.push({ field: 'title', key: 'field.required' });
     if (it !== 'DATES' && !(p.interval_value > 0)) errs.push({ field: 'interval_value', key: 'field.invalid' });
     if (Number.isNaN(p.estimated_minutes)) errs.push({ field: 'estimated_minutes', key: 'field.invalid' });
+    errs.push(...ambiguousErrors(form));
     let start = '', spread = 0, tg = { targets: new Map(), missing: false };
     if (it === 'DATES') {
       const d = readPlanDates(form);
@@ -370,6 +371,7 @@ export async function renderPlanGroup(view, ctx) {
         if (!(iv > 0)) errs.push({ field: 'interval_value', key: 'field.invalid' }); else if (iv !== Number(first.interval_value)) ch.interval_value = iv;
       }
       for (const k of ['checklist_template_id', 'assignee_user_id', 'priority']) { const v = readField(form, k) || ''; if (v !== (first[k] || (k === 'priority' ? 'NORMAL' : ''))) ch[k] = v; }
+      errs.push(...ambiguousErrors(form));
       const em = readField(form, 'estimated_minutes');
       if (Number.isNaN(em)) errs.push({ field: 'estimated_minutes', key: 'field.invalid' });
       else if ((em === null ? '' : em) !== (first.estimated_minutes === null || first.estimated_minutes === undefined ? '' : Number(first.estimated_minutes))) ch.estimated_minutes = em === null ? '' : em;

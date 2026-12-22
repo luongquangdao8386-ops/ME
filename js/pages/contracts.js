@@ -8,7 +8,7 @@ import { afterCommit } from '../app.js';
 import { queueItems } from '../sync.js';
 import { hasPending } from '../work.js';
 import { pickable, sameAsRecord,
-  textInput, selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeOrQueue, writeWithPin, oneLang, oneLangEdit, busy, evBtn, fieldWrap, assistedFields, retranslateButton, wireRetranslate
+  textInput, selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeOrQueue, writeWithPin, oneLang, oneLangEdit, busy, evBtn, fieldWrap, fmtInput, parseNumberInput, ambiguousErrors, assistedFields, retranslateButton, wireRetranslate
 } from '../form.js';
 import { docsTabHtml, wireDocsTab } from './docs.js';
 import { handleWriteError } from './equipment.js';
@@ -17,6 +17,7 @@ import { reportLink } from '../report-link.js';
 import { eqCompare } from '../eqsort.js';
 
 const INTERVALS = ['DAY', 'WEEK', 'MONTH', 'YEAR'];
+const has = (v) => v !== undefined && v !== null && v !== '';
 const money = (v, cur) => (v === undefined || v === null || v === '' ? '' : `${fmtNumber(v, cur && cur !== 'VND' ? 2 : 0)} ${esc(cur || 'VND')}`);
 
 /** Phiên đang dùng để hiển thị theo mã: ACTIVE nếu có, không thì phiên đã duyệt mới nhất */
@@ -269,6 +270,8 @@ async function termsDialog(c, showCost) {
       const p = { contract_id: c.contract_id, reason: readField(wrap, 'reason') };
       for (const f of ['start_date', 'end_date', 'renewal_notice_date']) { const val = readField(wrap, f); if (val === null) { showErrors(wrap, [{ field: f, key: 'field.invalid_date' }]); return; } if (val !== (c[f] || '')) p[f] = val; }
       if (showCost) { const val = readField(wrap, 'value'); if (Number.isNaN(val)) { showErrors(wrap, [{ field: 'value', key: 'field.invalid' }]); return; } if (String(val ?? '') !== String(c.value ?? '')) p.value = val === null ? '' : val; }
+      const amb = ambiguousErrors(wrap);
+      if (amb.length) { showErrors(wrap, amb); return; }
       if (!p.reason) { showErrors(wrap, [{ field: 'reason', key: 'field.reason_required' }]); return; }
       busy(evBtn(ev), true);
       const res = await writeWithPin('contract.editTerms', p, { expected_version: c.record_version });
@@ -287,7 +290,7 @@ async function serviceDialog(c, s, ces, eqs, showCost) {
   const wrap = h(`<div class="modal" role="dialog" aria-modal="true"><div class="modal-card form-card">
     <h2>${bi('co.record_service')}</h2>
     ${s ? '' : selectInput('contract_equipment_id', 'module.equipment', ces.map((x) => [x.contract_equipment_id, esc((eqs.get(x.equipment_id) || {}).equipment_code || '')]), '')}
-    ${dateInput('performed_at', 'co.performed_at', today(), { required: true })}
+    ${dateInput('performed_at', 'co.performed_at', (s && s.performed_at ? String(s.performed_at).slice(0, 10) : '') || today(), { required: true })}
     ${textInput('result', 'co.result', s ? (s.result_vi || s.result_zh) : '', { required: true, maxlength: 500, hint: bi('in.no_mt') })}
     ${textInput('vendor_contact', 'co.vendor_contact', s ? s.vendor_contact : '', { maxlength: 120 })}
     ${showCost ? numberInput('cost', 'in.cost', s ? s.cost : '') : ''}
@@ -305,10 +308,12 @@ async function serviceDialog(c, s, ces, eqs, showCost) {
       if (!result) errs.push({ field: 'result', key: 'field.required' });
       const cost = showCost ? readField(wrap, 'cost') : undefined;
       if (Number.isNaN(cost)) errs.push({ field: 'cost', key: 'field.invalid' });
+      errs.push(...ambiguousErrors(wrap));
       if (errs.length) { showErrors(wrap, errs); return; }
       const p = { service_id: s ? s.service_id : uuid(), performed_at: performed, ...(s ? oneLangEdit('result', result, s) : oneLang('result', result)), vendor_contact: readField(wrap, 'vendor_contact') };
       if (s) { if (p.result_vi && s.result_zh) p.result_zh = ''; } else { p.contract_id = c.contract_id; p.contract_equipment_id = readField(wrap, 'contract_equipment_id') || ''; }
       if (showCost && cost !== null) p.cost = cost;
+      else if (showCost && s && has(s.cost)) p.cost = ''; // xóa trống ô chi phí = bỏ chi phí (d4.59)
       // contract.service.record vào hàng chờ khi mất mạng (4.7); ghi lại lần nữa khi chưa gửi thì thay lần trước (d4.56: trước đây tự xung đột)
       busy(evBtn(ev), true);
       const res = await writeOrQueue('contract.service.record', p, { local: await hasPending(p.service_id), entity_type: 'CONTRACT_SERVICE', entity_id: p.service_id, expected_version: Number(s ? s.record_version : 0) || 0, chain: true, merge: (a, b) => ({ ...a, ...b }) });
@@ -363,19 +368,31 @@ export async function renderContractForm(view, ctx) {
   const form = $('form', view);
   wireForm(form);
   const eqMap = new Map(eqAll.map((e) => [e.equipment_id, e]));
+  // Số trong bảng thiết bị: đang lưu thì hiện theo dạng ô số, đang gõ thì giữ đúng chữ đã gõ
+  const shown = (v) => (typeof v === 'string' ? v : fmtInput(v));
+  /** Đọc số đã gõ ở một dòng máy; sai hoặc mơ hồ ("1.250") → lỗi ở đúng dòng (d4.59 — trước đó "1.250.000" lưu thành trống mà không báo) */
+  const rowNum = (x, k, errs, integer = false) => {
+    if (typeof x[k] !== 'string') return x[k] === null || x[k] === undefined ? '' : x[k];
+    const r = parseNumberInput(x[k], { integer });
+    const field = 'ce-' + x.contract_equipment_id;
+    if (r.error) { errs.push({ field, key: L[r.error] ? r.error : 'field.invalid' }); return ''; }
+    // Bấm Lưu lần nữa mà vẫn giữ số đó = đã xác nhận
+    if (r.ambiguous && x['__ok_' + k] !== x[k]) { x['__ok_' + k] = x[k]; errs.push({ field, key: 'field.number_ambiguous', vars: { A: fmtInput(r.value) } }); }
+    return r.value === null ? '' : r.value;
+  };
   const paintRows = () => {
     const box = $('#ce-rows', form);
     if (!box) return;
-    box.innerHTML = eqRows.filter((x) => !x.remove).map((x) => `<div class="ce-row" data-ce="${esc(x.contract_equipment_id)}">
+    box.innerHTML = eqRows.filter((x) => !x.remove).map((x) => `<div class="ce-row" data-ce="${esc(x.contract_equipment_id)}" data-field="ce-${esc(x.contract_equipment_id)}">
       <div><strong>${esc((eqMap.get(x.equipment_id) || {}).equipment_code || '')}</strong> ${esc(nameText(eqMap.get(x.equipment_id)))}</div>
       <div class="ce-grid">
         <input class="inp" data-k="service" placeholder="${esc(biText('field.service'))}" value="${esc(x.service_vi || x.service_zh || '')}">
-        <input class="inp num" data-k="interval_value" inputmode="numeric" placeholder="${esc(biText('co.interval'))}" value="${esc(x.interval_value ?? '')}">
+        <input class="inp num" data-k="interval_value" inputmode="numeric" placeholder="${esc(biText('co.interval'))}" value="${esc(shown(x.interval_value))}">
         <select class="inp sel" data-k="interval_type">${INTERVALS.map((k) => `<option value="${k}"${(x.interval_type || 'MONTH') === k ? ' selected' : ''}>${bi('interval.' + k)}</option>`).join('')}</select>
         <input class="inp" type="date" data-k="next_service_date" value="${esc(x.next_service_date || '')}" aria-label="${esc(biText('co.next_service'))}">
-        ${showCost ? `<input class="inp num" data-k="price" inputmode="decimal" placeholder="${esc(biText('co.value'))}" value="${esc(x.price ?? '')}">` : ''}
+        ${showCost ? `<input class="inp num" data-k="price" inputmode="decimal" placeholder="${esc(biText('co.value'))}" value="${esc(shown(x.price))}">` : ''}
         <button type="button" class="btn tiny" data-rm="${esc(x.contract_equipment_id)}">${ICON.trash}</button>
-      </div></div>`).join('');
+      </div><p class="ferr" role="alert"></p></div>`).join('');
     $$('[data-rm]', box).forEach((b) => b.addEventListener('click', () => { const r = eqRows.find((y) => y.contract_equipment_id === b.dataset.rm); if (r) { if (r.__new) eqRows.splice(eqRows.indexOf(r), 1); else r.remove = true; } paintRows(); }));
     $$('.ce-row', box).forEach((row) => row.querySelectorAll('[data-k]').forEach((inp) => inp.addEventListener('change', () => {
       const r = eqRows.find((y) => y.contract_equipment_id === row.dataset.ce);
@@ -407,8 +424,10 @@ export async function renderContractForm(view, ctx) {
       for (const f of ['start_date', 'end_date', 'renewal_notice_date']) { const v = readField(form, f); if (v === null) errs.push({ field: f, key: 'field.invalid_date' }); else p[f] = v; }
       if (!p.end_date) errs.push({ field: 'end_date', key: 'field.required' });
       if (p.renewal_notice_date && p.end_date && p.renewal_notice_date > p.end_date) errs.push({ field: 'renewal_notice_date', key: 'field.invalid_date' });
-      if (showCost) { const v = readField(form, 'value'); if (Number.isNaN(v)) errs.push({ field: 'value', key: 'field.invalid' }); else if (v !== null) p.value = v; }
+      if (showCost) { const v = readField(form, 'value'); if (Number.isNaN(v)) errs.push({ field: 'value', key: 'field.invalid' }); else if (v !== null) p.value = v; else if (base && !renew && has(base.value)) p.value = ''; }
     }
+    errs.push(...ambiguousErrors(form));
+    const nums = new Map(renew ? [] : eqRows.filter((x) => x.__dirty && !x.remove).map((x) => [x.contract_equipment_id, { interval_value: rowNum(x, 'interval_value', errs, true), price: showCost ? rowNum(x, 'price', errs) : '' }]));
     const as = assistedFields(form);
     if (!as.ok) errs.push(...as.errors);
     if (errs.length) { showErrors(form, errs); return; }
@@ -416,9 +435,9 @@ export async function renderContractForm(view, ctx) {
     if (!renew) {
       p.equipment = eqRows.filter((x) => x.__dirty || x.remove).map((x) => {
         if (x.remove) return { contract_equipment_id: x.contract_equipment_id, remove: true };
-        const o = { contract_equipment_id: x.contract_equipment_id, service_vi: x.service_vi || '', service_zh: x.service_zh || '', interval_type: x.interval_type || 'MONTH', interval_value: x.interval_value === '' || x.interval_value === undefined ? '' : Number(x.interval_value), next_service_date: x.next_service_date || '' };
+        const o = { contract_equipment_id: x.contract_equipment_id, service_vi: x.service_vi || '', service_zh: x.service_zh || '', interval_type: x.interval_type || 'MONTH', interval_value: nums.get(x.contract_equipment_id).interval_value, next_service_date: x.next_service_date || '' };
         if (x.__new) o.equipment_id = x.equipment_id;
-        if (showCost && x.price != null && x.price !== '') o.price = Number(String(x.price).replace(/[\s  ]/g, '').replace(',', '.'));
+        if (showCost && !(x.__new && nums.get(x.contract_equipment_id).price === '')) o.price = nums.get(x.contract_equipment_id).price;
         // Dịch vụ tới: tạo dòng lịch dịch vụ dự kiến
         return o;
       });

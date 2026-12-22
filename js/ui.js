@@ -198,6 +198,10 @@ export function toast(html, kind = '') {
   toastTimer = setTimeout(() => { el.className = ''; }, 4500);
 }
 
+/**
+ * Hộp thoại: actions [{label, kind, value | read(wrap) | run(wrap, nút)}]. run: chạy khi hộp còn mở, trả undefined thì hộp ở lại
+ * nguyên chữ đã nhập (nhập sai, máy chủ từ chối), trả giá trị thì đóng (d4.59).
+ */
 export function dialog({ title, body = '', actions = [] }) {
   return new Promise((resolve) => {
     const wrap = h(`<div class="modal" role="dialog" aria-modal="true"><div class="modal-card">
@@ -205,7 +209,8 @@ export function dialog({ title, body = '', actions = [] }) {
     const act = $('.modal-actions', wrap);
     actions.forEach((a) => {
       const b = h(`<button type="button" class="btn ${a.kind || ''}">${a.label}</button>`);
-      b.addEventListener('click', () => { const v = a.value !== undefined ? a.value : (a.read ? a.read(wrap) : true); wrap.remove(); resolve(v); });
+      if (a.run) b.addEventListener('click', async () => { const v = await a.run(wrap, b); if (v !== undefined) { wrap.remove(); resolve(v); } });
+      else b.addEventListener('click', () => { const v = a.value !== undefined ? a.value : (a.read ? a.read(wrap) : true); wrap.remove(); resolve(v); });
       act.appendChild(b);
     });
     // Bàn phím (d4.20): Enter trong ô nhập = bấm nút chính (OK, Lưu…); nhiều ô thì Enter sang ô kế tiếp, ô cuối mới xác nhận.

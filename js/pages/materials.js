@@ -480,10 +480,16 @@ export async function linkDialog(eq, part, preselect = '') {
   if (sel) {
     sel.addEventListener('change', showUnit);
     const q = $('#pl-q', wrap);
+    const all = [...sel.options];
     q.addEventListener('input', () => {
-      const t = q.value.normalize('NFC').toLowerCase();
-      [...sel.options].forEach((o) => { o.hidden = t && !o.textContent.normalize('NFC').toLowerCase().includes(t); });
-      $('#pl-empty', wrap).hidden = [...sel.options].some((o) => !o.hidden);
+      // Dựng lại danh sách thay vì ẩn từng dòng: Safari trên iPhone không ẩn được <option> (d4.59)
+      const t = q.value.trim().normalize('NFC').toLowerCase();
+      const cur = sel.value;
+      sel.replaceChildren(...all.filter((o) => !t || o.textContent.normalize('NFC').toLowerCase().includes(t)));
+      sel.value = cur;
+      if (sel.value !== cur) sel.selectedIndex = -1;
+      showUnit();
+      $('#pl-empty', wrap).hidden = sel.options.length > 0;
     });
   }
   showUnit();

@@ -1,5 +1,5 @@
 // Kiểm định: IN-01 danh sách yêu cầu, IN-02 hồ sơ yêu cầu, IN-03 nộp chứng nhận, WEB-IN-01; loại kiểm định (4.4.9, 3.17, C10)
-import { bi, biText, esc, api, fmtDate, fmtDateTime, fmtNumber, badge, biName, nameText, session, uuid, blobToB64, L } from '../core.js';
+import { bi, biText, esc, api, fmtDate, fmtDateTime, fmtNumber, badge, biName, nameText, session, uuid, blobToB64, resMsg, L } from '../core.js';
 import { ICON, toast, dialog, h, $, $$, setViewHtml, wireSearch, freshFilters, listChunk, wireMore } from '../ui.js';
 import { excelLink } from '../excel-link.js';
 import { reportLink } from '../report-link.js';
@@ -8,10 +8,10 @@ import { recs, byId, mapOf, can, canSync, boot, roleLevel, dueInfo, requirementR
 import { navigate, back } from '../router.js';
 import { afterCommit, syncNow } from '../app.js';
 import { enqueue, queueItems } from '../sync.js';
-import { processPhoto, uploadDoc, queueLostUpload } from '../media.js';
+import { photoOrNull, uploadDoc, queueLostUpload } from '../media.js';
 import { pickable, sameAsRecord,
   textInput, selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeOrQueue, writeWithPin, assistedFields,
-  loadFormDraft, saveFormDraft, clearFormDraft, busy, evBtn, unconfirmedAmbiguous, fieldWrap
+  loadFormDraft, saveFormDraft, clearFormDraft, busy, evBtn, ambiguousErrors, fieldWrap
 } from '../form.js';
 import { docsTabHtml, wireDocsTab } from './docs.js';
 import { handleWriteError } from './equipment.js';
@@ -334,21 +334,34 @@ export async function renderSubmitForm(view, ctx) {
     if (v.valid_from && v.valid_to && v.valid_from > v.valid_to) errs.push({ field: 'valid_to', key: 'field.invalid_date' });
     if (v.result === 'CONDITIONAL_PASS' && !v.restriction_vi && !v.restriction_zh) errs.push({ field: 'restriction', key: 'field.required' });
     if (Number.isNaN(v.cost)) errs.push({ field: 'cost', key: 'field.invalid' });
+    errs.push(...ambiguousErrors(form));
     const as = assistedFields(form);
     if (!as.ok) errs.push(...as.errors);
     if (errs.length) { showErrors(form, errs); return; }
     const payload = { inspection_id: uuid(), requirement_id: r.requirement_id };
     Object.entries(v).forEach(([k, x]) => { if (x !== '' && x !== null && x !== undefined) payload[k] = x; });
     if (as.bases.length) payload.i18n_assisted = as.bases;
-    // Ảnh/tệp: chuẩn bị trước (thu nhỏ ảnh), gửi sau thao tác nộp
-    const docs = [];
-    for (const f of files.cert) {
-      if (/^image\//.test(f.type)) { const ph = await processPhoto(f); docs.push({ kind: 'CERTIFICATE', blob: ph.main, mime: 'image/jpeg', name: f.name }); }
-      else docs.push({ kind: 'CERTIFICATE', blob: f, mime: f.type, name: f.name });
-    }
-    for (const f of files.photo) { const ph = await processPhoto(f); docs.push({ kind: 'PHOTO_EQUIPMENT', blob: ph.main, thumb: ph.thumb, mime: 'image/jpeg', name: f.name }); }
+    // Khóa nút trước khi thu nhỏ ảnh: ảnh lớn mất vài giây, bấm lần nữa là nộp hai lần (d4.59)
     const btn = $('#fm-save', form);
+    if (btn.disabled) return;
     busy(btn, true);
+    // Ảnh/tệp: chuẩn bị trước (thu nhỏ ảnh), gửi sau thao tác nộp
+    const docs = [], unread = [];
+    for (const kind of ['cert', 'photo']) for (const f of files[kind]) {
+      const cert = kind === 'cert';
+      if (cert && !/^image\//.test(f.type)) { docs.push({ kind: 'CERTIFICATE', blob: f, mime: f.type, name: f.name }); continue; }
+      const ph = await photoOrNull(f);
+      if (!ph) { unread.push(f); continue; }
+      docs.push({ kind: cert ? 'CERTIFICATE' : 'PHOTO_EQUIPMENT', blob: ph.main, ...(cert ? {} : { thumb: ph.thumb }), mime: 'image/jpeg', name: f.name });
+    }
+    if (unread.length) {
+      // Bỏ ảnh hỏng khỏi danh sách, để người dùng chọn ảnh khác rồi bấm lại; chưa nộp gì
+      busy(btn, false);
+      for (const kind of ['cert', 'photo']) files[kind] = files[kind].filter((f) => !unread.includes(f));
+      paintAtt();
+      toast(`${esc(unread.map((f) => f.name).join(', '))}: ${bi('bg.bad_image')}`, 'err');
+      return;
+    }
     // Mất mạng (hoặc mất sóng giữa lúc gửi): inspection.submit + doc.upload vào hàng chờ, gửi tuần tự khi có mạng (4.7, NT1-32)
     const res = await writeOrQueue('inspection.submit', payload, { entity_type: 'INSPECTION', entity_id: payload.inspection_id });
     if (res.queued) {
@@ -370,14 +383,17 @@ export async function renderSubmitForm(view, ctx) {
       await handleWriteError(res);
       return;
     }
+    let queued = false;
+    const bad = [];
     for (const d of docs) {
       const up = await uploadDoc({ entity_type: 'INSPECTION', entity_id: payload.inspection_id, kind: d.kind, blob: d.blob, mime: d.mime, thumb: d.thumb, title_vi: d.name.replace(/\.[^.]+$/, ''), title_zh: '' });
-      if (!up.ok) { if (await queueLostUpload(up, payload.inspection_id)) toast(bi('doc.queued_offline'), 'ok'); else toast(`${esc(d.name)}: ${esc(up.message || up.code)}`, 'err'); }
+      if (!up.ok) { if (await queueLostUpload(up, payload.inspection_id)) queued = true; else bad.push(`${esc(d.name)}: ${esc(up.message || resMsg(up))}`); }
     }
     busy(btn, false);
     await clearFormDraft(draftKey);
     await afterCommit();
-    toast(bi('form.saved'), 'ok');
+    // Tệp không gửi được phải còn trên màn, không để "Đã lưu máy chủ" đè mất (d4.59)
+    if (bad.length) toast(bad.join('<br>'), 'err'); else toast(bi(queued ? 'doc.queued_offline' : 'form.saved'), 'ok');
     navigate(`/inspections/${r.requirement_id}`, { replace: true });
   });
 }
@@ -503,4 +519,4 @@ export async function renderTypes(view, ctx) {
   $$('[data-ty]', view).forEach((b) => b.addEventListener('click', () => edit(types.find((x) => x.inspection_type_id === b.dataset.ty))));
 }
 
-export { syncNow, canSync, boot, roleLevel, L, fieldWrap, unconfirmedAmbiguous };
+export { syncNow, canSync, boot, roleLevel, L, fieldWrap };

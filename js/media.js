@@ -78,6 +78,11 @@ export async function processPhoto(file) {
   return out;
 }
 
+/** Như processPhoto; ảnh không đọc được (HEIC trên máy tính, tệp hỏng) → null, nơi gọi báo (d4.59 — trước đó im lặng, tưởng đã gửi) */
+export async function photoOrNull(file) {
+  try { return await processPhoto(file); } catch (e) { console.warn('photo', e); return null; }
+}
+
 const LOST = new Set(['NETWORK_ERROR', 'UNKNOWN_RESULT', 'SERVER_BUSY']);
 
 let lastLost = null;

@@ -8,7 +8,7 @@ import { recs, byId, mapOf, can, invalidate, adminSelf, approvalOff } from '../d
 import { upsertLocal } from '../sync.js';
 import { navigate, back } from '../router.js';
 import { afterCommit } from '../app.js';
-import { pickable, fmtInput, sameAsRecord,
+import { pickable, fmtInput, parseNumberInput, sameAsRecord,
   textInput, selectInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeWithPin, busy, evBtn, unconfirmedAmbiguous, oneLangEdit
 } from '../form.js';
 import { uploadDoc, downloadDoc, shareFileNow, isTouchMobile } from '../media.js';
@@ -370,8 +370,31 @@ async function loadDialog(g, c, l) {
     <label for="ld-kw">${bi('ci.rated_kw')}</label><input id="ld-kw" class="inp num" type="text" inputmode="decimal" value="${l && l.rated_load_kw !== '' && l.rated_load_kw !== null && l.rated_load_kw !== undefined ? esc(fmtInput(l.rated_load_kw)) : ''}">
     <label for="ld-n">${bi('field.note')}</label><input id="ld-n" class="inp" type="text" maxlength="300" value="${esc(l ? (l.note_vi || l.note_zh || '') : '')}">
     <p class="ferr err" id="ld-err" role="alert"></p>`;
-  const wrapPromise = dialog({ title: bi(l ? 'ci.edit_load' : 'ci.add_load'), body, actions: [{ label: bi('btn.cancel'), value: null }, { label: bi('btn.save'), kind: 'primary', read: (w) => ({
-    kind: $('#ld-kind .seg.on', w).dataset.k, eq: $('#ld-e', w).value, pn: $('#ld-p', w).value, role: $('#ld-r', w).value, kw: $('#ld-kw', w).value, note: $('#ld-n', w).value.trim() }) }] });
+  // Lưu khi hộp còn mở: nhập sai hoặc máy chủ từ chối thì chữ đã nhập còn nguyên (d4.59 — trước đó hộp đóng rồi mới báo lỗi)
+  let sure = l ? fmtInput(l.rated_load_kw) : '';
+  const save = async (w, btn) => {
+    const err = $('#ld-err', w);
+    const kwText = $('#ld-kw', w).value;
+    const kw = parseNumberInput(kwText);
+    err.textContent = '';
+    if (kw.error) { err.innerHTML = `${bi('ci.rated_kw')}: ${bi('field.invalid')}`; $('#ld-kw', w).focus(); return undefined; }
+    // Số mơ hồ ("1.250"): báo cách app hiểu, bấm Lưu lần nữa là đồng ý (5.4.2)
+    if (kw.ambiguous && kwText !== sure) { sure = kwText; err.innerHTML = bi('field.number_ambiguous', { A: fmtInput(kw.value) }); $('#ld-kw', w).focus(); return undefined; }
+    const eqKind = $('#ld-kind .seg.on', w).dataset.k === 'EQ';
+    const target = $(eqKind ? '#ld-e' : '#ld-p', w).value;
+    if (!target) { err.innerHTML = `${bi(eqKind ? 'ci.load_eq' : 'ci.load_panel')}: ${bi('field.required')}`; return undefined; }
+    const p = { entity: 'LOAD', load_link_id: loadId, circuit_id: c.circuit_id, supply_role: $('#ld-r', w).value, rated_load_kw: kw.value === null ? '' : kw.value,
+      equipment_id: eqKind ? target : '', downstream_panel_id: eqKind ? '' : target, ...oneLangEdit('note', $('#ld-n', w).value.trim(), l) };
+    busy(btn, true);
+    const r = await writeOnline('circuit.edit', p, { expected_version: l ? l.record_version : 0 });
+    busy(btn, false);
+    if (r.ok) return true;
+    if (r.code !== 'VALIDATION_ERROR') return { fail: r };
+    err.textContent = [...new Set((r.errors || []).map((e) => e.message_vi ? `${e.message_vi} · ${e.message_zh || ''}` : e.code))].join(' · ') || resMsg(r);
+    return undefined;
+  };
+  const loadId = l ? l.load_link_id : uuid();
+  const wrapPromise = dialog({ title: bi(l ? 'ci.edit_load' : 'ci.add_load'), body, actions: [{ label: bi('btn.cancel'), value: null }, { label: bi('btn.save'), kind: 'primary', run: save }] });
   // Đổi loại phụ tải trong hộp thoại
   setTimeout(() => {
     const w = document.querySelector('.modal');
@@ -384,17 +407,10 @@ async function loadDialog(g, c, l) {
   }, 0);
   const v = await wrapPromise;
   if (!v) return false;
-  const { parseNumberInput } = await import('../form.js');
-  const kw = parseNumberInput(v.kw);
-  if (kw.error) { toast(bi('field.invalid'), 'err'); return false; }
-  const target = v.kind === 'EQ' ? v.eq : v.pn;
-  if (!target) { toast(bi('field.required'), 'err'); return false; }
-  const p = { entity: 'LOAD', load_link_id: l ? l.load_link_id : uuid(), circuit_id: c.circuit_id, supply_role: v.role, rated_load_kw: kw.value === null ? '' : kw.value,
-    equipment_id: v.kind === 'EQ' ? target : '', downstream_panel_id: v.kind === 'PANEL' ? target : '', ...oneLangEdit('note', v.note, l) };
-  const r = await writeOnline('circuit.edit', p, { expected_version: l ? l.record_version : 0 });
-  if (r.ok) { await afterCommit(); toast(bi('form.saved'), 'ok'); return true; }
-  await handleWriteError(r);
-  return false;
+  if (v.fail) { await handleWriteError(v.fail); return false; }
+  await afterCommit();
+  toast(bi('form.saved'), 'ok');
+  return true;
 }
 
 /* ======================= Hồ sơ tủ (B2) ======================= */

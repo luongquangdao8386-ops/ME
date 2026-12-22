@@ -70,7 +70,7 @@ export function parseNumberInput(s, { negative = false, integer = false } = {}) 
   if (!t) return { value: null, error: null };
   const seps = (t.match(/[.,]/g) || []).length;
   if (seps > 1) return { value: null, error: 'field.number_bad_sep' };
-  const ambiguous = /^-?\d{1,3}[.,]\d{3}$/.test(t);
+  const ambiguous = /^-?[1-9]\d{0,2}[.,]\d{3}$/.test(t); // "0,415" không thể là số hàng nghìn
   t = t.replace(',', '.');
   if (!(negative ? /^-?\d+(\.\d+)?$/ : /^\d+(\.\d+)?$/).test(t)) return { value: null, error: 'VALUE' };
   const v = Number(t);
@@ -87,7 +87,7 @@ export function fmtInput(v) {
 }
 
 export function numberInput(id, labelKey, value, { integer = false, hint = '', required = false } = {}) {
-  return fieldWrap(id, labelKey, `<input class="inp num" id="f-${esc(id)}" name="${esc(id)}" type="text" inputmode="${integer ? 'numeric' : 'decimal'}" value="${esc(fmtInput(value))}" data-num="${integer ? 'int' : 'dec'}" autocomplete="off">
+  return fieldWrap(id, labelKey, `<input class="inp num" id="f-${esc(id)}" name="${esc(id)}" type="text" inputmode="${integer ? 'numeric' : 'decimal'}" value="${esc(fmtInput(value))}" data-num="${integer ? 'int' : 'dec'}" data-orig="${esc(fmtInput(value))}" autocomplete="off">
     <div class="amb" hidden></div>`, { hint, required });
 }
 
@@ -126,16 +126,24 @@ export function wireForm(root) {
   });
   $$('input[data-num]', root).forEach((i) => {
     const amb = i.parentElement.querySelector('.amb');
+    // Hiện/ẩn dòng nhắc sau một nhịp: rời ô bằng cách bấm Lưu thì nút không bị đẩy đi chỗ khác giữa lúc bấm (d4.59 — trước đó lần bấm đó mất)
+    const paintAmb = () => setTimeout(() => { if (amb) amb.hidden = i.dataset.amb !== '1'; }, 250);
     i.addEventListener('blur', () => {
+      if (pendingAmb(i)) return; // còn chờ bấm Đúng
       const r = parseNumberInput(i.value, { integer: i.dataset.num === 'int' });
-      i.dataset.confirmed = '';
-      if (r.error || r.value === null) { if (amb) amb.hidden = true; return; }
+      const same = i.value === i.dataset.orig || (i.dataset.confirmed === '1' && i.value === i.dataset.shown);
+      if (!same) i.dataset.confirmed = '';
+      i.dataset.amb = '';
+      if (r.error || r.value === null) { paintAmb(); return; }
       i.value = fmtInput(r.value);
-      if (r.ambiguous && amb) {
-        amb.hidden = false;
+      if (r.ambiguous && !same && amb) {
+        // "12,350" hiện lại thành "12,35": nhớ là còn chờ xác nhận (d4.59 — trước đó chữ đã đổi dạng nên Lưu không hỏi nữa)
+        i.dataset.amb = '1';
+        i.dataset.shown = i.value;
+        paintAmb();
         amb.innerHTML = `${bi('field.number_ambiguous', { A: fmtInput(r.value) })} <button type="button" class="btn tiny">${bi('btn.confirm')}</button>`;
-        amb.querySelector('button').addEventListener('click', () => { i.dataset.confirmed = '1'; amb.hidden = true; });
-      } else if (amb) amb.hidden = true;
+        amb.querySelector('button').addEventListener('click', () => { i.dataset.confirmed = '1'; i.dataset.amb = ''; amb.hidden = true; });
+      } else paintAmb();
     });
   });
   $$('input[data-upper]', root).forEach((i) => i.addEventListener('input', () => { const p = i.selectionStart; i.value = i.value.toUpperCase(); try { i.setSelectionRange(p, p); } catch (e) { /* bỏ qua */ } }));
@@ -200,9 +208,24 @@ export function readField(root, id) {
   return el.value.trim().normalize('NFC');
 }
 
-/** Ô số mơ hồ ("12,350") phải bấm Đúng một lần trước khi lưu (5.4.2) */
+const pendingAmb = (i) => i.dataset.amb === '1' && i.value === i.dataset.shown;
+
+/**
+ * Ô số mơ hồ ("12,350") phải bấm Đúng một lần trước khi lưu (5.4.2). Số đang lưu, không sửa thì không hỏi
+ * (d4.59 — trước đó hồ sơ đang có 12,345 bấm Lưu không được mà không báo gì).
+ */
 export function unconfirmedAmbiguous(root) {
-  return $$('input[data-num]', root).find((i) => { const r = parseNumberInput(i.value); return r.ambiguous && i.dataset.confirmed !== '1'; }) || null;
+  return $$('input[data-num]', root).find((i) => {
+    if (i.closest('[hidden]')) return false;
+    if (pendingAmb(i)) return true;
+    return parseNumberInput(i.value, { integer: i.dataset.num === 'int' }).ambiguous && i.dataset.confirmed !== '1' && i.value !== i.dataset.orig;
+  }) || null;
+}
+
+/** Lỗi "chưa xác nhận số mơ hồ" để đưa vào showErrors */
+export function ambiguousErrors(root) {
+  const i = unconfirmedAmbiguous(root);
+  return i ? [{ field: i.name, key: 'field.number_ambiguous', vars: { A: fmtInput(parseNumberInput(i.value).value) } }] : [];
 }
 
 /** Hiện lỗi theo trường (errors[] của máy chủ hoặc lỗi trên máy) */

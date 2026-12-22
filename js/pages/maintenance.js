@@ -8,7 +8,7 @@ import { navigate, back } from '../router.js';
 import { afterCommit, syncNow } from '../app.js';
 import { sameAsRecord,
   selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeOrQueue, writeWithPin, assistedFields,
-  oneLang, busy, evBtn, loadFormDraft, saveFormDraft, clearFormDraft, parseNumberInput
+  oneLang, busy, evBtn, loadFormDraft, saveFormDraft, clearFormDraft, parseNumberInput, ambiguousErrors
 } from '../form.js';
 import { handleWriteError } from './equipment.js';
 import { excelLink } from '../excel-link.js';
@@ -408,6 +408,7 @@ export async function renderPlanForm(view, ctx) {
     if (!p.title_vi && !p.title_zh) errs.push({ field: 'title', key: 'field.required' });
     if (it !== 'DATES' && !(p.interval_value > 0)) errs.push({ field: 'interval_value', key: 'field.invalid' });
     if (Number.isNaN(p.estimated_minutes)) errs.push({ field: 'estimated_minutes', key: 'field.invalid' });
+    errs.push(...ambiguousErrors(form));
     if (it === 'DATES') {
       const d = readPlanDates(form);
       if (d.error) errs.push({ field: 'plan_dates', key: d.error, vars: { N: 400 } }); else p.plan_dates = d.value;

@@ -14,7 +14,7 @@ Rà lần lượt 7 phiên trong cùng một cuộc trò chuyện, xong phiên n
 | 1 | Lưu dữ liệu, đồng bộ, mất mạng, ghi trùng | Xong | d4.56 | 37 test mới, danh sách ở "Lỗi đã sửa" |
 | 2 | Thiết bị, khu vực, cửa đọc cho Checksheet và ISO | Xong | d4.57 | 26 test mới, danh sách ở "Lỗi đã sửa" |
 | 3 | Bảo trì, lịch bảo dưỡng theo năm, sửa chữa | Xong | d4.58 | 28 test mới, danh sách ở "Lỗi đã sửa" |
-| 4 | Kho vật tư, hợp đồng, kiểm định, lộ điện, nhắc hạn, Excel | Chưa | | |
+| 4 | Kho vật tư, hợp đồng, kiểm định, lộ điện, nhắc hạn, Excel | Xong | d4.59 | 33 test mới, danh sách ở "Lỗi đã sửa" |
 | 5 | Báo cáo, hồ sơ tháng, bản in | Chưa | | |
 | 6 | Đăng nhập, quyền, bảo mật | Chưa | | |
 | 7 | Sao lưu, thử khôi phục, tốc độ, tổng kết | Chưa | | |
@@ -85,13 +85,27 @@ App:
 - Máy chủ đã nhận phiếu mà mất phản hồi: phiếu hiện hai lần trong danh sách. Kế hoạch năm đếm thừa một lần theo giờ chạy khi phiếu mở từ năm trước.
 - (Sửa sót của phiên 2) Thêm nhiều thiết bị: lưu lại sau mất phản hồi mà một dòng bị từ chối thì app đứng im, không báo.
 
+### Phiên 4 — d4.59 (test: `tests/server/audit4.test.mjs`, `tests/ui/audit4.test.mjs`)
+Máy chủ:
+- Thu hồi chứng nhận nhập nhầm rồi nộp bản đúng có ngày sớm hơn: yêu cầu vẫn báo "đã thu hồi" mãi.
+- Dịch vụ dự kiến của hợp đồng: đổi ngày / bỏ máy / gia hạn thì dòng cũ còn lại và báo quá hạn; hợp đồng đã kết thúc vẫn nhắc dịch vụ; ghi dịch vụ rơi vào phiên cũ.
+- Tem QR hợp đồng hết hiệu lực sau khi gia hạn; hợp đồng có máy đã lưu trữ thì không sửa được dòng khác.
+- Excel: đổi cột khóa bị bỏ qua im lặng; ô bắt buộc xóa trống, tham chiếu vòng chỉ lộ lúc ghi; máy chủ bận làm hỏng cả lô; lô còn dòng lỗi không ghi lại được; tham chiếu tới hồ sơ đã ngừng (không đổi) bị từ chối.
+
+App:
+- Đơn giá, chu kỳ trong bảng máy của hợp đồng gõ sai thì lưu thành trống mà không báo; xóa trống giá trị / đơn giá / chi phí không có tác dụng; ghi lại dịch vụ làm đổi ngày đã làm thành hôm nay.
+- Số mơ hồ "12,350": rời ô là hiện "12,35" và Lưu không hỏi nữa (dòng nhắc còn đẩy nút Lưu đi nên lần bấm đầu mất); ngược lại hồ sơ đang có 12,345 thì bấm Lưu đứng im.
+- Nộp chứng nhận: ảnh hỏng thì đứng im; bấm hai lần thành hai lần kiểm định; tệp quá lớn thì lỗi bị "Đã lưu" che mất. Ảnh hỏng ở Tài liệu và phiếu báo sự cố cũng đứng im.
+- Hộp phụ tải đóng rồi mới báo lỗi (mất chữ); ô tìm vật tư khi gắn linh kiện không lọc được trên iPhone.
+- Trang chủ, lịch nhắc dịch vụ của hợp đồng đã kết thúc.
+
 ## Chờ anh quyết
 1. **Dùng lại thiết bị đã lưu trữ:** ảnh cũ vẫn ở chế độ riêng tư (chỉ tải xuống được, không hiện thẳng). Có muốn tự mở chia sẻ lại khi bấm Dùng lại không?
 2. **Lưu trữ thiết bị:** yêu cầu kiểm định của máy đó vẫn nhắc hạn cho tới khi mở yêu cầu và bấm ngừng. Có muốn app tự ngừng nhắc cùng lúc không?
 
 ## Ghi chú cho phiên sau
 - Phiên 3 đã kiểm và không thấy lỗi: thao tác phụ (`usage.record`, `part.replace`, `doc.upload`) không tăng phiên bản phiếu; dòng vật tư bỏ trước khi gửi; đề nghị vật tư của phiếu đã hủy.
-- Phiên 4: cột đơn vị vật tư để trống khi sửa bằng Excel; Excel kế hoạch đổi từ danh sách ngày sang chu kỳ mà thiếu số chu kỳ; ô số / ngày trong bảng thiết bị của form hợp đồng.
+- Phiên 4 đã kiểm và không thấy lỗi: danh mục vật tư, đơn vị, tương đương; nhắc hạn và hàng chờ Gmail; truy đường cấp điện, xác minh, bản vẽ.
 - Phiên 5: giả lập Google Docs chưa có "đoạn/bảng thêm sau thừa hưởng chữ đậm" và "không xóa được đoạn cuối" như Checksheet d1.50; kiểm việc vắt tháng/năm ở hồ sơ tháng; số nhiều chữ số lẻ bị làm tròn khi in.
 - Phiên 6: tra bảng quyền bằng chữ người gửi (`constructor`…); PIN tạm mất phản hồi thì app chỉ báo "Đã lưu", không báo phải cấp lại; máy dùng chung.
 - Phiên 7: so phiên bản app tối thiểu bỏ phần `-dX.Y`; Sao lưu ngay kẹt "đang chờ"; dọn bản sao lưu đang dùng làm dữ liệu.
