@@ -56,7 +56,7 @@ var IMPORT_TEMPLATES_ = {
       ic_('manufacture_year', 'int', 'Năm sản xuất', '生产年份', { min: 1900, maxv: 2100 }),
       ic_('in_service_year', 'int', 'Năm đưa vào sử dụng', '投入使用年份', { min: 1900, maxv: 2100, dot: 7 }),
       ic_('install_date', 'date', 'Ngày lắp đặt', '安装日期'), ic_('warranty_end', 'date', 'Hết bảo hành', '保修到期'),
-      ic_('status', 'enum', 'Tình trạng', '状态', { options: EQUIPMENT_STATUS_ }), ic_('criticality', 'enum', 'Mức quan trọng', '重要程度', { options: CRITICALITY_ }),
+      ic_('status', 'enum', 'Tình trạng', '状态', { req: 'upd', options: EQUIPMENT_STATUS_ }), ic_('criticality', 'enum', 'Mức quan trọng', '重要程度', { options: CRITICALITY_ }),
       ic_('strict_safety', 'bool', 'Thiết bị nghiêm ngặt về an toàn (Có/Không)', '安全严格要求设备（是/否）', { dot: 7 }),
       ic_('registration_no', 'text', 'Số đăng ký thiết bị', '设备登记号', { max: 60, keep: 1, dot: 7 }),
       ic_('owner_code', 'ref', 'Mã NV phụ trách', '负责人员工编号', { ref: 'Users', to: 'owner_user_id' }), ic_('record_version', 'ver', 'Phiên bản bản ghi', '记录版本')] },
@@ -426,7 +426,7 @@ function validateImportBatch_(ctx, t, batchId) {
       if (x.action === 'UPDATE' && c.fixed && x.vals[c.key] !== undefined && c.type !== 'ref' && String(x.vals[c.key]) !== String(x.cur[c.key])) x.errs.push([c.key, 'INVALID_VALUE']);
       if (c.readonly && x.action === 'ADD' && x.vals[c.key]) x.errs.push([c.key, 'INVALID_VALUE']);
       if (c.readonly && x.action === 'UPDATE' && x.vals[c.key] && x.vals[c.key] !== x.cur[c.key]) x.errs.push([c.key, 'INVALID_VALUE']);
-      var req = c.req === 1 || c.req === true || (c.req === 'add' && x.action === 'ADD');
+      var req = c.req === 1 || c.req === true || (c.req === 'add' && x.action === 'ADD') || (c.req === 'upd' && x.action === 'UPDATE');
       if (req && (x.vals[c.key] === undefined || x.vals[c.key] === '') && !x.errs.some(function (e) { return e[0] === c.key; })) {
         if (x.action === 'ADD' || x.vals[c.key] === '') x.errs.push([c.key, 'REQUIRED']);
       }
@@ -514,6 +514,8 @@ function validateImportBatch_(ctx, t, batchId) {
       if (!r || (c.ref === 'Users' && !r.active)) { x.errs.push([c.key, 'NOT_FOUND']); return; }
       x.refs[c.to] = r[sheetSchema_(c.ref).key];
     });
+    // Ngừng sử dụng chỉ đặt bằng Lưu trữ trong app (như equipment.create/edit)
+    if (x.sh.table === 'Equipment' && x.vals.status === 'RETIRED' && !(x.cur && x.cur.status === 'RETIRED')) x.errs.push(['status', 'INVALID_VALUE']);
     if (x.sh.table === 'InspectionRequirements' && x.action === 'ADD' && !x.refs.equipment_id && !x.refs.location_id) x.errs.push(['equipment_code', 'REQUIRED']);
     importRowCheckD2_(x);
     importRowCheckD3_(x, d3st);

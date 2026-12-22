@@ -375,7 +375,7 @@ function annualDetailer_() {
  * (phiếu đã đổi hạn → "Dời sang"). Trả hàm (entry) → {wo, parts (vật tư đề nghị), down (giờ dừng máy), moved}; lần chưa có phiếu → ô trống/☐.
  */
 function annualActualer_() {
-  var cache = null, used = {};
+  var cache = null, pairs = {};
   var load = function () {
     if (cache) return cache;
     cache = { byPlan: {}, lines: {}, mats: {} };
@@ -391,15 +391,21 @@ function annualActualer_() {
   };
   var hm = function (iso) { var t = parseTime_(iso); return t ? isoVN_(t).slice(11, 16) : ''; };
   var dm = function (d) { return String(d).slice(8, 10) + '/' + String(d).slice(5, 7); };
+  /** Ghép phiếu cho mọi ngày của dòng một lượt (đúng ngày trước, cùng tháng sau — như pairPlanWos_ của feed.maintenance) */
+  var pairOf = function (r) {
+    if (pairs[r.ref_id]) return pairs[r.ref_id];
+    var list = (load().byPlan[r.ref_id] || []).filter(function (o) { return isDateStr_(o.due_date); })
+      .sort(function (a, b) { return a.due_date.localeCompare(b.due_date); });
+    var dates = (r.dates || []).concat(r.est || []).sort(), m = {};
+    pairPlanWos_(dates, list, {}).forEach(function (j, i) { if (j >= 0) (m[dates[i]] = m[dates[i]] || []).push(list[j]); });
+    return (pairs[r.ref_id] = m);
+  };
   return function (x) {
     var out = { wo: '☐', parts: '', down: '', moved: '' };
     var r = x.row;
     if (r.kind !== 'PLAN' && r.kind !== 'HOURS') return out;
-    var list = load().byPlan[r.ref_id] || [];
-    var w = list.filter(function (o) { return !used[o.work_order_id] && o.due_date === x.date; })[0];
-    if (!w) w = list.filter(function (o) { return !used[o.work_order_id] && String(o.due_date).slice(0, 7) === x.date.slice(0, 7); })[0];
+    var w = (pairOf(r)[x.date] || []).shift();
     if (!w) return out;
-    used[w.work_order_id] = true;
     var done = w.status === 'COMPLETED';
     out.wo = w.work_order_code + '\n' + (done ? '✓ ' + dm(String(w.end_at || w.approved_at || w.due_date).slice(0, 10)) : (w.status === 'CANCELLED' ? lab_('wo_status.CANCELLED') : '☐'));
     out.parts = (cache.lines[w.work_order_id] || []).map(function (l) {

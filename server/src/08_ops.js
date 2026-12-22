@@ -358,6 +358,12 @@ function codeExists_(sheet, col, code) {
   return findRowNums_(sheet, col, code).length > 0;
 }
 
+/** Mã gửi lên khi sửa hồ sơ có đổi mã không: không gửi hoặc để trống = giữ mã đang có (d4.57 — trước đây ô trống lặng lẽ cấp mã mới, tem đã dán sai mã) */
+function codeChanged_(v, cur) {
+  var s = trimStr_(v).toUpperCase();
+  return !!s && s !== cur;
+}
+
 /**
  * Cấp mã hiển thị dưới khóa ghi. Mã nhập tay: chuẩn hóa và kiểm trùng.
  * su: object state update để ghi bộ đếm. Trả mã hoặc ném VALIDATION_ERROR.

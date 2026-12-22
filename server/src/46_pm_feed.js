@@ -31,6 +31,22 @@ function pmFeedDates_(plan, from, to) {
   return out;
 }
 
+/**
+ * Ghép phiếu với các ngày kế hoạch (như pairDates của js/mtyear-model.js): phiếu đúng ngày trước cho MỌI ngày, xong mới tới phiếu cùng tháng
+ * chưa ghép (phiếu đã dời hạn). d4.57: trước đây ghép tuần tự nên ngày bỏ lỡ lấy mất phiếu đúng ngày của lần sau. Cùng ngày có phiếu hủy và
+ * phiếu làm lại → phiếu làm lại. Trả [vị trí phiếu trong list hoặc -1] theo dates; used: đánh dấu phiếu đã ghép.
+ */
+function pairPlanWos_(dates, list, used) {
+  var out = dates.map(function () { return -1; });
+  var take = function (i, ok) {
+    for (var j = 0; j < list.length; j++) if (!used[j] && ok(list[j])) { out[i] = j; used[j] = true; return; }
+  };
+  dates.forEach(function (d, i) { take(i, function (w) { return w.due_date === d && w.status !== 'CANCELLED'; }); });
+  dates.forEach(function (d, i) { if (out[i] < 0) take(i, function (w) { return w.due_date === d; }); });
+  dates.forEach(function (d, i) { if (out[i] < 0) take(i, function (w) { return String(w.due_date).slice(0, 7) === d.slice(0, 7); }); });
+  return out;
+}
+
 /** Trạng thái một ngày kế hoạch theo phiếu (như woState của tab Kế hoạch năm) */
 function pmFeedWoState_(w, due, today) {
   if (w.status === 'COMPLETED') return w.end_at && String(w.end_at).slice(0, 10) > due ? 'LATE' : 'DONE';
@@ -85,10 +101,9 @@ function feedMaintenance_(req) {
     };
     var hours = pl.interval_type === 'OPERATING_HOURS';
     if (!hours) {
-      pmFeedDates_(pl, lo, hi).forEach(function (d) {
-        var w = null;
-        for (var i = 0; i < list.length && !w; i++) if (!used[i] && list[i].due_date === d) { w = list[i]; used[i] = true; }
-        for (var j = 0; j < list.length && !w; j++) if (!used[j] && String(list[j].due_date).slice(0, 7) === d.slice(0, 7)) { w = list[j]; used[j] = true; }
+      var dates = pmFeedDates_(pl, lo, hi), pair = pairPlanWos_(dates, list, used);
+      dates.forEach(function (d, i) {
+        var w = pair[i] < 0 ? null : list[pair[i]];
         var e = w ? woOut(w, d) : { status: d < today ? 'MISSED' : 'PLANNED' };
         e.date = d;
         occ.push(e);

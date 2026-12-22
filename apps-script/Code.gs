@@ -1290,6 +1290,7 @@ var SUB_MSG = {
   ID_INVALID: ['Mã định danh không hợp lệ', '标识无效'],
   ID_EXISTS: ['Mã định danh đã tồn tại', '标识已存在'],
   CODE_DUPLICATE: ['Mã đã được dùng', '编号已被使用'],
+  ARCHIVED: ['Hồ sơ đã lưu trữ — bấm Dùng lại trước khi sửa', '该档案已归档，请先恢复使用再修改'],
   CODE_INVALID: ['Mã chỉ gồm chữ hoa, số và . _ / -', '编号只能包含大写字母、数字及 . _ / -'],
   TEXT_TOO_LONG: ['Nội dung quá dài (tối đa 20 000 ký tự), hãy rút gọn hoặc đính kèm tệp', '内容过长（最多20000个字符），请精简或改为附件'],
   PIN_WEAK: ['PIN quá dễ đoán, hãy chọn PIN khác', 'PIN过于简单，请换一个'],
@@ -2904,6 +2905,12 @@ function codeExists_(sheet, col, code) {
   return findRowNums_(sheet, col, code).length > 0;
 }
 
+/** Mã gửi lên khi sửa hồ sơ có đổi mã không: không gửi hoặc để trống = giữ mã đang có (d4.57 — trước đây ô trống lặng lẽ cấp mã mới, tem đã dán sai mã) */
+function codeChanged_(v, cur) {
+  var s = trimStr_(v).toUpperCase();
+  return !!s && s !== cur;
+}
+
 /**
  * Cấp mã hiển thị dưới khóa ghi. Mã nhập tay: chuẩn hóa và kiểm trùng.
  * su: object state update để ghi bộ đếm. Trả mã hoặc ném VALIDATION_ERROR.
@@ -3623,6 +3630,8 @@ function equipmentCreate_(ctx) {
   requireOneLang_(errs, p, null, 'name');
   equipmentFieldsNorm_(p);
   validateEquipmentFields_(p, errs);
+  // "Ngừng sử dụng" chỉ đặt cùng lúc với Lưu trữ (có lý do, tắt tem, không sinh phiếu nữa)
+  if (p.status === 'RETIRED') errs.push(fieldError_('status', 'INVALID_VALUE'));
   if (Number(ctx.req.expected_version || 0) !== 0) errs.push(fieldError_('expected_version', 'INVALID_VALUE'));
   if (errs.length) throw validationError_(errs);
   var tr = applyTranslations_('Equipment', ['name'], p, null);
@@ -3667,6 +3676,7 @@ function equipmentEdit_(ctx) {
   requireOneLang_(errs, p, cur0, 'name');
   equipmentFieldsNorm_(p);
   validateEquipmentFields_(p, errs);
+  if (p.status === 'RETIRED' && cur0.status !== 'RETIRED') errs.push(fieldError_('status', 'INVALID_VALUE'));
   if (errs.length) throw validationError_(errs);
   var tr = applyTranslations_('Equipment', ['name'], p, cur0);
 
@@ -3676,12 +3686,14 @@ function equipmentEdit_(ctx) {
       var cur = findOne_('Equipment', 'equipment_id', p.equipment_id);
       assertVersion_(ctx, cur, 'EQUIPMENT', 'Equipment');
       var e2 = [];
+      // Đã lưu trữ: phải Dùng lại trước (d4.57 — trước đây sửa được, thành "Đang chạy" mà vẫn nằm trong lưu trữ)
+      if (cur.archived_at) e2.push(fieldError_('equipment_id', 'ARCHIVED'));
       assertRefs_(p, e2);
       if (e2.length) throw validationError_(e2);
       var before = clone_(cur); delete before.__row;
       var row = clone_(cur);
       var su = {};
-      if (p.equipment_code !== undefined && trimStr_(p.equipment_code).toUpperCase() !== cur.equipment_code) {
+      if (codeChanged_(p.equipment_code, cur.equipment_code)) {
         row.equipment_code = allocCode_(st, su, 'EQUIPMENT', p.equipment_code, null);
       }
       // Bản dịch tính ngoài khóa từ cur0; cur khác cur0 thì assertVersion_ ở trên đã báo xung đột
@@ -5980,7 +5992,7 @@ function materialEdit_(ctx) {
       var before = clone_(cur); delete before.__row;
       var row = clone_(cur);
       var su = {};
-      if (p.material_code !== undefined && trimStr_(p.material_code).toUpperCase() !== cur.material_code) {
+      if (codeChanged_(p.material_code, cur.material_code)) {
         row.material_code = allocCode_(st, su, 'MATERIAL', p.material_code, null);
       }
       row.name_vi = tr.values.name_vi; row.name_zh = tr.values.name_zh;
@@ -7829,7 +7841,7 @@ function locationEdit_(ctx) {
       var row = cur ? clone_(cur) : { location_id: p.location_id, parent_location_id: '', type: 'AREA', active: true };
       delete row.__row;
       if (!cur) row.location_code = allocCode_(st, su, 'LOCATION', trimStr_(p.location_code) || null);
-      else if (p.location_code !== undefined && trimStr_(p.location_code).toUpperCase() !== cur.location_code) throw validationError_([fieldError_('location_code', 'INVALID_VALUE')]);
+      else if (codeChanged_(p.location_code, cur.location_code)) throw validationError_([fieldError_('location_code', 'INVALID_VALUE')]);
       if (p.parent_location_id !== undefined) {
         var parent = p.parent_location_id || '';
         // Không tạo vòng cha–con
@@ -7878,7 +7890,7 @@ function vendorEdit_(ctx) {
       var row = cur ? clone_(cur) : { vendor_id: p.vendor_id, contact_name: '', phone: '', email: '', address: '', active: true };
       delete row.__row;
       if (!cur) row.vendor_code = allocCode_(st, su, 'VENDOR', trimStr_(p.vendor_code) || null);
-      else if (p.vendor_code !== undefined && trimStr_(p.vendor_code).toUpperCase() !== cur.vendor_code) throw validationError_([fieldError_('vendor_code', 'INVALID_VALUE')]);
+      else if (codeChanged_(p.vendor_code, cur.vendor_code)) throw validationError_([fieldError_('vendor_code', 'INVALID_VALUE')]);
       VENDOR_PLAIN_.forEach(function (f) { if (p[f] !== undefined) row[f] = f === 'email' ? trimStr_(p[f]).toLowerCase() : trimStr_(p[f]); });
       row.active = boolOr_(p.active, row.active !== false);
       row.services_vi = tr.values.services_vi; row.services_zh = tr.values.services_zh; row.i18n_meta = tr.meta;
@@ -8866,7 +8878,7 @@ var IMPORT_TEMPLATES_ = {
       ic_('manufacture_year', 'int', 'Năm sản xuất', '生产年份', { min: 1900, maxv: 2100 }),
       ic_('in_service_year', 'int', 'Năm đưa vào sử dụng', '投入使用年份', { min: 1900, maxv: 2100, dot: 7 }),
       ic_('install_date', 'date', 'Ngày lắp đặt', '安装日期'), ic_('warranty_end', 'date', 'Hết bảo hành', '保修到期'),
-      ic_('status', 'enum', 'Tình trạng', '状态', { options: EQUIPMENT_STATUS_ }), ic_('criticality', 'enum', 'Mức quan trọng', '重要程度', { options: CRITICALITY_ }),
+      ic_('status', 'enum', 'Tình trạng', '状态', { req: 'upd', options: EQUIPMENT_STATUS_ }), ic_('criticality', 'enum', 'Mức quan trọng', '重要程度', { options: CRITICALITY_ }),
       ic_('strict_safety', 'bool', 'Thiết bị nghiêm ngặt về an toàn (Có/Không)', '安全严格要求设备（是/否）', { dot: 7 }),
       ic_('registration_no', 'text', 'Số đăng ký thiết bị', '设备登记号', { max: 60, keep: 1, dot: 7 }),
       ic_('owner_code', 'ref', 'Mã NV phụ trách', '负责人员工编号', { ref: 'Users', to: 'owner_user_id' }), ic_('record_version', 'ver', 'Phiên bản bản ghi', '记录版本')] },
@@ -9236,7 +9248,7 @@ function validateImportBatch_(ctx, t, batchId) {
       if (x.action === 'UPDATE' && c.fixed && x.vals[c.key] !== undefined && c.type !== 'ref' && String(x.vals[c.key]) !== String(x.cur[c.key])) x.errs.push([c.key, 'INVALID_VALUE']);
       if (c.readonly && x.action === 'ADD' && x.vals[c.key]) x.errs.push([c.key, 'INVALID_VALUE']);
       if (c.readonly && x.action === 'UPDATE' && x.vals[c.key] && x.vals[c.key] !== x.cur[c.key]) x.errs.push([c.key, 'INVALID_VALUE']);
-      var req = c.req === 1 || c.req === true || (c.req === 'add' && x.action === 'ADD');
+      var req = c.req === 1 || c.req === true || (c.req === 'add' && x.action === 'ADD') || (c.req === 'upd' && x.action === 'UPDATE');
       if (req && (x.vals[c.key] === undefined || x.vals[c.key] === '') && !x.errs.some(function (e) { return e[0] === c.key; })) {
         if (x.action === 'ADD' || x.vals[c.key] === '') x.errs.push([c.key, 'REQUIRED']);
       }
@@ -9324,6 +9336,8 @@ function validateImportBatch_(ctx, t, batchId) {
       if (!r || (c.ref === 'Users' && !r.active)) { x.errs.push([c.key, 'NOT_FOUND']); return; }
       x.refs[c.to] = r[sheetSchema_(c.ref).key];
     });
+    // Ngừng sử dụng chỉ đặt bằng Lưu trữ trong app (như equipment.create/edit)
+    if (x.sh.table === 'Equipment' && x.vals.status === 'RETIRED' && !(x.cur && x.cur.status === 'RETIRED')) x.errs.push(['status', 'INVALID_VALUE']);
     if (x.sh.table === 'InspectionRequirements' && x.action === 'ADD' && !x.refs.equipment_id && !x.refs.location_id) x.errs.push(['equipment_code', 'REQUIRED']);
     importRowCheckD2_(x);
     importRowCheckD3_(x, d3st);
@@ -12920,7 +12934,7 @@ function panelSave_(ctx, p) {
         assertVersion_(ctx, cur, 'PANEL', 'Panels');
         before = clone_(cur); delete before.__row;
         row = clone_(cur); delete row.__row;
-        if (p.panel_code !== undefined && trimStr_(p.panel_code).toUpperCase() !== row.panel_code) row.panel_code = allocCode_(st, su, 'PANEL', p.panel_code, null);
+        if (codeChanged_(p.panel_code, row.panel_code)) row.panel_code = allocCode_(st, su, 'PANEL', p.panel_code, null);
       }
       var g;
       if (p.archive) {
@@ -13020,7 +13034,7 @@ function circuitSave_(ctx, p) {
         assertVersion_(ctx, cur, 'CIRCUIT', 'Circuits');
         before = clone_(cur); delete before.__row;
         row = clone_(cur); delete row.__row;
-        if (p.circuit_code !== undefined && trimStr_(p.circuit_code).toUpperCase() !== row.circuit_code) row.circuit_code = allocCode_(st, su, 'CIRCUIT', p.circuit_code, null);
+        if (codeChanged_(p.circuit_code, row.circuit_code)) row.circuit_code = allocCode_(st, su, 'CIRCUIT', p.circuit_code, null);
       }
       if (p.archive) {
         var g0 = circuitGraph_();
@@ -16308,7 +16322,7 @@ function annualDetailer_() {
  * (phiếu đã đổi hạn → "Dời sang"). Trả hàm (entry) → {wo, parts (vật tư đề nghị), down (giờ dừng máy), moved}; lần chưa có phiếu → ô trống/☐.
  */
 function annualActualer_() {
-  var cache = null, used = {};
+  var cache = null, pairs = {};
   var load = function () {
     if (cache) return cache;
     cache = { byPlan: {}, lines: {}, mats: {} };
@@ -16324,15 +16338,21 @@ function annualActualer_() {
   };
   var hm = function (iso) { var t = parseTime_(iso); return t ? isoVN_(t).slice(11, 16) : ''; };
   var dm = function (d) { return String(d).slice(8, 10) + '/' + String(d).slice(5, 7); };
+  /** Ghép phiếu cho mọi ngày của dòng một lượt (đúng ngày trước, cùng tháng sau — như pairPlanWos_ của feed.maintenance) */
+  var pairOf = function (r) {
+    if (pairs[r.ref_id]) return pairs[r.ref_id];
+    var list = (load().byPlan[r.ref_id] || []).filter(function (o) { return isDateStr_(o.due_date); })
+      .sort(function (a, b) { return a.due_date.localeCompare(b.due_date); });
+    var dates = (r.dates || []).concat(r.est || []).sort(), m = {};
+    pairPlanWos_(dates, list, {}).forEach(function (j, i) { if (j >= 0) (m[dates[i]] = m[dates[i]] || []).push(list[j]); });
+    return (pairs[r.ref_id] = m);
+  };
   return function (x) {
     var out = { wo: '☐', parts: '', down: '', moved: '' };
     var r = x.row;
     if (r.kind !== 'PLAN' && r.kind !== 'HOURS') return out;
-    var list = load().byPlan[r.ref_id] || [];
-    var w = list.filter(function (o) { return !used[o.work_order_id] && o.due_date === x.date; })[0];
-    if (!w) w = list.filter(function (o) { return !used[o.work_order_id] && String(o.due_date).slice(0, 7) === x.date.slice(0, 7); })[0];
+    var w = (pairOf(r)[x.date] || []).shift();
     if (!w) return out;
-    used[w.work_order_id] = true;
     var done = w.status === 'COMPLETED';
     out.wo = w.work_order_code + '\n' + (done ? '✓ ' + dm(String(w.end_at || w.approved_at || w.due_date).slice(0, 10)) : (w.status === 'CANCELLED' ? lab_('wo_status.CANCELLED') : '☐'));
     out.parts = (cache.lines[w.work_order_id] || []).map(function (l) {
@@ -18498,6 +18518,22 @@ function pmFeedDates_(plan, from, to) {
   return out;
 }
 
+/**
+ * Ghép phiếu với các ngày kế hoạch (như pairDates của js/mtyear-model.js): phiếu đúng ngày trước cho MỌI ngày, xong mới tới phiếu cùng tháng
+ * chưa ghép (phiếu đã dời hạn). d4.57: trước đây ghép tuần tự nên ngày bỏ lỡ lấy mất phiếu đúng ngày của lần sau. Cùng ngày có phiếu hủy và
+ * phiếu làm lại → phiếu làm lại. Trả [vị trí phiếu trong list hoặc -1] theo dates; used: đánh dấu phiếu đã ghép.
+ */
+function pairPlanWos_(dates, list, used) {
+  var out = dates.map(function () { return -1; });
+  var take = function (i, ok) {
+    for (var j = 0; j < list.length; j++) if (!used[j] && ok(list[j])) { out[i] = j; used[j] = true; return; }
+  };
+  dates.forEach(function (d, i) { take(i, function (w) { return w.due_date === d && w.status !== 'CANCELLED'; }); });
+  dates.forEach(function (d, i) { if (out[i] < 0) take(i, function (w) { return w.due_date === d; }); });
+  dates.forEach(function (d, i) { if (out[i] < 0) take(i, function (w) { return String(w.due_date).slice(0, 7) === d.slice(0, 7); }); });
+  return out;
+}
+
 /** Trạng thái một ngày kế hoạch theo phiếu (như woState của tab Kế hoạch năm) */
 function pmFeedWoState_(w, due, today) {
   if (w.status === 'COMPLETED') return w.end_at && String(w.end_at).slice(0, 10) > due ? 'LATE' : 'DONE';
@@ -18552,10 +18588,9 @@ function feedMaintenance_(req) {
     };
     var hours = pl.interval_type === 'OPERATING_HOURS';
     if (!hours) {
-      pmFeedDates_(pl, lo, hi).forEach(function (d) {
-        var w = null;
-        for (var i = 0; i < list.length && !w; i++) if (!used[i] && list[i].due_date === d) { w = list[i]; used[i] = true; }
-        for (var j = 0; j < list.length && !w; j++) if (!used[j] && String(list[j].due_date).slice(0, 7) === d.slice(0, 7)) { w = list[j]; used[j] = true; }
+      var dates = pmFeedDates_(pl, lo, hi), pair = pairPlanWos_(dates, list, used);
+      dates.forEach(function (d, i) {
+        var w = pair[i] < 0 ? null : list[pair[i]];
         var e = w ? woOut(w, d) : { status: d < today ? 'MISSED' : 'PLANNED' };
         e.date = d;
         occ.push(e);

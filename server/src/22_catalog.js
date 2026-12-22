@@ -38,7 +38,7 @@ function locationEdit_(ctx) {
       var row = cur ? clone_(cur) : { location_id: p.location_id, parent_location_id: '', type: 'AREA', active: true };
       delete row.__row;
       if (!cur) row.location_code = allocCode_(st, su, 'LOCATION', trimStr_(p.location_code) || null);
-      else if (p.location_code !== undefined && trimStr_(p.location_code).toUpperCase() !== cur.location_code) throw validationError_([fieldError_('location_code', 'INVALID_VALUE')]);
+      else if (codeChanged_(p.location_code, cur.location_code)) throw validationError_([fieldError_('location_code', 'INVALID_VALUE')]);
       if (p.parent_location_id !== undefined) {
         var parent = p.parent_location_id || '';
         // Không tạo vòng cha–con
@@ -87,7 +87,7 @@ function vendorEdit_(ctx) {
       var row = cur ? clone_(cur) : { vendor_id: p.vendor_id, contact_name: '', phone: '', email: '', address: '', active: true };
       delete row.__row;
       if (!cur) row.vendor_code = allocCode_(st, su, 'VENDOR', trimStr_(p.vendor_code) || null);
-      else if (p.vendor_code !== undefined && trimStr_(p.vendor_code).toUpperCase() !== cur.vendor_code) throw validationError_([fieldError_('vendor_code', 'INVALID_VALUE')]);
+      else if (codeChanged_(p.vendor_code, cur.vendor_code)) throw validationError_([fieldError_('vendor_code', 'INVALID_VALUE')]);
       VENDOR_PLAIN_.forEach(function (f) { if (p[f] !== undefined) row[f] = f === 'email' ? trimStr_(p[f]).toLowerCase() : trimStr_(p[f]); });
       row.active = boolOr_(p.active, row.active !== false);
       row.services_vi = tr.values.services_vi; row.services_zh = tr.values.services_zh; row.i18n_meta = tr.meta;

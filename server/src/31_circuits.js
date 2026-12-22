@@ -202,7 +202,7 @@ function panelSave_(ctx, p) {
         assertVersion_(ctx, cur, 'PANEL', 'Panels');
         before = clone_(cur); delete before.__row;
         row = clone_(cur); delete row.__row;
-        if (p.panel_code !== undefined && trimStr_(p.panel_code).toUpperCase() !== row.panel_code) row.panel_code = allocCode_(st, su, 'PANEL', p.panel_code, null);
+        if (codeChanged_(p.panel_code, row.panel_code)) row.panel_code = allocCode_(st, su, 'PANEL', p.panel_code, null);
       }
       var g;
       if (p.archive) {
@@ -302,7 +302,7 @@ function circuitSave_(ctx, p) {
         assertVersion_(ctx, cur, 'CIRCUIT', 'Circuits');
         before = clone_(cur); delete before.__row;
         row = clone_(cur); delete row.__row;
-        if (p.circuit_code !== undefined && trimStr_(p.circuit_code).toUpperCase() !== row.circuit_code) row.circuit_code = allocCode_(st, su, 'CIRCUIT', p.circuit_code, null);
+        if (codeChanged_(p.circuit_code, row.circuit_code)) row.circuit_code = allocCode_(st, su, 'CIRCUIT', p.circuit_code, null);
       }
       if (p.archive) {
         var g0 = circuitGraph_();

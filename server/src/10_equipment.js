@@ -56,6 +56,8 @@ function equipmentCreate_(ctx) {
   requireOneLang_(errs, p, null, 'name');
   equipmentFieldsNorm_(p);
   validateEquipmentFields_(p, errs);
+  // "Ngừng sử dụng" chỉ đặt cùng lúc với Lưu trữ (có lý do, tắt tem, không sinh phiếu nữa)
+  if (p.status === 'RETIRED') errs.push(fieldError_('status', 'INVALID_VALUE'));
   if (Number(ctx.req.expected_version || 0) !== 0) errs.push(fieldError_('expected_version', 'INVALID_VALUE'));
   if (errs.length) throw validationError_(errs);
   var tr = applyTranslations_('Equipment', ['name'], p, null);
@@ -100,6 +102,7 @@ function equipmentEdit_(ctx) {
   requireOneLang_(errs, p, cur0, 'name');
   equipmentFieldsNorm_(p);
   validateEquipmentFields_(p, errs);
+  if (p.status === 'RETIRED' && cur0.status !== 'RETIRED') errs.push(fieldError_('status', 'INVALID_VALUE'));
   if (errs.length) throw validationError_(errs);
   var tr = applyTranslations_('Equipment', ['name'], p, cur0);
 
@@ -109,12 +112,14 @@ function equipmentEdit_(ctx) {
       var cur = findOne_('Equipment', 'equipment_id', p.equipment_id);
       assertVersion_(ctx, cur, 'EQUIPMENT', 'Equipment');
       var e2 = [];
+      // Đã lưu trữ: phải Dùng lại trước (d4.57 — trước đây sửa được, thành "Đang chạy" mà vẫn nằm trong lưu trữ)
+      if (cur.archived_at) e2.push(fieldError_('equipment_id', 'ARCHIVED'));
       assertRefs_(p, e2);
       if (e2.length) throw validationError_(e2);
       var before = clone_(cur); delete before.__row;
       var row = clone_(cur);
       var su = {};
-      if (p.equipment_code !== undefined && trimStr_(p.equipment_code).toUpperCase() !== cur.equipment_code) {
+      if (codeChanged_(p.equipment_code, cur.equipment_code)) {
         row.equipment_code = allocCode_(st, su, 'EQUIPMENT', p.equipment_code, null);
       }
       // Bản dịch tính ngoài khóa từ cur0; cur khác cur0 thì assertVersion_ ở trên đã báo xung đột

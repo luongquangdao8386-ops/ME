@@ -109,6 +109,20 @@ function woState(w, due, today) {
   return due < today ? 'overdue' : 'open';
 }
 
+/**
+ * Ghép các ngày kế hoạch với phiếu (khớp pairPlanWos_ của máy chủ): đúng ngày trước cho mọi ngày — phiếu hủy nhường phiếu làm lại cùng ngày —
+ * xong mới tới mục cùng tháng chưa ghép (đã dời hạn). d4.57: trước đây ghép tuần tự, ngày bỏ lỡ lấy mất phiếu đúng ngày của lần sau.
+ * list: mảng mục; day(x) = ngày của mục; off(x) = mục đã hủy. used: Set mục đã ghép. Trả [mục | null] theo dates.
+ */
+function pairDates(dates, list, used, day, off) {
+  const out = dates.map(() => null);
+  const pass = (ok) => dates.forEach((d, i) => { if (out[i]) return; const x = list.find((y) => !used.has(y) && ok(y, d)); if (x) { used.add(x); out[i] = x; } });
+  pass((y, d) => day(y) === d && !off(y));
+  pass((y, d) => day(y) === d);
+  pass((y, d) => day(y).slice(0, 7) === d.slice(0, 7));
+  return out;
+}
+
 /** Một lần đã "tới hạn" để tính %: hạn đã qua, hoặc đã làm xong (kể cả làm sớm). Ước tính và phiếu ngoài lịch không tính. */
 export const isDueEntry = (e, today) => !e.est && !e.extra && (e.date < today || e.st === 'done' || e.st === 'late');
 const isDoneEntry = (e) => e.st === 'done' || e.st === 'late';
@@ -176,11 +190,8 @@ export function yearModel(inp) {
       let end = to;
       if (p.active === false) { const stop = dayOf(p.updated_at) || today; end = [to, stop, today].sort()[0]; }
       const occ = planDates(p, created > from ? created : from, end);
-      for (const d of occ) {
-        let w = wos.find((x) => !used.has(x) && x.due_date === d);
-        if (!w) w = wos.find((x) => !used.has(x) && x.due_date.slice(0, 7) === d.slice(0, 7));
-        if (w) { used.add(w); put(row, { date: d, st: woState(w, d, today), ref: w }); } else put(row, { date: d, st: d < today ? 'missed' : 'planned' });
-      }
+      const pair = pairDates(occ, wos, used, (w) => w.due_date, (w) => w.status === 'CANCELLED');
+      occ.forEach((d, i) => put(row, pair[i] ? { date: d, st: woState(pair[i], d, today), ref: pair[i] } : { date: d, st: d < today ? 'missed' : 'planned' }));
       for (const w of wos) if (!used.has(w)) put(row, { date: w.due_date, st: woState(w, w.due_date, today), ref: w, extra: true });
     } else {
       // Theo giờ chạy: phiếu thật là các lần thực hiện; tương lai chỉ ước tính
@@ -291,9 +302,10 @@ export function compareBaseline(snap, model, today) {
     for (const r of g.rows || []) {
       const lr = live.get(snapKey(r));
       const list = lr ? lr.months.flat().filter((x) => !x.est) : [];
-      for (const d of r.dates || []) {
-        const e = list.find((x) => !used.has(x) && x.date === d) || list.find((x) => !used.has(x) && x.date.slice(0, 7) === d.slice(0, 7));
-        if (e) used.add(e);
+      const dates = r.dates || [];
+      const pair = pairDates(dates, list, used, (x) => x.date, (x) => x.st === 'cancelled');
+      for (let i = 0; i < dates.length; i++) {
+        const d = dates[i], e = pair[i];
         const st = e ? e.st : (d < today ? 'missed' : 'planned');
         entries.push({ date: e && e.st === 'planned' && e.date > d ? e.date : d, st: st === 'planned' && !e && d < today ? 'missed' : st, base: d });
       }

@@ -96,7 +96,7 @@ function materialEdit_(ctx) {
       var before = clone_(cur); delete before.__row;
       var row = clone_(cur);
       var su = {};
-      if (p.material_code !== undefined && trimStr_(p.material_code).toUpperCase() !== cur.material_code) {
+      if (codeChanged_(p.material_code, cur.material_code)) {
         row.material_code = allocCode_(st, su, 'MATERIAL', p.material_code, null);
       }
       row.name_vi = tr.values.name_vi; row.name_zh = tr.values.name_zh;
