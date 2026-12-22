@@ -120,7 +120,7 @@ var REF_CODE_COL_ = {
 };
 
 function importTemplate_(key) {
-  var t = IMPORT_TEMPLATES_[key];
+  var t = own_(IMPORT_TEMPLATES_, key);
   if (!t) throw validationError_([fieldError_('template_key', 'INVALID_VALUE')]);
   if (t.dot && t.dot > releasedDot_()) throw apiError_('FEATURE_NOT_ENABLED');
   // d4.37: cột của đợt sau (vd. năm đưa vào sử dụng, schema 1.5.7) chỉ có khi dữ liệu đã migrateSchema
@@ -461,7 +461,7 @@ function validateImportBatch_(ctx, t, batchId) {
     if (sh.table === 'LookupValues' && x.action === 'ADD' && x.vals.code) {
       var g = x.vals.group_key, lc = String(x.vals.code);
       if (g === 'SPEC_KEY' && !/^[a-z][a-z0-9_]{1,39}$/.test(lc)) x.errs.push(['code', 'CODE_INVALID']);
-      if (g === 'SPEC_KEY' && SPEC_STD_[lc]) x.errs.push(['code', 'CODE_DUPLICATE']);
+      if (g === 'SPEC_KEY' && own_(SPEC_STD_, lc)) x.errs.push(['code', 'CODE_DUPLICATE']);
       var lkKey = 'lk|' + g + '|' + lc.toLowerCase();
       if (seenCodes[lkKey] || readRowsCached_('LookupValues').some(function (l) { return l.group_key === g && String(l.code).toLowerCase() === lc.toLowerCase(); })) x.errs.push(['code', 'CODE_DUPLICATE']);
       seenCodes[lkKey] = true;

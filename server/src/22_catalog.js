@@ -120,7 +120,7 @@ function lookupEdit_(ctx) {
     if (LOOKUP_GROUPS_.indexOf(group) < 0) errs.push(fieldError_('group_key', 'INVALID_VALUE'));
     if (!code) errs.push(fieldError_('code', 'REQUIRED'));
     else if (!lookupCodeOk_(group, code)) errs.push(fieldError_('code', 'CODE_INVALID'));
-    else if (group === 'SPEC_KEY' && SPEC_STD_[code]) errs.push(fieldError_('code', 'CODE_DUPLICATE'));
+    else if (group === 'SPEC_KEY' && own_(SPEC_STD_, code)) errs.push(fieldError_('code', 'CODE_DUPLICATE'));
   } else {
     if (p.group_key !== undefined && p.group_key !== cur0.group_key) errs.push(fieldError_('group_key', 'INVALID_VALUE'));
     if (p.code !== undefined && trimStr_(p.code) !== cur0.code) errs.push(fieldError_('code', 'INVALID_VALUE'));

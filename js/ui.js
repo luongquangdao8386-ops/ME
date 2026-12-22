@@ -461,6 +461,7 @@ export function renderChangePin(root, { tempPin, onDone, onCancel, onSessionErro
     if (r.ok) { onDone && onDone(r); return; }
     // Phiên đổi PIN không còn dùng được (đã cấp PIN tạm mới hơn, hết hạn, khôi phục dữ liệu): về màn Đăng nhập
     if (onSessionError && ['AUTH_REQUIRED', 'SESSION_EXPIRED', 'DATASET_RESET'].includes(r.code)) { onSessionError(r); return; }
+    if (r.unsure) { err.innerHTML = bi('auth.pin_change_unsure'); return; }
     err.textContent = resMsg(r);
     if (r.errors && r.errors[0]) err.textContent += ` (${r.errors[0].message_vi} · ${r.errors[0].message_zh})`;
   });

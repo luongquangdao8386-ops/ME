@@ -84,7 +84,18 @@ async function showRecovery(runId) {
   });
 }
 
+/** Người vào app gần nhất trong lần mở trang này */
+let appUser = null;
+
+/** Người khác đăng nhập trong cùng trang: các màn còn nhớ dữ liệu của người trước (lô Excel, tệp PDF vừa tạo, bộ lọc…) → tải lại trang (d4.61) */
+function switchedUser() {
+  if (!appUser || !session.user || session.user.user_id === appUser) return false;
+  location.reload();
+  return true;
+}
+
 async function goApp(offline = false, maintenance = false) {
+  appUser = session.user ? session.user.user_id : null;
   const target = takeTarget();
   if (target) history.replaceState(null, '', target);
   await enterApp(root, { offline, maintenance });
@@ -141,14 +152,23 @@ function showLogin(reason) {
     onLoggedIn: async (_r, { status } = {}) => {
       // Đang bảo trì (Xóa sạch): owner nhận phiên phục hồi → trang tiến độ, không tải dữ liệu
       if (_r && _r.data && _r.data.session_kind === 'RECOVERY') { if (_r.data.reset_run_id) ls.set('reset_run', _r.data.reset_run_id); return showRecovery(_r.data.reset_run_id); }
+      if (switchedUser()) return; // dữ liệu tải ở lần mở lại trang
       const b = await bootstrap({ onPage: (n) => status && status(n > 1 ? 'auth.loading_page' : 'auth.loading_data', { N: n }), page1: _r && _r.data && _r.data.bootstrap });
       if (!b.ok) toast(esc(resMsg(b)), 'err');
+      flushPendingLogout().catch(() => {});
       await goApp(false);
     },
     onMustChange: (tempPin) => {
       renderChangePin(root, {
         tempPin, forced: true,
-        onDone: async () => { toast(bi('sync.committed'), 'ok'); await bootstrap(); goApp(false); },
+        onDone: async () => {
+          toast(bi('sync.committed'), 'ok');
+          if (switchedUser()) return;
+          const b = await bootstrap();
+          if (!b.ok) toast(esc(resMsg(b)), 'err');
+          flushPendingLogout().catch(() => {});
+          goApp(false);
+        },
         onCancel: async () => { await logout(); showLogin(); },
         onSessionError: async () => { await handleRevoked(); showLogin(bi('auth.temp_pin_stale')); }
       });
@@ -191,7 +211,8 @@ app.onChangePin = () => {
   renderChangePin(root, {
     forced: false,
     onDone: async () => { toast(bi('auth.others_relogin'), 'ok'); await pullChanges(); goApp(false); },
-    onCancel: () => { history.replaceState(null, '', '#/account'); goApp(false); }
+    onCancel: () => { history.replaceState(null, '', '#/account'); goApp(false); },
+    onSessionError: handleSessionError
   });
 };
 
@@ -275,9 +296,9 @@ async function start() {
     return tryOffline(true);
   }
   bootUi.step(2);
-  flushPendingLogout();
+  flushPendingLogout().catch(() => {});
   const onPage = (n) => bootUi.page(n);
-  if (cur0 === null || cur0 === undefined) await bootstrap({ onPage }); else await pullChanges({ first: { ...r, since: cursor0 }, onPage });
+  if (cur0 === null || cur0 === undefined) { const b = await bootstrap({ onPage }); if (!b.ok) toast(esc(resMsg(b)), 'err'); } else await pullChanges({ first: { ...r, since: cursor0 }, onPage });
   bootUi.step(3);
   await goApp(false); // enterApp tự gửi nháp của người này ở nền
 }

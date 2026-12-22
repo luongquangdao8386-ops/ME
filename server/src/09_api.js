@@ -362,7 +362,7 @@ function dispatchInner_(req, viaPush) {
   }
   if (req.api_contract_version !== API_CONTRACT_VERSION) throw apiError_('CLIENT_UPDATE_REQUIRED');
   // 1. Registry
-  var def = ACTION_REGISTRY[req.action];
+  var def = own_(ACTION_REGISTRY, req.action);
   if (!def || def.net === 'internal') throw apiError_('FORBIDDEN');
   if (!dotReleased_(def.dot) || !HANDLERS_[req.action]) throw apiError_('FEATURE_NOT_ENABLED');
   if (req.action !== 'system.health' && req.action !== 'system.getPublicState') {

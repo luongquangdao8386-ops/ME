@@ -194,6 +194,14 @@ function clone_(o) {
   return JSON.parse(JSON.stringify(o));
 }
 
+/**
+ * Tra bảng bằng chữ người gửi: chỉ nhận khóa có thật trong bảng. {}['constructor'], ['toString']… luôn có giá trị sẵn của JavaScript nên
+ * `if (!BẢNG[chữ])` tưởng là hợp lệ (d4.61).
+ */
+function own_(map, key) {
+  return typeof key === 'string' && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+}
+
 function trimStr_(v) {
   return v === null || v === undefined ? '' : String(v).trim();
 }

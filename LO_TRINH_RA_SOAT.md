@@ -16,7 +16,7 @@ Rà lần lượt 7 phiên trong cùng một cuộc trò chuyện, xong phiên n
 | 3 | Bảo trì, lịch bảo dưỡng theo năm, sửa chữa | Xong | d4.58 | 28 test mới, danh sách ở "Lỗi đã sửa" |
 | 4 | Kho vật tư, hợp đồng, kiểm định, lộ điện, nhắc hạn, Excel | Xong | d4.59 | 33 test mới, danh sách ở "Lỗi đã sửa" |
 | 5 | Báo cáo, hồ sơ tháng, bản in | Xong | d4.60 | 16 test mới, danh sách ở "Lỗi đã sửa" |
-| 6 | Đăng nhập, quyền, bảo mật | Chưa | | |
+| 6 | Đăng nhập, quyền, bảo mật | Xong | d4.61 | 22 test mới, danh sách ở "Lỗi đã sửa" |
 | 7 | Sao lưu, thử khôi phục, tốc độ, tổng kết | Chưa | | |
 
 ## Tệp của từng phiên
@@ -114,6 +114,22 @@ App:
 - Đang in hồ sơ tháng mà sang màn khác: quay lại không thấy tiến độ, nút In đứng im, iPhone mất nút Mở / Lưu.
 - Số nhiều chữ số lẻ bị làm tròn trên màn và trong Excel.
 
+### Phiên 6 — d4.61 (test: `tests/server/audit6.test.mjs`, `tests/ui/audit6.test.mjs`, dữ liệu mẫu đủ loại hồ sơ: `tests/world.mjs`)
+Máy chủ:
+- Nhật ký thao tác: Trưởng bộ phận đã bị tắt quyền xem giá vẫn thấy tiền công, chi phí khác, tiền thuê ngoài, đơn giá trong nội dung trước / sau.
+- Nhật ký: việc của Lộ điện, Báo cáo, Kế hoạch năm bị xếp vào "Hệ thống" nên Trưởng bộ phận không thấy, lọc theo Lộ điện, Báo cáo, Sao lưu luôn trống; mục đã tắt quyền xem vẫn hiện trong nhật ký.
+- Chữ gửi lên trùng tên có sẵn của JavaScript (`constructor`, `toString`…) được coi là hợp lệ: tạo được người dùng có vai trò không có thật, mẫu Excel / loại hồ sơ lạ làm lỗi máy chủ.
+
+App:
+- Cấp PIN tạm hoặc thêm người mà mất phản hồi: chỉ báo "Đã lưu", không ai biết PIN. Nay báo rõ phải cấp lại.
+- Lời nhắc PIN tạm luôn ghi 72 giờ dù Cấu hình đặt khác.
+- Tài khoản đang bị khóa do nhập sai PIN thì không có nút Khóa (phải mở khóa trước mới khóa hẳn được).
+- Đăng xuất lúc máy chủ bận, hoặc nhiều lần đăng xuất khi mất mạng: phiên trên máy chủ không bị thu hồi.
+- Đổi PIN mà mất phản hồi: bị đá ra màn Đăng nhập, nhập PIN cũ thì báo sai. Nay app tự gửi lại rồi vào bằng PIN mới.
+- Đang đổi PIN thì phiên bị thu hồi: kẹt ở màn đổi PIN.
+- Chuyển máy sang "Máy dùng chung": PIN mở khóa ngoại tuyến cũ còn lại trên máy.
+- Đổi người trong cùng một trang: người sau thấy lô Excel đang xem trước, tệp vừa tạo của người trước.
+
 ## Chờ anh quyết
 1. **Dùng lại thiết bị đã lưu trữ:** ảnh cũ vẫn ở chế độ riêng tư (chỉ tải xuống được, không hiện thẳng). Có muốn tự mở chia sẻ lại khi bấm Dùng lại không?
 2. **Lưu trữ thiết bị:** yêu cầu kiểm định của máy đó vẫn nhắc hạn cho tới khi mở yêu cầu và bấm ngừng. Có muốn app tự ngừng nhắc cùng lúc không?
@@ -122,6 +138,7 @@ App:
 - Phiên 3 đã kiểm và không thấy lỗi: thao tác phụ (`usage.record`, `part.replace`, `doc.upload`) không tăng phiên bản phiếu; dòng vật tư bỏ trước khi gửi; đề nghị vật tư của phiếu đã hủy.
 - Phiên 4 đã kiểm và không thấy lỗi: danh mục vật tư, đơn vị, tương đương; nhắc hạn và hàng chờ Gmail; truy đường cấp điện, xác minh, bản vẽ.
 - Phiên 5 đã kiểm và không thấy lỗi: hồ sơ tháng với dữ liệu đã lưu trữ năm, phiếu làm từ tháng trước xong tháng này (nằm ở tháng xong), báo cáo đã lưu và quyền xem giá, logo, biểu đồ. Giả lập Google Docs nay có thừa hưởng chữ đậm/nghiêng và không xóa được đoạn cuối.
-- Phiên 6: các biến nhớ tạm của từng màn (vật tư ngừng dùng, thiết bị ngừng dùng, tệp vừa dựng…) còn lại sau khi đổi người trên cùng máy;
-  tra bảng quyền bằng chữ người gửi (`constructor`…); PIN tạm mất phản hồi thì app chỉ báo "Đã lưu", không báo phải cấp lại; máy dùng chung.
+- Phiên 6 đã kiểm và không thấy lỗi: 150 thao tác × 7 vai trò khi bật và khi tắt duyệt (không phiên, không quyền, hồ sơ của người khác đều bị từ chối, không dòng nào đổi);
+  giá và tệp hợp đồng không lọt cho người không có quyền giá qua mọi cửa đọc, báo cáo, PDF, Excel, đồng bộ; phiên PIN tạm chỉ đổi PIN được; khóa, hạ cấp, cấp PIN mới, thu hồi phiên có hiệu lực ngay;
+  chữ có mã HTML trên 78 màn (iPhone và web) chỉ hiện thành chữ; ảnh nền.
 - Phiên 7: so phiên bản app tối thiểu bỏ phần `-dX.Y`; Sao lưu ngay kẹt "đang chờ"; dọn bản sao lưu đang dùng làm dữ liệu.

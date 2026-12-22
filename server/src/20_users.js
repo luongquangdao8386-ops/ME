@@ -32,7 +32,7 @@ function activeSubroles_() {
   var m = {}, old = {};
   readRows_('UserScopes').forEach(function (s) {
     if (!s.active || s.location_id || s.module) return;
-    var t = SUBROLES[s.subrole] ? m : RETIRED_SUBROLES_[s.subrole] ? old : null;
+    var t = own_(SUBROLES, s.subrole) ? m : own_(RETIRED_SUBROLES_, s.subrole) ? old : null;
     if (!t) return;
     (t[s.user_id] = t[s.user_id] || []);
     if (t[s.user_id].indexOf(s.subrole) < 0) t[s.user_id].push(s.subrole);
@@ -71,7 +71,7 @@ function validateRole_(p, errs) {
   var subs = Array.isArray(p.subroles) ? p.subroles.map(String) : [];
   var out = [];
   subs.forEach(function (s) {
-    if (!SUBROLES[s]) errs.push(fieldError_('subroles', 'INVALID_VALUE'));
+    if (!own_(SUBROLES, s)) errs.push(fieldError_('subroles', 'INVALID_VALUE'));
     else if (out.indexOf(s) < 0) out.push(s);
   });
   if (lvl !== 2 && out.length) errs.push(fieldError_('subroles', 'INVALID_VALUE'));

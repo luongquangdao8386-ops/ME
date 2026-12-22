@@ -41,7 +41,7 @@ function annualSnapshotClean_(raw, year) {
     if (!g || typeof g !== 'object' || !Array.isArray(g.rows)) bad();
     var months = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], est = 0, gPlanned = 0, machines = {};
     var rows = g.rows.map(function (r) {
-      if (!r || typeof r !== 'object' || !ANNUAL_KINDS_[r.kind] || !isUuidV4_(r.equipment_id)) bad();
+      if (!r || typeof r !== 'object' || !own_(ANNUAL_KINDS_, r.kind) || !isUuidV4_(r.equipment_id)) bad();
       if (++nRows > ANNUAL_ROW_MAX_) bad();
       var ds = dates(r.dates), es = dates(r.est);
       ds.forEach(function (d) { months[Number(d.slice(5, 7)) - 1]++; });
@@ -612,7 +612,7 @@ function annualPdf_(rec, snap, opts) {
 function annualPlanPdf_(ctx) {
   var p = ctx.req.payload || {};
   var part = p.part || 'ALL';
-  if (!ANNUAL_PARTS_[part]) throw validationError_([fieldError_('part', 'INVALID_VALUE')]);
+  if (!own_(ANNUAL_PARTS_, part)) throw validationError_([fieldError_('part', 'INVALID_VALUE')]);
   var month = Number(p.month);
   if (part === 'MONTH' && !(month >= 1 && month <= 12 && Math.floor(month) === month)) throw validationError_([fieldError_('month', 'INVALID_VALUE')]);
   var rec = annualPlanOrThrow_(p.annual_plan_id);

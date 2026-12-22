@@ -7,17 +7,24 @@
 function auditModule_(a) {
   var act = String(a.action || '');
   var pre = act.split('.')[0];
+  if (act === 'report.logo.set') return 'system';
   var map = {
+    // d4.61: lộ điện, báo cáo, hồ sơ tháng, kế hoạch năm trước đây rơi vào 'system' → Trưởng bộ phận không thấy, lọc theo mục đó luôn trống
+    circuit: 'circuits', report: 'reports', dossier: 'reports', annual_plan: 'maintenance',
     equipment: 'equipment', part: 'equipment', material: 'warehouse', contract: 'contracts', inspection: 'inspections',
     maintenance: 'maintenance', repair: 'repairs',
     notify: 'notifications', location: 'catalog', vendor: 'catalog', lookup: 'catalog', glossary: 'catalog',
-    user: 'users', auth: 'users', session: 'users', pin: 'users', settings: 'system', permission: 'system', system: 'system', backup: 'system'
+    user: 'users', auth: 'users', session: 'users', pin: 'users', settings: 'system', permission: 'system', system: 'system', backup: 'backup', archive: 'backup'
   };
   if (map[pre]) return map[pre];
   if (pre === 'alert') return a.entity_type === 'CONTRACT' ? 'contracts' : 'inspections';
   if (pre === 'doc' || pre === 'qr' || pre === 'i18n' || pre === 'import' || pre === 'export' || pre === 'matreq' || pre === 'usage' || pre === 'work') {
-    var et = ENTITY_TYPES[a.entity_type];
+    // Tệp đính kèm: theo hồ sơ chứa tệp; Excel: theo mẫu nhập / xuất (d4.61)
+    var after = a.after_json || {};
+    var et = own_(ENTITY_TYPES, pre === 'doc' && after.entity_type ? after.entity_type : a.entity_type);
     if (et && et.module) return et.module;
+    var tpl = own_(IMPORT_TEMPLATES_, pre === 'import' ? after.template : pre === 'export' ? a.entity_id : '');
+    if (tpl) return tpl.module;
     var sh = SHEETS[a.entity_type];
     if (sh) {
       var e2 = Object.keys(ENTITY_TYPES).filter(function (k) { return ENTITY_TYPES[k].sheet === a.entity_type; })[0];
@@ -32,8 +39,11 @@ function auditModule_(a) {
 function stripCost_(o) {
   if (!o || typeof o !== 'object') return o;
   var out = Array.isArray(o) ? [] : {};
+  var hide = ['unit_price', 'amount'];
+  // Đủ mọi trường giá của 4.5 (tiền công, chi phí khác, thuê ngoài, đơn giá vật tư của phiếu — trước d4.61 còn lọt)
+  Object.keys(COST_FIELDS).forEach(function (sh) { hide = hide.concat(COST_FIELDS[sh]); });
   Object.keys(o).forEach(function (k) {
-    if (['value', 'price', 'cost', 'currency', 'unit_price', 'amount'].indexOf(k) >= 0) return;
+    if (hide.indexOf(k) >= 0) return;
     out[k] = typeof o[k] === 'object' ? stripCost_(o[k]) : o[k];
   });
   return out;
@@ -69,7 +79,7 @@ function auditOwn_(ctx) {
 
 /**
  * audit.view {module?, entity_id?, user_id?, action?, from?, to?, limit?}: C3, C4.
- * C3 không xem module users/system và nhật ký xác thực; giá ẩn khi thiếu quyền giá.
+ * C3 không xem module users/system/backup, module không có quyền xem và nhật ký xác thực; giá ẩn khi thiếu quyền giá.
  */
 function auditView_(ctx) {
   var p = ctx.req.payload || {};
@@ -84,7 +94,7 @@ function auditView_(ctx) {
   for (var i = rows.length - 1; i >= 0 && items.length < limit; i--) {
     var a = rows[i];
     var mod = auditModule_(a);
-    if (lvl < 4 && (mod === 'users' || mod === 'system')) continue;
+    if (lvl < 4 && (mod === 'users' || mod === 'system' || mod === 'backup' || !hasFlag_(lvl, mod, 'V'))) continue;
     if (p.module && mod !== p.module) continue;
     if (p.entity_id && a.entity_id !== p.entity_id) continue;
     if (p.user_id && a.user_id !== p.user_id) continue;

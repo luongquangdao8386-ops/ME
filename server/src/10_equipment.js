@@ -325,7 +325,7 @@ function normUnit_(u) {
   if (!s) return '';
   if (UNITS_.indexOf(s) >= 0) return s;
   var low = s.toLowerCase();
-  if (UNIT_ALIAS_[low]) return UNIT_ALIAS_[low];
+  if (own_(UNIT_ALIAS_, low)) return UNIT_ALIAS_[low];
   // MΩ và mΩ (mili-ôm) chỉ khác chữ hoa: đơn vị có Ω phải gõ đúng chữ hoa / thường (hoặc mohm, ohm…)
   for (var i = 0; i < UNITS_.length; i++) if (UNITS_[i].indexOf('Ω') < 0 && UNITS_[i].toLowerCase() === low) return UNITS_[i];
   return s;
@@ -333,13 +333,13 @@ function normUnit_(u) {
 
 /** Đơn vị hợp lệ cho một khóa: chuẩn theo bảng 5.5; khóa riêng: danh sách đơn vị + LookupValues UNIT */
 function allowedUnits_(key, lookups) {
-  if (SPEC_STD_[key]) return SPEC_STD_[key][1];
+  if (own_(SPEC_STD_, key)) return SPEC_STD_[key][1];
   var extra = lookups.filter(function (l) { return l.group_key === 'UNIT' && l.active !== false && !l.archived_at; }).map(function (l) { return l.code; });
   return UNITS_.concat(extra);
 }
 
 function specLabel_(key, lookups) {
-  if (SPEC_STD_[key]) { var p = LABELS['spec.' + key]; return { vi: p[0], zh: p[1], sort: SPEC_STD_[key][3] }; }
+  if (own_(SPEC_STD_, key)) { var p = LABELS['spec.' + key]; return { vi: p[0], zh: p[1], sort: SPEC_STD_[key][3] }; }
   var l = lookups.filter(function (x) { return x.group_key === 'SPEC_KEY' && x.code === key && x.active !== false && !x.archived_at; })[0];
   return l ? { vi: l.name_vi || l.name_zh, zh: l.name_zh || l.name_vi, sort: 500 } : null;
 }

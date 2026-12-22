@@ -181,7 +181,7 @@ var RETRANSLATE_ = {
 /** i18n.retranslate {entity_type, entity_id}: dịch lại các trường PENDING của hồ sơ; chỉ người sửa được hồ sơ */
 function i18nRetranslate_(ctx) {
   var p = ctx.req.payload || {};
-  var cfg = RETRANSLATE_[p.entity_type];
+  var cfg = own_(RETRANSLATE_, p.entity_type);
   if (!cfg) throw validationError_([fieldError_('entity_type', 'INVALID_VALUE')]);
   if (!isUuidV4_(p.entity_id)) throw validationError_([fieldError_('entity_id', 'ID_INVALID')]);
   var row = findOne_(cfg.sheet, sheetSchema_(cfg.sheet).key, p.entity_id);

@@ -785,7 +785,7 @@ function reportDefinitionEdit_(ctx) {
   var cur0 = add ? null : findOne_('ReportDefinitions', 'report_definition_id', p.report_definition_id);
   if (!add && (!cur0 || cur0.archived_at)) throw apiError_('NOT_FOUND');
   var dsKey = add ? p.dataset : (cur0.builtin ? cur0.dataset : (p.dataset !== undefined ? p.dataset : cur0.dataset));
-  var ds = REPORT_DATASETS_[dsKey];
+  var ds = own_(REPORT_DATASETS_, dsKey);
   if (!ds) errs.push(fieldError_('dataset', dsKey ? 'INVALID_VALUE' : 'REQUIRED'));
   if (add) {
     if (!REPORT_CODE_RE_.test(trimStr_(p.code).toUpperCase())) errs.push(fieldError_('code', p.code ? 'CODE_INVALID' : 'REQUIRED'));

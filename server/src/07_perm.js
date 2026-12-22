@@ -322,7 +322,7 @@ function userScopes_(u) {
   var c = cache_().get(ck);
   if (c) return JSON.parse(c);
   var list = findAll_('UserScopes', 'user_id', u.user_id).filter(function (s) {
-    return s.active && SUBROLES[s.subrole] && !s.location_id && !s.module;
+    return s.active && own_(SUBROLES, s.subrole) && !s.location_id && !s.module;
   }).map(function (s) { return { subrole: s.subrole }; });
   cache_().put(ck, JSON.stringify(list), 21600);
   return list;
@@ -378,7 +378,7 @@ function resolveModule_(def, target) {
  * Trả {module, conds, ns}. Điều kiện hồ sơ (bước 6), không tự duyệt (bước 7) do thao tác kiểm tiếp.
  */
 function authorize_(ctx, code, target) {
-  var def = ACTION_REGISTRY[code];
+  var def = own_(ACTION_REGISTRY, code);
   if (!def) throw apiError_('FORBIDDEN');
   var module = resolveModule_(def, target);
   var lvl = Number(ctx.user.role_level);

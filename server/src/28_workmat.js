@@ -7,7 +7,7 @@ var WORK_FINAL_ = { COMPLETED: 1, CANCELLED: 1 };
 
 /** Phiếu theo work_type/work_id: {wt, work, assignees[]}; ném lỗi khi không có */
 function workOrThrow_(workType, workId) {
-  var wt = WORK_TYPES[workType];
+  var wt = own_(WORK_TYPES, workType);
   if (!wt) throw validationError_([fieldError_('work_type', 'INVALID_VALUE')]);
   if (!isUuidV4_(workId)) throw validationError_([fieldError_('work_id', 'ID_INVALID')]);
   var w = findOne_(wt.sheet, wt.key, workId);

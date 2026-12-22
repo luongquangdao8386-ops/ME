@@ -7,14 +7,14 @@ var DOC_MIME_ = {
 };
 
 function magicOk_(bytes, mime) {
-  var m = DOC_MIME_[mime];
+  var m = own_(DOC_MIME_, mime);
   if (!m) return false;
   for (var i = 0; i < m.magic.length; i++) if (u8_(bytes[i]) !== m.magic[i]) return false;
   return true;
 }
 
 function docModule_(entityType) {
-  var et = ENTITY_TYPES[entityType];
+  var et = own_(ENTITY_TYPES, entityType);
   return et && et.module ? et.module : null;
 }
 
@@ -74,9 +74,9 @@ function docUpload_(ctx, opts) {
   var et = ENTITY_TYPES[p.entity_type];
   if (!et || !et.module) errs.push(fieldError_('entity_type', 'INVALID_VALUE'));
   if (!isUuidV4_(p.entity_id)) errs.push(fieldError_('entity_id', 'ID_INVALID'));
-  var scope = DOC_KIND_SCOPE[p.kind];
+  var scope = own_(DOC_KIND_SCOPE, p.kind);
   if (!scope) errs.push(fieldError_('kind', 'INVALID_VALUE'));
-  if (!DOC_MIME_[p.mime_type]) errs.push(fieldError_('mime_type', 'FILE_TYPE'));
+  if (!own_(DOC_MIME_, p.mime_type)) errs.push(fieldError_('mime_type', 'FILE_TYPE'));
   if (scope === 'LINK_VIEW' && p.mime_type !== 'image/jpeg' && p.mime_type !== 'image/png') errs.push(fieldError_('mime_type', 'FILE_TYPE'));
   if (typeof p.content_b64 !== 'string' || !p.content_b64) errs.push(fieldError_('content_b64', 'REQUIRED'));
   if (p.document_date && !isDateStr_(p.document_date)) errs.push(fieldError_('document_date', 'INVALID_DATE'));

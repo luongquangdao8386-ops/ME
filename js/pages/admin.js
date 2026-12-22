@@ -57,8 +57,16 @@ const subText = (u) => [(u.subroles || []).map((s) => bi('subrole.' + s)).join('
 const hasRetired = (u) => !!(u.retired_subroles && u.retired_subroles.length);
 
 /** PIN tạm: hiện một lần (3.6) */
-async function showTempPin(code, pin, expires) {
-  const hours = session.settings && session.settings.temp_pin_hours ? session.settings.temp_pin_hours : 72;
+/** PIN tạm chỉ có trong phản hồi đầu: mất phản hồi (gửi lại, máy chủ báo đã ghi) thì nói rõ phải cấp lại (d4.61) */
+async function showTempPin(code, res) {
+  const { temp_pin: pin, temp_pin_expires_at: expires } = res.data || {};
+  if (!pin) {
+    await dialog({ title: `${bi('adm.user.temp_pin_title')} · ${esc(code)}`, body: `<p class="banner warn">${bi('adm.user.temp_pin_lost')}</p>`, actions: [{ label: bi('btn.close'), kind: 'primary', value: true }] });
+    return;
+  }
+  // Số giờ theo hạn máy chủ trả (Cấu hình → temp_pin_hours không gửi xuống app)
+  const left = Math.round((Date.parse(expires) - Date.parse(res.server_time)) / 3600000);
+  const hours = left > 0 ? left : 72;
   await dialog({
     title: `${bi('adm.user.temp_pin_title')} · ${esc(code)}`,
     body: `<p class="temp-pin" aria-label="PIN">${esc(pin)}</p>
@@ -109,7 +117,7 @@ async function addUserDialog() {
       busy(evBtn(ev), false);
       if (res.ok) {
         wrap.remove();
-        if (res.data && res.data.temp_pin) await showTempPin(res.data.employee_code, res.data.temp_pin, res.data.temp_pin_expires_at);
+        await showTempPin((res.data && res.data.employee_code) || p.employee_code, res);
         resolve(true); return;
       }
       if (res.code === 'VALIDATION_ERROR') { showErrors(wrap, res.errors); return; }
@@ -161,7 +169,7 @@ async function userAction(u, kind) {
   const action = { lock: 'user.lock', unlock: 'user.unlock', reset: 'user.resetPin', revoke: 'user.revokeSessions' }[kind];
   const res = await writeWithPin(action, payload, { expected_version: u.record_version });
   if (res.ok) {
-    if (res.data && res.data.temp_pin) await showTempPin(u.employee_code, res.data.temp_pin, res.data.temp_pin_expires_at);
+    if (kind === 'reset') await showTempPin(u.employee_code, res);
     else toast(bi('form.saved'), 'ok');
     return true;
   }
@@ -189,7 +197,8 @@ export async function renderUsers(view, { shell }) {
   const actions = (u) => (canAct(u) ? `<div class="row">
       <button type="button" class="btn small" data-act="role" data-id="${esc(u.user_id)}">${ICON.edit}${bi('btn.set_role')}</button>
       <button type="button" class="btn small" data-act="reset" data-id="${esc(u.user_id)}">${bi('btn.reset_pin')}</button>
-      ${u.active && !u.pin_locked ? `<button type="button" class="btn small" data-act="lock" data-id="${esc(u.user_id)}">${bi('btn.lock')}</button>` : `<button type="button" class="btn small" data-act="unlock" data-id="${esc(u.user_id)}">${bi('btn.unlock')}</button>`}
+      ${u.active ? `<button type="button" class="btn small" data-act="lock" data-id="${esc(u.user_id)}">${bi('btn.lock')}</button>` : ''}
+      ${!u.active || u.pin_locked ? `<button type="button" class="btn small" data-act="unlock" data-id="${esc(u.user_id)}">${bi('btn.unlock')}</button>` : ''}
       ${u.active ? `<button type="button" class="btn small" data-act="revoke" data-id="${esc(u.user_id)}">${bi('btn.revoke_sessions')}</button>` : ''}</div>` : note(u));
   const body = isWide()
     ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>${bi('adm.user.code')}</th><th>${bi('account.display_name')}</th><th>${bi('account.level')}</th><th>${bi('account.subroles')}</th><th>${bi('col.status')}</th>${c4 ? `<th>${bi('adm.user.last_login')}</th><th>${bi('adm.user.sessions')}</th>` : ''}<th>${bi('col.actions')}</th></tr></thead>
@@ -346,7 +355,7 @@ export async function renderAudit(view, { shell }) {
   const r = await api('audit.view', payload, { retry: true });
   if (!r.ok) { view.innerHTML = tabs + errBox(r); wireTabs(); return; }
   const codes = await codeLookup();
-  const mods = MODULES.filter((m) => c4 || !['users', 'system'].includes(m));
+  const mods = MODULES.filter((m) => c4 || !['users', 'system', 'backup'].includes(m));
   const ent = (a) => esc(codes.get(a.entity_id) || (a.entity_id ? a.entity_type : ''));
   const items = r.data.items;
   view.innerHTML = `${tabs}<div class="filters tab-body"><div class="row">

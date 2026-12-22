@@ -217,7 +217,7 @@ function syncChanges_(ctx) {
 function syncPush_(ctx) {
   var op = (ctx.req.payload || {}).op;
   if (!op || typeof op !== 'object' || typeof op.action !== 'string') throw validationError_([fieldError_('op', 'REQUIRED')]);
-  var def = ACTION_REGISTRY[op.action];
+  var def = own_(ACTION_REGISTRY, op.action);
   if (!def || def.net === 'internal') throw apiError_('FORBIDDEN');
   if (def.net === 'pin') throw apiError_('REAUTH_REQUIRED');
   if (def.net !== 'offline') throw validationError_([fieldError_('op.action', 'NEEDS_NETWORK')]);
