@@ -442,7 +442,7 @@ function annualMonthEntries_(snap, m) {
 function annualSign_(pd, prep, appr) {
   pdfPara_(pd.body.appendParagraph(''), { before: 14 });
   var hint = lab_('rpt.sign_hint');
-  var t = pdfPlain_(pd.body.appendTable([
+  var t = pdfPlain_(pdfAppendTable_(pd, [
     [lab_('rpt.prepared_by'), lab_('rpt.approved_by')],
     [hint, hint],
     ['\n\n\n', '\n\n\n'],

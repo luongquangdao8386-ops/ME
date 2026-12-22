@@ -11,12 +11,12 @@
  *
  * Apps Script chạy tối đa 6 phút, DocumentApp chậm → dựng THEO BƯỚC: dossier.start (kế hoạch + trang đầu), app gọi dossier.step lặp lại
  * (mỗi lượt vài mục, ≤ ~25 giây vì app chờ tối đa 55 giây), dossier.finish xuất PDF, lưu Drive HoSo/YYYY/MM (riêng tư, tắt được), bỏ
- * tài liệu tạm. Trạng thái việc ở ScriptProperties (chia khúc ≤ 8 000 ký tự). Danh sách hồ sơ đã in đọc từ Drive (mô tả tệp giữ tháng, số,
+ * tài liệu tạm. Trạng thái việc ở ScriptProperties (chia khúc ≤ 3 000 ký tự). Danh sách hồ sơ đã in đọc từ Drive (mô tả tệp giữ tháng, số,
  * người in, phạm vi); tải lại bằng dossier.get. Không đổi schema (không cần migrateSchema).
  */
 
 var DOSSIER_PREFIX_ = 'MEDS_';
-var DOSSIER_CHUNK_ = 8000;
+var DOSSIER_CHUNK_ = 3000;        // ký tự mỗi khúc: Google cho 9 KB mỗi ô, chữ Việt/Trung tới 3 byte một ký tự (d4.60)
 var DOSSIER_STEP_MS_ = 22000;     // chỉ mở mục mới khi lượt đã chạy chưa tới 22 giây (app chờ 55 giây)
 var DOSSIER_LEASE_MS_ = 120000;   // một lượt đang chạy giữ việc; gọi trùng (app thử lại khi mạng chậm) → JOB_BUSY
 var DOSSIER_STALE_MS_ = 6 * 3600000;
@@ -115,7 +115,8 @@ function dsDay_(iso) { return String(iso || '').slice(0, 10); }
 
 /** Ngày xong của phiếu: nghiệm thu, không có thì lúc kết thúc */
 function dsWoDone_(w) { return w.approved_at || w.end_at || ''; }
-function dsRpDone_(r) { return r.approved_at || r.repair_end_at || r.restored_at || ''; }
+/** Phiếu nhập lịch sử từ Excel có thể trống mọi mốc sau "Báo lúc" → tính theo lúc báo (d4.60) */
+function dsRpDone_(r) { return r.approved_at || r.repair_end_at || r.restored_at || r.reported_at || ''; }
 
 /** Thiết bị thuộc phạm vi lọc (khu vực gồm khu vực con; loại thiết bị) */
 function dsEqOk_(L, f, eqId, locId) {
@@ -444,35 +445,58 @@ function dsFileName_(job) {
 /**
  * dossier.finish {job_id} — xuất PDF, lưu Drive HoSo/YYYY/MM (khi drive), bỏ tài liệu tạm, ghi nhật ký.
  * Trả {file_name, report_code, file_id ('' khi không lưu Drive), mime_type, content_b64, counts}.
+ * Gọi lại sau khi đã xong (app mất phản hồi, mạng rớt lúc tải tệp) → trả đúng tệp đó, không lưu thêm tệp, không ghi nhật ký lần nữa (d4.60);
+ * app nhận được tệp thì gọi dossier.cancel để dọn, không gọi thì dọn sau 6 giờ như việc bỏ dở.
  */
 function dossierFinish_(ctx) {
   var p = ctx.req.payload || {};
   return dsLease_(ctx, p.job_id, function (job) {
+    if (job.done) {
+      if (!job.done.file_id) return dsResult_(job, pdfBytes_(dsOpen_(job)));
+      var df = null;
+      try { df = DriveApp.getFileById(job.done.file_id); } catch (e) { df = null; }
+      if (!df || df.isTrashed()) { dsJobDel_(job.id); throw validationError_([fieldError_('job_id', 'JOB_GONE')]); }
+      return dsResult_(job, df.getBlob().getBytes());
+    }
     if (job.next < job.sections.length) throw validationError_([fieldError_('job_id', 'JOB_NOT_DONE')]);
     var pd = dsOpen_(job);
     dsTrim_(pd, job.n_child);
-    var bytes = pdfFinish_(pd);
+    // Tài liệu tạm chỉ bỏ khi đã xong hẳn: bước nào hỏng (Drive, máy chủ bận) thì gọi lại là được, không phải in lại từ đầu (d4.60)
+    var bytes = pdfBytes_(pd);
     var name = dsFileName_(job);
-    var fileId = '';
+    var fileId = '', f = null;
     var meta = { me: 'dossier', v: 1, ym: job.ym, code: job.code, at: job.gen_iso, by: job.by, by_name: job.by_name,
       location_id: job.f.loc, location: job.loc_name, category_id: job.f.cat, category: job.cat_name, sections: job.sections.length, counts: job.counts };
     if (job.drive) {
       var folder = dsSubFolder_(dsSubFolder_(dsSubFolder_(appFolder_(), DOSSIER_FOLDER_), job.ym.slice(0, 4)), job.ym.slice(5, 7));
-      var f = folder.createFile(Utilities.newBlob(bytes, 'application/pdf', name));
+      f = folder.createFile(Utilities.newBlob(bytes, 'application/pdf', name));
       try { f.setDescription(JSON.stringify(meta)); } catch (e) { /* bỏ qua: danh sách không thấy tệp này */ }
       fileId = f.getId();
     }
-    withWriteLock_(function () {
-      writeAudit_({ user_id: ctx.user.user_id, device_id: ctx.req.device_id, action: 'dossier.print', entity_type: 'DOSSIER', entity_id: job.ym,
-        before_json: null, after_json: { report_code: job.code, ym: job.ym, location_id: job.f.loc, category_id: job.f.cat, sections: job.sections.length, file_id: fileId, bytes: bytes.length },
-        operation_id: '', auth_basis: authBasis_(ctx) });
-    });
-    dsJobDel_(job.id);
-    return { file_name: name, report_code: job.code, file_id: fileId, mime_type: 'application/pdf', content_b64: b64_(bytes), counts: job.counts, ym: job.ym };
+    try {
+      withWriteLock_(function () {
+        writeAudit_({ user_id: ctx.user.user_id, device_id: ctx.req.device_id, action: 'dossier.print', entity_type: 'DOSSIER', entity_id: job.ym,
+          before_json: null, after_json: { report_code: job.code, ym: job.ym, location_id: job.f.loc, category_id: job.f.cat, sections: job.sections.length, file_id: fileId, bytes: bytes.length },
+          operation_id: '', auth_basis: authBasis_(ctx) });
+      });
+    } catch (e) {
+      if (f) trashQuietly_(f); // chưa xong: không để hồ sơ "ma" trong danh sách, lần gọi lại tạo tệp mới
+      throw e;
+    }
+    // Bản đã lưu Drive đủ để trả lại khi app hỏi lần nữa; không lưu Drive thì giữ tài liệu tạm tới khi app báo đã nhận
+    if (fileId) dsTrash_(job.doc_id);
+    job.done = { file_id: fileId };
+    job.next = 0; job.sections = []; job.open = [];
+    dsJobPut_(job);
+    return dsResult_(job, bytes);
   });
 }
 
-/** dossier.cancel {job_id} — bỏ việc dở (tài liệu tạm vào thùng rác) */
+function dsResult_(job, bytes) {
+  return { file_name: dsFileName_(job), report_code: job.code, file_id: job.done.file_id, mime_type: 'application/pdf', content_b64: b64_(bytes), counts: job.counts, ym: job.ym };
+}
+
+/** dossier.cancel {job_id} — bỏ việc dở, hoặc dọn việc đã xong sau khi app nhận được tệp (tài liệu tạm vào thùng rác, bản lưu Drive giữ nguyên) */
 function dossierCancel_(ctx) {
   var p = ctx.req.payload || {};
   var job = dsJobGet_(p.job_id);

@@ -245,13 +245,15 @@ var REPORT_DATASETS_ = {
           root_cause: r.root_cause_code ? (r.root_cause_code + (causes[r.root_cause_code] ? ' · ' + causes[r.root_cause_code] : '')) : '',
           repair_start_at: r.repair_start_at || '', repair_end_at: r.repair_end_at || '', restored_at: r.restored_at || '',
           repair_hours: rptHours_(r.repair_start_at, r.repair_end_at), downtime_hours: rptHours_(r.stopped_at, r.restored_at),
+          down_ms: rptHours_(r.stopped_at, r.restored_at) === null ? 0 : tms_(r.restored_at) - tms_(r.stopped_at),
           assignee: rptUser_(L, r.assignee_user_id), machine_down: !!(r.stopped_at && !r.restored_at && REPAIR_OPEN_[r.status])
         };
         if (cost) { o.labor_cost = r.labor_cost === null ? '' : r.labor_cost; o.outside_cost = r.outside_cost === null ? '' : r.outside_cost; o.currency = r.cost_currency || ''; }
         return o;
       }).sort(function (a, b) { return String(b.reported_at).localeCompare(String(a.reported_at)); });
+      // Cộng thời gian dừng thật rồi mới làm tròn (d4.60): nhiều lần dừng vài phút không thành 0 giờ
       var down = 0;
-      rows.forEach(function (r) { if (r.downtime_hours !== null) down += r.downtime_hours; });
+      rows.forEach(function (r) { if (r.down_ms) down += r.down_ms; });
       var by = countBy_(rows, 'severity');
       return {
         rows: rows,
@@ -259,7 +261,7 @@ var REPORT_DATASETS_ = {
           sumItem_('Tổng sự cố', '故障总数', rows.length),
           sumItem_('Hoàn thành', '已完成', rows.filter(function (r) { return r.status === 'COMPLETED'; }).length),
           sumItem_('Máy đang dừng', '停机中', rows.filter(function (r) { return r.machine_down; }).length),
-          sumItem_('Tổng dừng máy (đủ hai mốc)', '停机总时长（两个时点齐全）', Math.round(down * 10) / 10, { unit: 'h' })
+          sumItem_('Tổng dừng máy (đủ hai mốc)', '停机总时长（两个时点齐全）', Math.round(down / 360000) / 10, { unit: 'h' })
         ].concat(Object.keys(by).map(function (k) { return sumItem_('', '', by[k], { enumKey: 'severity', enum: k }); })),
         chart: { type: 'BAR', series: ['HIGH', 'MEDIUM', 'LOW'].filter(function (k) { return by[k]; }).map(function (k) { return { enumKey: 'severity', key: k, value: by[k] }; }) },
         notes: cost ? ['rpt.note.manual_cost'] : []
@@ -857,10 +859,14 @@ function reportDatasetsInfo_(ctx) {
 
 /* ---------------- PDF: định dạng ô (dựng tài liệu ở 35_report_pdf: logo công ty nếu có, không logo app) ---------------- */
 
+/** Số → chữ, phân cách nghìn. Không cho maxFrac: số đã gõ in đủ chữ số lẻ (tới 9), số tính ra dài hơn (10/3) làm tròn 3 số — như app (d4.60) */
 function fmtNumSrv_(n, maxFrac) {
   if (n === null || n === undefined || n === '' || isNaN(Number(n))) return '';
   var v = Number(n), neg = v < 0;
-  var s = Math.abs(v).toFixed(maxFrac === undefined ? 3 : maxFrac);
+  var a = Math.abs(v);
+  if (maxFrac === undefined) maxFrac = Math.abs(a - Number(a.toFixed(9))) > 1e-12 * Math.max(1, a) ? 3 : 9;
+  var s = a.toFixed(maxFrac);
+  if (Number(s) === 0) neg = false;
   if (s.indexOf('.') >= 0) s = s.replace(/\.?0+$/, '');
   var parts = s.split('.');
   var i = parts[0].length >= 4 ? parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ') : parts[0];
@@ -903,7 +909,13 @@ function reportFilterLines_(data) {
   var lines = [];
   if (f.from || f.to) lines.push(lab_('rpt.period') + ': ' + (f.from ? fmtDateVN_(f.from) : '…') + ' – ' + (f.to ? fmtDateVN_(f.to) : '…'));
   if (f.location_id) { var l = findOne_('Locations', 'location_id', f.location_id); if (l) lines.push(lab_('field.location') + ': ' + l.location_code + ' · ' + (l.name_vi || l.name_zh)); }
-  if (f.status) lines.push(lab_('col.status') + ': ' + f.status);
+  // Ghi đủ bộ lọc đang áp, bằng nhãn như bản xem trước trên app (d4.60)
+  if (f.panel_id) { var pn = findOne_('Panels', 'panel_id', f.panel_id); if (pn) lines.push(lab_('ci.panel') + ': ' + pn.panel_code); }
+  var ds = REPORT_DATASETS_[(data.definition || {}).dataset];
+  var stCol = ds ? ds.columns.filter(function (c) { return c.key === 'status' && c.enumKey; })[0] : null;
+  if (f.status) lines.push(lab_('col.status') + ': ' + (stCol && LABELS[stCol.enumKey + '.' + f.status] ? lab_(stCol.enumKey + '.' + f.status) : f.status));
+  if (f.severity) lines.push(lab_('rp.severity') + ': ' + (LABELS['severity.' + f.severity] ? lab_('severity.' + f.severity) : f.severity));
+  if (f.due) lines.push(lab_('excel.due') + ': ' + lab_('excel.due.' + f.due));
   return lines;
 }
 

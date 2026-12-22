@@ -113,8 +113,14 @@ function pdfPara_(p, o) {
   p.setSpacingBefore(o.before || 0);
   p.setSpacingAfter(o.after || 0);
   if (o.line) p.setLineSpacing(o.line);
-  if (o.text !== undefined) pdfText_(p, o.size, o.color, o.bold, o.italic);
+  // Google Docs: đoạn thêm vào thừa hưởng đậm/nghiêng của đoạn trước → luôn đặt rõ, kẻo dòng chú thích nghiêng làm nghiêng phần sau (d4.60)
+  if (o.text !== undefined) pdfText_(p, o.size, o.color, !!o.bold, !!o.italic);
   return p;
+}
+
+/** Thêm bảng vào thân tài liệu: chữ thường (bảng cũng thừa hưởng đậm/nghiêng của đoạn trước, d4.60); chỗ cần đậm/nghiêng thì đặt sau */
+function pdfAppendTable_(pd, cells) {
+  return pdfText_(pd.body.appendTable(cells), null, null, false, false);
 }
 
 /**
@@ -142,12 +148,17 @@ function pdfStart_(opts) {
   return { doc: doc, body: body, width: pageW - 2 * PDF_MARGIN_, t0: Date.now(), logo: logo || null };
 }
 
+/** Lưu, đổi sang PDF (giữ tệp tạm) */
+function pdfBytes_(pd) {
+  pd.doc.saveAndClose();
+  return DriveApp.getFileById(pd.doc.getId()).getAs('application/pdf').getBytes();
+}
+
 /** Lưu, đổi sang PDF, bỏ tệp tạm vào thùng rác */
 function pdfFinish_(pd) {
   var id = pd.doc.getId();
   try {
-    pd.doc.saveAndClose();
-    return DriveApp.getFileById(id).getAs('application/pdf').getBytes();
+    return pdfBytes_(pd);
   } finally {
     try { DriveApp.getFileById(id).setTrashed(true); } catch (e) { /* bỏ qua */ }
   }
@@ -175,7 +186,7 @@ function pdfHead_(pd, o) {
   var n = logo ? 3 : 2;
   var row = [];
   for (var i = 0; i < n; i++) row.push('');
-  var t = pd.body.appendTable([row]);
+  var t = pdfAppendTable_(pd, [row]);
   t.setBorderWidth(1).setBorderColor(PDF_C_.line);
   var wr = Math.round(pd.width * 0.26), wl = logo ? Math.round(pd.width * 0.2) : 0;
   if (logo) t.setColumnWidth(0, wl);
@@ -237,7 +248,7 @@ function pdfCellAlign_(c, align) {
 /** Dòng thông tin nhỏ hai cột dưới dải đầu: trái (kỳ, khu vực, lọc), phải (người lập… — căn phải). lines = [[nhãn, giá trị]] */
 function pdfMeta_(pd, left, right) {
   var fmt = function (l) { return l[1] ? l[0] + ': ' + l[1] : l[0]; };
-  var t = pdfPlain_(pd.body.appendTable([[left.map(fmt).join('\n'), right.map(fmt).join('\n')]]));
+  var t = pdfPlain_(pdfAppendTable_(pd, [[left.map(fmt).join('\n'), right.map(fmt).join('\n')]]));
   t.setColumnWidth(0, Math.round(pd.width * 0.62)).setColumnWidth(1, pd.width - Math.round(pd.width * 0.62));
   pdfText_(t, 8, PDF_C_.ink);
   var r = t.getRow(0);
@@ -260,7 +271,7 @@ function pdfTiles_(pd, items) {
     for (var j = 0; j < per; j++) row.push('');
     rows.push(row);
   }
-  var t = pd.body.appendTable(rows);
+  var t = pdfAppendTable_(pd, rows);
   t.setBorderWidth(3).setBorderColor(PDF_C_.white);
   var w = Math.floor(pd.width / per);
   for (var k = 0; k < per; k++) t.setColumnWidth(k, w);
@@ -270,7 +281,7 @@ function pdfTiles_(pd, items) {
     pdfCellPad_(c, 3, 6);
     var p0 = c.getChild(0).asParagraph();
     p0.setText(it.label);
-    pdfText_(p0, 7, PDF_C_.muted, false);
+    pdfText_(p0, 7, PDF_C_.muted, false, false);
     var p1 = c.appendParagraph(it.value);
     pdfPara_(p1, { before: 1, text: true, size: it.value.length > 18 ? 9 : 11, color: PDF_C_.navy, bold: true });
     if (it.note) pdfPara_(c.appendParagraph(it.note), { text: true, size: 7, color: PDF_C_.muted, bold: false });
@@ -293,7 +304,7 @@ function pdfBars_(pd, title, items, color, lightColor) {
     var n = it.value === null || !(max > 0) ? 0 : Math.max(it.value > 0 ? 1 : 0, Math.round(it.value / max * maxChars));
     return [it.label, n ? new Array(n + 1).join('\u2588') : '', it.text];
   });
-  var t = pdfPlain_(pd.body.appendTable(cells));
+  var t = pdfPlain_(pdfAppendTable_(pd, cells));
   t.setColumnWidth(0, wl).setColumnWidth(1, wb).setColumnWidth(2, wv);
   pdfText_(t, 8, PDF_C_.ink);
   items.forEach(function (it, i) {
@@ -353,7 +364,7 @@ function pdfTable_(pd, head, rows, types, opts) {
   var ty = numbered ? ['num'].concat(types) : types.slice();
   var data = rows.map(function (r, i) { return numbered ? [String(i + 1)].concat(r) : r; });
   if (!data.length) data = [h.map(function (x, i) { return i === (numbered ? 1 : 0) ? (opts.empty || lab_('field.no_records')) : ''; })];
-  var t = pd.body.appendTable([h].concat(data));
+  var t = pdfAppendTable_(pd, [h].concat(data));
   t.setBorderWidth(1).setBorderColor(PDF_C_.line);
   var widths = pdfColWidths_(h, data, ty, pd.width, numbered ? 24 : 0, opts.caps ? (numbered ? [null].concat(opts.caps) : opts.caps) : null);
   widths.forEach(function (w, i) { t.setColumnWidth(i, w); });
@@ -394,7 +405,7 @@ function pdfTable_(pd, head, rows, types, opts) {
 /** Bảng nhãn – giá trị (hồ sơ, phiếu): cột nhãn nền nhạt */
 function pdfKv_(pd, kv) {
   var data = kv.length ? kv : [[lab_('field.no_records'), '']];
-  var t = pd.body.appendTable(data);
+  var t = pdfAppendTable_(pd, data);
   t.setBorderWidth(1).setBorderColor(PDF_C_.line);
   var wl = Math.round(pd.width * 0.32);
   t.setColumnWidth(0, wl).setColumnWidth(1, pd.width - wl);
@@ -413,7 +424,7 @@ function pdfSign_(pd, preparedName) {
   var spacer = pd.body.appendParagraph('');
   pdfPara_(spacer, { before: 8 });
   var hint = lab_('rpt.sign_hint');
-  var t = pdfPlain_(pd.body.appendTable([
+  var t = pdfPlain_(pdfAppendTable_(pd, [
     [lab_('rpt.prepared_by'), lab_('rpt.approved_by')],
     [hint, hint],
     ['\n\n', '\n\n'],
@@ -436,7 +447,7 @@ function pdfSign_(pd, preparedName) {
 function pdfSignCols_(pd, cols) {
   pdfPara_(pd.body.appendParagraph(''), { before: 8 });
   var hint = lab_('rpt.sign_hint');
-  var t = pdfPlain_(pd.body.appendTable([
+  var t = pdfPlain_(pdfAppendTable_(pd, [
     cols.map(function (c) { return c.label; }),
     cols.map(function () { return hint; }),
     cols.map(function () { return '\n\n'; }),

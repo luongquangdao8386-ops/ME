@@ -154,7 +154,8 @@ test('hồ sơ tháng: trang đầu (mục lục, việc chưa xong, ô ký), m�
   assert.equal(parts[3].title[0], 'Dịch vụ nhà thầu trong tháng');
   assert.ok(d.text().includes('CN-1') && d.text().includes('Đã thay lọc gió'));
   assert.ok(d.footer.children[0].text.includes(s.code));
-  // tài liệu tạm vào thùng rác; trạng thái việc đã xóa
+  // app nhận tệp rồi báo dọn: tài liệu tạm vào thùng rác; trạng thái việc đã xóa
+  ok(c3.call('dossier.cancel', { job_id: s.job_id }));
   assert.ok(env.drive._files.get(d.id).trashed);
   assert.ok(!Object.keys(env.props.getProperties()).some((k) => k.startsWith('MEDS_')), 'không sót trạng thái');
 
@@ -233,7 +234,11 @@ test('hồ sơ tháng: quyền, tháng sai/tương lai, tháng trống; việc c
   const r2 = ok(c3.call('dossier.step', { job_id: s.job_id, next: 0 })).data;
   assert.equal(r2.next, 2);
   assert.equal(lastDoc(env).body.children.length, n0, 'không in trùng');
-  ok(c3.call('dossier.finish', { job_id: s.job_id }));
+  const f1 = ok(c3.call('dossier.finish', { job_id: s.job_id })).data;
+  // Gọi lại sau khi xong (app mất phản hồi): đúng tệp đó, không thêm tệp (d4.60); app nhận xong thì dọn
+  assert.equal(ok(c3.call('dossier.finish', { job_id: s.job_id })).data.file_id, f1.file_id);
+  assert.equal(ok(c3.call('dossier.list', { year: '2026' })).data.items.length, 1);
+  assert.equal(ok(c3.call('dossier.cancel', { job_id: s.job_id })).data.cancelled, true);
   assert.equal(sub(c3.call('dossier.finish', { job_id: s.job_id })), 'JOB_GONE');
   assert.equal(sub(c3.call('dossier.step', { job_id: s.job_id, next: 2 })), 'JOB_GONE');
   assert.ok(!env.props.getProperty(key));

@@ -277,7 +277,7 @@ function recEquipmentPdf_(rec, L, ctx) {
   recPartEvents_(findAll_('EquipmentPartEvents', 'equipment_id', id)).forEach(function (e) {
     if (e.work_id) (evBy[e.work_id] = evBy[e.work_id] || []).push(e); else freeEv.push(e);
   });
-  var woN = 0, rpN = 0, downSum = 0, lastPm = '';
+  var woN = 0, rpN = 0, downMs = 0, lastPm = '';
   var showWo = releasedDot_() >= 2 && can_(ctx, 'maintenance.view', { module: 'maintenance' });
   var showRp = releasedDot_() >= 2 && can_(ctx, 'repair.view', { module: 'repairs' });
   if (showWo) findAll_('WorkOrders', 'equipment_id', id).forEach(function (w) {
@@ -295,7 +295,7 @@ function recEquipmentPdf_(rec, L, ctx) {
     var at = r.restored_at || r.repair_end_at || r.approved_at || r.reported_at;
     var dh = rptHours_(r.stopped_at, r.restored_at);
     rpN++;
-    if (dh !== null) downSum += dh;
+    if (dh !== null) downMs += tms_(r.restored_at) - tms_(r.stopped_at); // cộng thời gian thật, không cộng số đã làm tròn 0,1 giờ (d4.60)
     hist.push({ at: at, row: [fmtDateVN_(at), lab_('rec.kind.repair'), r.repair_code, recBi_(r, 'symptom') + (recBi_(r, 'action') ? '\n→ ' + recBi_(r, 'action') : ''),
       recPartsShort_(mats, usageBy[r.repair_id] || [], evBy[r.repair_id] || []), dh === null ? '' : fmtNumSrv_(dh), '',
       recName_(dir, r.assignee_user_id), recName_(dir, r.approved_by), r.acceptance_result ? lab_('acceptance_result.' + r.acceptance_result) : (r.test_run_result ? lab_('check_result.' + r.test_run_result) : '')] });
@@ -343,7 +343,7 @@ function recEquipmentPdf_(rec, L, ctx) {
 
   var tiles = [];
   if (showWo) tiles.push({ label: lab_('rec.tile.pm'), value: fmtNumSrv_(woN) }, { label: lab_('rec.tile.last_pm'), value: lastPm ? fmtDateVN_(lastPm) : '—' });
-  if (showRp) tiles.push({ label: lab_('rec.tile.repairs'), value: fmtNumSrv_(rpN) }, { label: lab_('rec.tile.downtime'), value: fmtNumSrv_(Math.round(downSum * 10) / 10) + ' h' });
+  if (showRp) tiles.push({ label: lab_('rec.tile.repairs'), value: fmtNumSrv_(rpN) }, { label: lab_('rec.tile.downtime'), value: fmtNumSrv_(Math.round(downMs / 360000) / 10) + ' h' });
   return {
     title: ['Lý lịch thiết bị', '设备履历'], code: rec.equipment_code, kv: kv, kvTitle: lab_('rec.part_a'), tables: tables, tiles: tiles, wide: true,
     formCode: pdfFormCode_('EQUIPMENT'), notes: [lab_('rec.history_note')]
