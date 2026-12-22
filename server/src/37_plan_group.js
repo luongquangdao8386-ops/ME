@@ -238,10 +238,7 @@ function maintenancePlanGroupEdit_(ctx) {
           var openWo = openWorkOrderOfPlan_(row.plan_id);
           if (row.interval_type === 'OPERATING_HOURS') row.next_due_date = openWo ? openWo.due_date : '';
           else if (openWo) row.next_due_date = openWo.due_date;
-          else {
-            var lastDue = row.interval_type === 'DATES' ? planLastClosedDue_(row.plan_id) : '';
-            row.next_due_date = lastDue && lastDue >= todayVN_() ? occurrenceFrom_(row, lastDue, true) : occurrenceFrom_(row, todayVN_(), false);
-          }
+          else row.next_due_date = planNextDue_(row, cur);
         }
         cUpdate_(ctx, row);
         writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: row });

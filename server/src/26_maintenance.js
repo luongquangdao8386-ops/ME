@@ -560,15 +560,7 @@ function maintenancePlanEdit_(ctx) {
       var openWo = cur ? openWorkOrderOfPlan_(p.plan_id) : null;
       if (itype === 'OPERATING_HOURS') row.next_due_date = openWo ? openWo.due_date : '';
       else if (openWo) row.next_due_date = openWo.due_date;
-      else if (scheduleChanged || !isDateStr_(row.next_due_date)) {
-        var fromD = todayVN_();
-        // Theo ngày KH năm: sửa danh sách ngày không đưa lại ngày đã làm/đã hủy (phiếu của kế hoạch đã đóng)
-        if (cur && itype === 'DATES') {
-          var lastDue = planLastClosedDue_(p.plan_id);
-          if (lastDue && lastDue >= fromD) row.next_due_date = occurrenceFrom_(row, lastDue, true);
-          else row.next_due_date = occurrenceFrom_(row, fromD, false);
-        } else row.next_due_date = occurrenceFrom_(row, fromD, false);
-      }
+      else if (scheduleChanged || !isDateStr_(row.next_due_date)) row.next_due_date = planNextDue_(row, cur);
       if (cur) cUpdate_(ctx, row); else cNew_(ctx, row);
       writes.push({ sheet: 'MaintenancePlans', mode: cur ? 'update' : 'insert', row: row });
       var label = function (lang) { return lang === 'vi' ? (row.title_vi || row.title_zh) : (row.title_zh || row.title_vi); };
@@ -633,9 +625,21 @@ function maintenanceHoursRecord_(ctx) {
       var su = {};
       // Ghi lượt đọc trước khi xét mốc: maybeGenerateForPlan_ đọc giờ mới nhất từ sheet → dùng plan tạm có target so trực tiếp
       var gens = [];
+      // Đồng hồ giờ thay/đặt lại: mốc bảo dưỡng đang chờ chuyển sang số của đồng hồ mới, giữ đúng số giờ còn lại (không thì đồng hồ mới
+      // phải chạy tới mốc cũ mới nhắc). Ghi bù một lần thay cũ (sau đó đã có lần thay khác) thì mốc đã theo đồng hồ mới rồi
+      var laterReset = findAll_('OperatingReadings', 'equipment_id', p.equipment_id).some(function (r) { return !r.archived_at && r.is_reset && String(r.measured_at) > at; });
+      var shift = p.is_reset === true && floor !== null && !laterReset;
       readRows_('MaintenancePlans').forEach(function (plan) {
-        if (plan.equipment_id !== p.equipment_id || plan.interval_type !== 'OPERATING_HOURS' || plan.active === false || plan.archived_at) return;
-        if (!(Number(plan.operating_hours_target) > 0) || hrs < Number(plan.operating_hours_target) || openWorkOrderOfPlan_(plan.plan_id)) return;
+        if (plan.equipment_id !== p.equipment_id || plan.interval_type !== 'OPERATING_HOURS' || plan.archived_at) return;
+        var target = Number(plan.operating_hours_target);
+        if (!(target > 0)) return;
+        var pl = null;
+        if (shift) {
+          target = Math.max(1, Math.round((hrs + Math.max(0, target - floor)) * 1000) / 1000);
+          pl = clone_(plan); delete pl.__row; pl.operating_hours_target = target; cUpdate_(ctx, pl);
+          writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: pl });
+        }
+        if (plan.active === false || hrs < target || openWorkOrderOfPlan_(plan.plan_id)) return;
         var gen = newWorkOrder_(st, su, {
           id: uuid_(), equipment_id: plan.equipment_id, title_vi: plan.title_vi, title_zh: plan.title_zh,
           title_meta: plan.i18n_meta && plan.i18n_meta.title, due_date: todayVN_(), priority: plan.priority || 'NORMAL',
@@ -645,8 +649,11 @@ function maintenanceHoursRecord_(ctx) {
         writes.push({ sheet: 'WorkOrders', mode: 'insert', row: gen.wo });
         gen.results.forEach(function (r) { writes.push({ sheet: 'WorkOrderResults', mode: 'insert', row: r }); });
         writes.push({ sheet: 'QrRegistry', mode: 'insert', row: gen.qr });
-        var pl = clone_(plan); delete pl.__row; pl.next_due_date = gen.wo.due_date; cUpdate_(ctx, pl);
-        writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: pl });
+        if (pl) pl.next_due_date = gen.wo.due_date; // đã nằm trong writes (cùng đối tượng)
+        else {
+          pl = clone_(plan); delete pl.__row; pl.next_due_date = gen.wo.due_date; cUpdate_(ctx, pl);
+          writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: pl });
+        }
         gens.push({ work_order_id: gen.wo.work_order_id, work_order_code: gen.wo.work_order_code });
       });
       return {
@@ -756,6 +763,8 @@ function maintenanceAssign_(ctx) {
         if (plan && plan.interval_type !== 'OPERATING_HOURS') {
           var pl = clone_(plan); delete pl.__row; pl.next_due_date = p.due_date; cUpdate_(ctx, pl);
           writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: pl });
+          // Nhớ kỳ gốc theo lịch tới khi phiếu xong/hủy: dời sớm hơn mà không nhớ thì kỳ gốc bị sinh lại phiếu (planAfterWorkOrder_)
+          if (!row.next_due_date) row.next_due_date = w.due_date;
         }
       }
       cUpdate_(ctx, row);
@@ -853,10 +862,18 @@ function maintenanceExecute_(ctx) {
         cUpdate_(ctx, r2);
         writes.push({ sheet: 'WorkOrderResults', mode: 'update', row: r2 });
       });
-      if (p.operating_hours !== undefined && p.operating_hours !== '' && p.operating_hours !== null) {
+      var mine = p.operating_hours === undefined ? null
+        : findAll_('OperatingReadings', 'equipment_id', w.equipment_id).filter(function (r) { return !r.archived_at && r.work_order_id === w.work_order_id; })[0] || null;
+      if (p.operating_hours === '' || p.operating_hours === null) {
+        // Xóa số nhập nhầm: bỏ khỏi phiếu và bỏ luôn lượt đọc của phiếu này
+        row.operating_hours = '';
+        if (mine) {
+          var m0 = clone_(mine); delete m0.__row; m0.archived_at = nowIso; cUpdate_(ctx, m0);
+          writes.push({ sheet: 'OperatingReadings', mode: 'update', row: m0 });
+        }
+      } else if (p.operating_hours !== undefined) {
         // Giờ chạy lúc làm: một lượt đọc cho mỗi phiếu (sửa lại thì sửa đúng lượt đó), không nhỏ hơn lượt đọc khác trước đó
         var hrs = Number(p.operating_hours);
-        var mine = findAll_('OperatingReadings', 'equipment_id', w.equipment_id).filter(function (r) { return !r.archived_at && r.work_order_id === w.work_order_id; })[0] || null;
         var at = row.end_at || nowIso;
         var floor = hoursFloor_(w.equipment_id, at, w.work_order_id), ceil = hoursCeil_(w.equipment_id, at, w.work_order_id);
         if ((floor !== null && hrs < floor) || (ceil !== null && hrs > ceil)) e2.push(fieldError_('operating_hours', 'HOURS_DECREASED'));
@@ -1054,8 +1071,29 @@ function planLastClosedDue_(planId) {
   findAll_('WorkOrders', 'plan_id', planId).forEach(function (w) {
     if (w.archived_at || (w.status !== 'COMPLETED' && w.status !== 'CANCELLED')) return;
     if (isDateStr_(w.due_date) && w.due_date > last) last = w.due_date;
+    if (w.status === 'CANCELLED' && isDateStr_(w.next_due_date) && w.next_due_date > last) last = w.next_due_date; // kỳ gốc của phiếu dời hạn
   });
   return last;
+}
+
+/**
+ * Hạn kế tiếp khi tạo/sửa/chạy lại kế hoạch lịch đang không có phiếu mở (cur: bản trước khi sửa, null khi tạo mới). Không đưa lại kỳ
+ * đã làm hoặc đã hủy (d4.58): lịch không đổi thì giữ hạn kế tiếp đang có; đổi lịch thì tính sau hạn phiếu đã đóng muộn nhất. Riêng ngày mốc
+ * mới đặt từ hôm nay trở đi thì theo đúng ngày mốc đó.
+ */
+function planNextDue_(row, cur) {
+  var today = todayVN_();
+  if (!cur) return occurrenceFrom_(row, today, false);
+  var dates = row.interval_type === 'DATES';
+  var nd = isDateStr_(cur.next_due_date) ? String(cur.next_due_date) : '';
+  var same = cur.interval_type === row.interval_type && (dates ? planDatesOf_(cur).join(',') === planDatesOf_(row).join(',')
+    : String(cur.interval_value) === String(row.interval_value) && String(cur.anchor_date || '') === String(row.anchor_date || ''));
+  if (same && nd >= today && occurrenceFrom_(row, nd, false) === nd) return nd;
+  if (!dates && String(cur.anchor_date || '') !== String(row.anchor_date || '') && String(row.anchor_date || '') >= today) return occurrenceFrom_(row, today, false);
+  var last = planLastClosedDue_(cur.plan_id);
+  // Theo ngày KH năm: mọi ngày của danh sách cũ trước hạn kế tiếp đều đã có phiếu (kể cả phiếu dời hạn sớm hơn ngày kế hoạch)
+  if (last && dates && cur.interval_type === 'DATES') planDatesOf_(cur).forEach(function (d) { if ((!nd || d < nd) && d > last) last = d; });
+  return last && last >= today ? occurrenceFrom_(row, last, true) : occurrenceFrom_(row, today, false);
 }
 
 /** Hạn tiếp theo của kế hoạch sau một phiếu xong/hủy (lịch cố định theo chuỗi mốc) */
@@ -1076,7 +1114,9 @@ function planAfterWorkOrder_(ctx, plan, w, done) {
     }
     pl.next_due_date = '';
   } else {
-    pl.next_due_date = occurrenceFrom_(plan, String(w.due_date), true);
+    // Phiếu đã dời hạn (maintenance.assign): next_due_date của phiếu còn mở giữ kỳ gốc theo lịch → kỳ sau tính từ kỳ gốc nếu dời sớm hơn
+    var slot = isDateStr_(w.next_due_date) ? String(w.next_due_date) : '';
+    pl.next_due_date = occurrenceFrom_(plan, slot > String(w.due_date) ? slot : String(w.due_date), true);
   }
   cUpdate_(ctx, pl);
   return pl;
@@ -1097,7 +1137,8 @@ function woCompleteWrites_(ctx, st, su, w, row, writes, nowIso, confirmUsage) {
     row.next_due_date = pl.next_due_date || '';
     writes.push({ sheet: 'MaintenancePlans', mode: 'update', row: pl });
     // Phiếu hiện tại đã COMPLETED trong writes: sinh phiếu kế tiếp nếu đã tới hạn (đọc sheet thấy phiếu cũ còn mở → bỏ qua kiểm mở)
-    if (pl.active !== false && pl.interval_type !== 'OPERATING_HOURS' && isDateStr_(pl.next_due_date)) {
+    var eqG = findOne_('Equipment', 'equipment_id', pl.equipment_id);
+    if (pl.active !== false && !pl.archived_at && eqG && !eqG.archived_at && pl.interval_type !== 'OPERATING_HOURS' && isDateStr_(pl.next_due_date)) {
       var ahead = Number(setting_('wo_generate_days_ahead')); if (!(ahead >= 0)) ahead = 7;
       if (daysRemaining_(pl.next_due_date, todayVN_()) <= ahead) {
         gen = newWorkOrder_(st, su, {

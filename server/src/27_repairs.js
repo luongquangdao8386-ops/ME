@@ -117,7 +117,7 @@ function repairEditReport_(ctx) {
       assertStatus_(r, ['REPORTED']);
       if (p.equipment_id !== undefined) {
         var eq = findOne_('Equipment', 'equipment_id', p.equipment_id);
-        if (!eq || eq.archived_at) throw validationError_([fieldError_('equipment_id', 'NOT_FOUND')]);
+        if (!eq || (eq.archived_at && !keepRef_(r, 'equipment_id', p.equipment_id, p))) throw validationError_([fieldError_('equipment_id', 'NOT_FOUND')]);
       }
       var row = clone_(r); delete row.__row;
       var before = { symptom_vi: r.symptom_vi, severity: r.severity, stopped_at: r.stopped_at, equipment_id: r.equipment_id };
@@ -218,7 +218,7 @@ function repairProcess_(ctx) {
       var off = approvalOff_();
       assertStatus_(r, off ? ['REPORTED', 'ASSIGNED', 'IN_PROGRESS'] : ['ASSIGNED', 'IN_PROGRESS']);
       var e2 = [];
-      if (p.root_cause_code !== undefined && !causeOk_(trimStr_(p.root_cause_code))) e2.push(fieldError_('root_cause_code', 'NOT_FOUND'));
+      if (p.root_cause_code !== undefined && trimStr_(p.root_cause_code) !== String(r.root_cause_code || '') && !causeOk_(trimStr_(p.root_cause_code))) e2.push(fieldError_('root_cause_code', 'NOT_FOUND'));
       if (p.vendor_id && !findRowNums_('Vendors', 'vendor_id', p.vendor_id).length) e2.push(fieldError_('vendor_id', 'NOT_FOUND'));
       var row = clone_(r); delete row.__row;
       var nowIso = isoVN_(now_());
@@ -241,7 +241,7 @@ function repairProcess_(ctx) {
         var f = 'tasks[' + t.repair_task_id + ']';
         var cur = findOne_('RepairTasks', 'repair_task_id', t.repair_task_id);
         if (cur && (cur.repair_id !== r.repair_id || cur.archived_at)) { e2.push(fieldError_(f, 'NOT_FOUND')); return; }
-        if (t.assignee_user_id && !workerOk_(t.assignee_user_id)) { e2.push(fieldError_(f, 'NOT_FOUND')); return; }
+        if (t.assignee_user_id && t.remove !== true && !(cur && cur.assignee_user_id === t.assignee_user_id) && !workerOk_(t.assignee_user_id)) { e2.push(fieldError_(f, 'NOT_FOUND')); return; }
         var ttr = trTasks[t.repair_task_id];
         if (t.remove === true) {
           if (!cur) return;
