@@ -6,7 +6,7 @@ import { bi, biText, esc, api, fmtDate, fmtDateTime, fmtNumber, badge, biName, n
 import { ICON, toast, dialog, $, $$ } from '../ui.js';
 import { isWide } from '../shell.js';
 import { recs, byId, mapOf, can, today, addDays } from '../data.js';
-import { navigate, back } from '../router.js';
+import { navigate, back, lastNavKind } from '../router.js';
 import { afterCommit } from '../app.js';
 import { selectInput, textInput, bilingualInputs, dateInput, wireForm, readField, showErrors, writeOnline, busy, evBtn } from '../form.js';
 import { shareFileNow, isTouchMobile } from '../media.js';
@@ -29,12 +29,25 @@ const STATUS_OPTS = {
 /** Mã biểu mẫu ISO của mẫu báo cáo (Quản trị → Mã biểu mẫu trên PDF; d4.21) */
 const formCodeOf = (d) => String(((session.settings || {}).pdf_form_codes || {})[(d.definition || {}).code] || '');
 const ROLES = [1, 2, 3, 4];
-const RF = { from: '', to: '', loc: '', group: '', active: '', sel: '' };
-/** Kết quả chạy gần nhất (giữ khi vẽ lại cùng màn: chọn ô, xuất tệp) */
-let last = { key: '', data: null };
+const RF = { from: '', to: '', loc: '', group: '', active: '', sel: '', auto: '' };
+/**
+ * Kết quả chạy gần nhất: chỉ dùng lại khi vẽ lại cùng màn (xoay máy, kéo cửa sổ) hoặc vừa chạy xong (bấm Mở từ bản xem trước).
+ * Vào lại báo cáo sau đó thì hỏi máy chủ, không hiện số liệu cũ (d4.60); người khác đăng nhập trên cùng máy không dùng chung.
+ */
+let last = { key: '', at: 0, data: null };
+const runKey = (def, filters) => [(session.user || {}).user_id || '', def.code, JSON.stringify(filters)].join('|');
+const keepLast = (def, filters, data) => { last = { key: runKey(def, filters), at: Date.now(), data }; };
+const lastFor = (def, filters) => (last.key === runKey(def, filters) && (lastNavKind() === 'refresh' || Date.now() - last.at < 20000) ? last.data : null);
 const files = {};
 
 const monthStart = () => today().slice(0, 8) + '01';
+/** Kỳ mặc định (đầu tháng → hôm nay): app mở qua ngày hôm sau thì tính lại; kỳ người dùng tự chọn thì giữ (d4.60) */
+function freshPeriod() {
+  if (RF.from && (!RF.auto || RF.auto === today())) return;
+  RF.auto = today();
+  RF.from = monthStart();
+  RF.to = RF.auto;
+}
 
 /** Bộ lọc của mẫu */
 const schemaOf = (def) => def.filter_schema || [];
@@ -252,7 +265,7 @@ export async function renderReports(view, ctx) {
   const dsCard = (await can('dossier.start')) ? `<a class="card ds-entry" href="#/reports/dossier" id="rp-dossier"><span class="rp-ico">${ICON.file}</span>
     <span class="rp-text"><strong>${bi('ds.screen')}</strong><span class="muted small">${bi('ds.card_hint')}</span></span>${ICON.chevron}</a>` : '';
   shell.setScreen({ title: 'module.reports', back: '/', actions: [] });
-  if (!RF.from) { RF.from = monthStart(); RF.to = today(); }
+  freshPeriod();
   const defs = (await definitions()).filter((d) => d.active !== false || canEditTpl);
   // Báo cáo đã lưu của mẫu Điện nước: theo dataset của bản lưu, hoặc theo mẫu (bản lưu cũ chưa có cột dataset)
   const offDefs = new Set((await recs('REPORT_DEFINITION')).filter((d) => d.dataset === RETIRED_DS).map((d) => d.report_definition_id));
@@ -293,11 +306,10 @@ export async function renderReports(view, ctx) {
         <p class="banner info small">${bi('rpt.note.warehouse')}</p></div>
       <div class="rp-right"><section class="card rp-preview"><div class="card-head"><h2>${bi('rpt.preview')}</h2><div class="row" id="rp-acts"></div></div><div id="rp-paper">${sel ? '<div class="spinner small"></div>' : `<p class="muted">${bi('rpt.pick_template')}</p>`}</div></section></div>
     </div>`;
-    if (sel) await previewInto(view, sel, defaultsFor(sel, null));
   }
   wireForm(view);
   const again = () => renderReports(view, ctx);
-  const readDates = () => { const a = readField(view, 'rf-from'), b = readField(view, 'rf-to'); if (a) RF.from = a; if (b) RF.to = b; if (RF.from > RF.to) { const t = RF.from; RF.from = RF.to; RF.to = t; } };
+  const readDates = () => { const a = readField(view, 'rf-from'), b = readField(view, 'rf-to'); if ((a && a !== RF.from) || (b && b !== RF.to)) RF.auto = ''; if (a) RF.from = a; if (b) RF.to = b; if (RF.from > RF.to) { const t = RF.from; RF.from = RF.to; RF.to = t; } };
   ['rf-from', 'rf-to'].forEach((k) => { const el = $('#f-' + k, view); if (el) el.addEventListener('change', () => { readDates(); if (wide) again(); }); });
   const lc = $('#f-rf-loc', view); if (lc) lc.addEventListener('change', (e) => { RF.loc = e.target.value; if (wide) again(); });
   const gp = $('#f-rf-group', view); if (gp) gp.addEventListener('change', (e) => { RF.group = e.target.value; again(); });
@@ -306,6 +318,9 @@ export async function renderReports(view, ctx) {
   $$('tr[data-code]', view).forEach((tr) => tr.addEventListener('click', () => { RF.sel = tr.dataset.code; again(); }));
   const cr = $('#rf-create', view);
   if (cr) cr.addEventListener('click', () => { readDates(); if (RF.sel) navigate(q(RF.sel).slice(1)); });
+  // Chạy bản xem trước sau khi đã gắn các ô lọc: trong lúc chờ máy chủ vẫn đổi được kỳ, khu vực, mẫu (d4.60)
+  const cur = wide ? shownDefs.find((d) => d.code === RF.sel) : null;
+  if (cur && $('#rp-paper', view)) await previewInto(view, cur, defaultsFor(cur, null));
 }
 
 function runPeriod(r) {
@@ -318,15 +333,16 @@ async function previewInto(view, def, filters) {
   const box = $('#rp-paper', view), acts = $('#rp-acts', view);
   if (!navigator.onLine) { box.innerHTML = `<p class="muted">${bi('rpt.need_network')}</p>`; return; }
   const r = await api('report.run', { code: def.code, filters }, { retry: true });
+  if (!box.isConnected) return; // đã chọn kỳ / mẫu khác trong lúc chờ
   if (!r.ok) { box.innerHTML = `<p class="banner warn">${esc(resMsg(r))}</p>`; return; }
-  last = { key: def.code + JSON.stringify(filters), data: r.data };
+  keepLast(def, filters, r.data);
   box.innerHTML = await paperHtml(r.data);
   wireCharts(box);
   const canX = await can('report.export');
   const canSave = await can('report.save');
   acts.innerHTML = `${exportBtns(canX)}${canSave ? `<button type="button" class="btn small" id="rp-save">${ICON.qr}<span>${bi('rpt.save')}</span></button>` : ''}
     <a class="btn small" href="#/reports/run/${encodeURIComponent(def.code)}?${new URLSearchParams(filters)}">${bi('btn.open')}</a>`;
-  wireExports(acts, () => last.data, { def });
+  wireExports(acts, () => r.data, { def }); // đúng dữ liệu đang hiện, không phải lần chạy về sau cùng (d4.60)
   const sv = $('#rp-save', acts);
   if (sv) sv.addEventListener('click', (ev) => saveReport(ev, def, filters));
 }
@@ -350,6 +366,7 @@ export async function renderReportRun(view, ctx) {
   shell.setScreen({ title: 'module.reports', back: '/reports' });
   if (!def) { view.innerHTML = await retiredOr(params.code); return; }
   shell.setScreen({ title: [def.title_vi || def.code, def.title_zh || ''], back: '/reports' });
+  freshPeriod();
   const f = defaultsFor(def, query);
   const schema = schemaOf(def);
   const locOpts = [...(await mapOf('LOCATION')).values()].filter((l) => l.active !== false).sort((a, b) => String(a.location_code).localeCompare(String(b.location_code)))
@@ -365,14 +382,13 @@ export async function renderReportRun(view, ctx) {
     ${schema.includes('due') ? selectInput('due', 'excel.due', ['ALL', 'DUE40', 'OVERDUE'].map((s) => [s, bi('excel.due.' + s)]), f.due || 'ALL', { empty: '' }) : ''}
   </div><div class="row"><button type="button" class="btn small primary" id="rr-apply">${bi('rpt.create')}</button></div></section>`;
   if (!navigator.onLine) { view.innerHTML = fields + `<div class="card"><p class="muted">${bi('rpt.need_network')}</p></div>`; wireForm(view); return; }
-  const key = def.code + JSON.stringify(f);
-  let data = last.key === key ? last.data : null;
+  let data = lastFor(def, f);
   if (!data) {
     view.innerHTML = fields + '<div class="card"><div class="spinner small"></div></div>';
     const r = await api('report.run', { code: def.code, filters: f }, { retry: true });
     if (!r.ok) { view.innerHTML = fields + `<div class="card"><p class="banner warn">${esc(resMsg(r))}</p></div>`; wireRun(view, ctx, def, f); return; }
     data = r.data;
-    last = { key, data };
+    keepLast(def, f, data);
   }
   const canX = await can('report.export');
   const canSave = await can('report.save');
@@ -382,7 +398,7 @@ export async function renderReportRun(view, ctx) {
       <p class="muted small">${bi('rpt.live_note')}</p></section>
     <section class="card">${await paperHtml(data)}</section>`;
   wireCharts(view);
-  wireExports(view, () => last.data, { def });
+  wireExports(view, () => data, { def });
   const sv = $('#rp-save', view);
   if (sv) sv.addEventListener('click', (ev) => saveReport(ev, def, f));
   wireRun(view, ctx, def, f);
@@ -393,7 +409,7 @@ function wireRun(view, ctx, def, f) {
   const go = (patch) => {
     const q = { ...f, ...patch };
     Object.keys(q).forEach((k) => { if (q[k] === '' || q[k] === null || q[k] === undefined) delete q[k]; });
-    last = { key: '', data: null };
+    last = { key: '', at: 0, data: null };
     navigate(`/reports/run/${encodeURIComponent(def.code)}?${new URLSearchParams(q)}`, { replace: true });
   };
   const ap = $('#rr-apply', view);
@@ -402,6 +418,7 @@ function wireRun(view, ctx, def, f) {
     for (const k of ['from', 'to']) { const v = readField(view, k); if (v === null) { toast(bi('field.invalid'), 'err'); return; } if (v !== undefined) patch[k] = v; }
     for (const k of ['location_id', 'panel_id', 'status', 'severity', 'due']) { const v = readField(view, k); if (v !== undefined) patch[k] = v; }
     if (patch.from && patch.to && patch.from > patch.to) { const t = patch.from; patch.from = patch.to; patch.to = t; }
+    if ((patch.from && patch.from !== RF.from) || (patch.to && patch.to !== RF.to)) RF.auto = '';
     if (patch.from) RF.from = patch.from;
     if (patch.to) RF.to = patch.to;
     if (patch.location_id !== undefined) RF.loc = patch.location_id;

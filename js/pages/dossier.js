@@ -9,7 +9,8 @@ import { busy, selectInput } from '../form.js';
 import { shareFileNow, isTouchMobile } from '../media.js';
 
 const F = { ym: '', loc: '', cat: '', drive: true, year: '' };
-let running = null;      // {stop: bool} khi đang in
+let running = null;      // {stop, view, st} khi đang in
+let note = '';           // lời báo của lần in vừa xong
 let lastFile = null;     // tệp vừa tạo (iPhone: bấm Mở / Lưu)
 const longMs = () => (session.settings.client_long_timeout_seconds || 55) * 1000;
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -80,7 +81,13 @@ export async function renderDossier(view, { shell }) {
   const cs = $('#f-ds-cat', view); if (cs) cs.addEventListener('change', (e) => { F.cat = e.target.value; });
   $('#ds-drive', view).addEventListener('change', (e) => { F.drive = e.target.checked; });
   $('#ds-open', view).addEventListener('click', () => { if (lastFile) shareFileNow(lastFile); });
-  printBtn.addEventListener('click', () => printSet(view, printBtn));
+  printBtn.addEventListener('click', () => printSet(view));
+  if (running) { running.view = view; showRun(view); } else if (note) {
+    // Lần in xong lúc đang ở màn khác: báo kết quả, iPhone có nút Mở / Lưu
+    showRun(view);
+    note = '';
+    if (lastFile && isTouchMobile()) $('#ds-open', view).hidden = false;
+  }
   loadList(view);
 }
 
@@ -113,69 +120,81 @@ async function loadList(view) {
   }));
 }
 
+/** Lỗi tạm: máy chủ đang giữ lượt trước, bận, mạng rớt — trạng thái việc còn nguyên ở máy chủ nên hỏi lại được */
+const LOST = new Set(['NETWORK_ERROR', 'SERVER_BUSY', 'UNKNOWN_RESULT']);
+/** Gọi một bước, tự hỏi lại khi lỗi tạm (≤ tries lần, cách 5 giây); lỗi máy chủ khác (Google trục trặc) thử lại 2 lần (d4.60) */
+async function stepCall(run, action, payload, timeoutMs, tries) {
+  let lost = 0, bad = 0;
+  for (;;) {
+    const r = await api(action, payload, { timeoutMs });
+    if (r.ok) return r;
+    if (errCode(r) === 'JOB_BUSY' || LOST.has(r.code)) { if (++lost > tries) return r; } else if (r.code !== 'INTERNAL_ERROR' || ++bad > 2) return r;
+    if (run.stop && action === 'dossier.step') return r;
+    await wait(5000);
+  }
+}
+
+/** Màn đang mở theo việc đang in (rời màn rồi quay lại vẫn thấy tiến độ, d4.60) */
+function showRun(view) {
+  const slot = $('#ds-slot', view), btn = $('#ds-print', view);
+  if (!slot) return;
+  if (running) {
+    busy(btn, true);
+    slot.innerHTML = runBox(running.st);
+    const sb = $('#ds-stop', slot), run = running;
+    sb.disabled = run.stop;
+    sb.addEventListener('click', () => { run.stop = true; sb.disabled = true; });
+  } else { busy(btn, false); slot.innerHTML = note; }
+}
+
 /** In cả tập: start → step … → finish; mất phản hồi thì hỏi lại (máy chủ giữ trạng thái theo số mục đã xong) */
-async function printSet(view, btn) {
+async function printSet(view) {
   if (running) return;
-  const run = { stop: false };
+  const st = { phase: 'start', next: 0, total: 0, counts: null };
+  const run = { stop: false, view, st };
   running = run;
   lastFile = null;
+  note = '';
   $('#ds-open', view).hidden = true;
-  busy(btn, true);
-  const slot = $('#ds-slot', view);
-  const st = { phase: 'start', next: 0, total: 0, counts: null };
-  const paint = () => {
-    if (!slot.isConnected) return;
-    slot.innerHTML = runBox(st);
-    const sb = $('#ds-stop', slot);
-    if (sb) sb.addEventListener('click', () => { run.stop = true; sb.disabled = true; });
-  };
-  let job = null;
+  const paint = () => showRun(run.view);
+  let job = null, file = null, listed = false;
   try {
     paint();
     const payload = { ym: F.ym, drive: F.drive };
     if (F.loc) payload.location_id = F.loc;
     if (F.cat) payload.category_id = F.cat;
     const s = await api('dossier.start', payload, { timeoutMs: longMs() });
-    if (!s.ok) { slot.innerHTML = `<p class="banner warn">${errText(s)}</p>`; return; }
+    if (!s.ok) { note = `<p class="banner warn">${errText(s)}</p>`; return; }
     job = s.data;
     Object.assign(st, { phase: 'step', total: job.total, next: 0, counts: job.counts });
     paint();
-    let miss = 0;
-    while (st.next < st.total) {
-      if (run.stop) throw new Error('stop');
-      const r = await api('dossier.step', { job_id: job.job_id, next: st.next }, { timeoutMs: longMs() });
-      if (r.ok) { st.next = r.data.next; miss = 0; paint(); continue; }
-      if (errCode(r) === 'JOB_BUSY' || r.code === 'NETWORK_ERROR') { if (++miss > 12) { slot.innerHTML = `<p class="banner warn">${bi('ds.failed')}<br><span class="small">${errText(r)}</span></p>`; return; } await wait(5000); continue; }
-      slot.innerHTML = `<p class="banner warn">${bi('ds.failed')}<br><span class="small">${errText(r)}</span></p>`;
+    while (st.next < st.total && !run.stop) {
+      const r = await stepCall(run, 'dossier.step', { job_id: job.job_id, next: st.next }, longMs(), 12);
+      if (r.ok) { st.next = r.data.next; paint(); continue; }
+      if (run.stop) break;
+      note = `<p class="banner warn">${bi('ds.failed')}<br><span class="small">${errText(r)}</span></p>`;
       return;
     }
-    if (run.stop) throw new Error('stop');
+    if (run.stop) { note = `<p class="banner info">${bi('ds.stopped')}</p>`; return; }
     st.phase = 'finish';
     paint();
-    let fin = null;
-    for (let i = 0; i < 8; i++) {
-      fin = await api('dossier.finish', { job_id: job.job_id }, { timeoutMs: Math.max(longMs(), 90000) });
-      if (fin.ok || !(errCode(fin) === 'JOB_BUSY' || fin.code === 'NETWORK_ERROR')) break;
-      await wait(5000);
-    }
+    const fin = await stepCall(run, 'dossier.finish', { job_id: job.job_id }, Math.max(longMs(), 90000), 7);
     if (!fin.ok) {
       // Mất phản hồi lúc xuất mà máy chủ đã xong (việc đã xóa): tệp đã lưu Drive thì tải ở danh sách bên dưới
-      slot.innerHTML = `<p class="banner warn">${errCode(fin) === 'JOB_GONE' && F.drive ? bi('ds.gone_drive') : bi('ds.failed')}<br><span class="small">${errText(fin)}</span></p>`;
-      loadList(view);
+      note = `<p class="banner warn">${errCode(fin) === 'JOB_GONE' && payload.drive ? bi('ds.gone_drive') : bi('ds.failed')}<br><span class="small">${errText(fin)}</span></p>`;
+      listed = true;
       return;
     }
-    job = null;
-    const file = new File([b64ToBytes(fin.data.content_b64)], fin.data.file_name, { type: 'application/pdf' });
-    slot.innerHTML = `<p class="banner ok">${bi('ds.done', { F: fin.data.file_name })}${fin.data.file_id ? ' ' + bi('ds.done_drive') : ''}</p>`;
-    deliver(view, file);
-    toast(bi('ds.done', { F: fin.data.file_name }), 'ok');
-    if (fin.data.file_id) { F.year = fin.data.ym.slice(0, 4); loadList(view); }
-  } catch (e) {
-    if (e && e.message === 'stop') slot.innerHTML = `<p class="banner info">${bi('ds.stopped')}</p>`;
-    else throw e;
+    file = new File([b64ToBytes(fin.data.content_b64)], fin.data.file_name, { type: 'application/pdf' });
+    note = `<p class="banner ok">${bi('ds.done', { F: fin.data.file_name })}${fin.data.file_id ? ' ' + bi('ds.done_drive') : ''}</p>`;
+    if (fin.data.file_id) { F.year = fin.data.ym.slice(0, 4); listed = true; }
   } finally {
-    if (job && (run.stop || st.phase !== 'finish')) api('dossier.cancel', { job_id: job.job_id }).catch(() => {});
-    busy(btn, false);
+    // Đã nhận tệp hoặc bỏ dở: dọn việc ở máy chủ. Lỗi ở bước cuối thì để nguyên (tệp có thể đã xong)
+    if (job && (file || st.phase !== 'finish')) api('dossier.cancel', { job_id: job.job_id }).catch(() => {});
     running = null;
+    const v = run.view, seen = v.isConnected;
+    showRun(v);
+    if (file) { deliver(v, file); toast(bi('ds.done', { F: file.name }), 'ok'); }
+    if (seen) { note = ''; if (listed) loadList(v); } // rời màn trước khi xong: lời báo chờ ở lần mở màn sau
   }
 }

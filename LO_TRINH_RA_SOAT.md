@@ -15,7 +15,7 @@ Rà lần lượt 7 phiên trong cùng một cuộc trò chuyện, xong phiên n
 | 2 | Thiết bị, khu vực, cửa đọc cho Checksheet và ISO | Xong | d4.57 | 26 test mới, danh sách ở "Lỗi đã sửa" |
 | 3 | Bảo trì, lịch bảo dưỡng theo năm, sửa chữa | Xong | d4.58 | 28 test mới, danh sách ở "Lỗi đã sửa" |
 | 4 | Kho vật tư, hợp đồng, kiểm định, lộ điện, nhắc hạn, Excel | Xong | d4.59 | 33 test mới, danh sách ở "Lỗi đã sửa" |
-| 5 | Báo cáo, hồ sơ tháng, bản in | Chưa | | |
+| 5 | Báo cáo, hồ sơ tháng, bản in | Xong | d4.60 | 16 test mới, danh sách ở "Lỗi đã sửa" |
 | 6 | Đăng nhập, quyền, bảo mật | Chưa | | |
 | 7 | Sao lưu, thử khôi phục, tốc độ, tổng kết | Chưa | | |
 
@@ -99,6 +99,21 @@ App:
 - Hộp phụ tải đóng rồi mới báo lỗi (mất chữ); ô tìm vật tư khi gắn linh kiện không lọc được trên iPhone.
 - Trang chủ, lịch nhắc dịch vụ của hợp đồng đã kết thúc.
 
+### Phiên 5 — d4.60 (test: `tests/server/audit5.test.mjs`, `tests/ui/audit5.test.mjs`)
+Máy chủ:
+- PDF: chữ nghiêng của dòng chú thích, chữ đậm của tiêu đề lan sang bảng và khối ký phía sau (báo cáo, phiếu, lý lịch máy, hồ sơ tháng).
+- Số đo, giới hạn nhỏ bị làm tròn khi in (0,00125 thành 0,001).
+- Đầu PDF báo cáo in trạng thái bằng mã (COMPLETED) và thiếu bộ lọc mức độ, hạn, tủ điện.
+- Tổng dừng máy cộng số đã làm tròn từng lần nên nhiều lần dừng vài phút thành 0 giờ.
+- Hồ sơ tháng: hỏng hoặc mất phản hồi ở bước cuối thì phải in lại từ đầu và Drive có hai tệp; tháng nhiều phiếu thì trạng thái việc vượt mức Google cho; sự cố nhập từ Excel chỉ có giờ báo không vào hồ sơ tháng nào.
+
+App:
+- Máy tính: đổi kỳ trong lúc xem trước đang tải thì không ăn; kỳ cũ về muộn đè kỳ mới, Excel xuất nhầm kỳ.
+- Vào lại báo cáo đã xem thì hiện số liệu lần trước; người sau đăng nhập cùng máy thấy cả cột giá của người trước.
+- App để mở qua ngày thì "Đến ngày" vẫn là hôm trước.
+- Đang in hồ sơ tháng mà sang màn khác: quay lại không thấy tiến độ, nút In đứng im, iPhone mất nút Mở / Lưu.
+- Số nhiều chữ số lẻ bị làm tròn trên màn và trong Excel.
+
 ## Chờ anh quyết
 1. **Dùng lại thiết bị đã lưu trữ:** ảnh cũ vẫn ở chế độ riêng tư (chỉ tải xuống được, không hiện thẳng). Có muốn tự mở chia sẻ lại khi bấm Dùng lại không?
 2. **Lưu trữ thiết bị:** yêu cầu kiểm định của máy đó vẫn nhắc hạn cho tới khi mở yêu cầu và bấm ngừng. Có muốn app tự ngừng nhắc cùng lúc không?
@@ -106,6 +121,7 @@ App:
 ## Ghi chú cho phiên sau
 - Phiên 3 đã kiểm và không thấy lỗi: thao tác phụ (`usage.record`, `part.replace`, `doc.upload`) không tăng phiên bản phiếu; dòng vật tư bỏ trước khi gửi; đề nghị vật tư của phiếu đã hủy.
 - Phiên 4 đã kiểm và không thấy lỗi: danh mục vật tư, đơn vị, tương đương; nhắc hạn và hàng chờ Gmail; truy đường cấp điện, xác minh, bản vẽ.
-- Phiên 5: giả lập Google Docs chưa có "đoạn/bảng thêm sau thừa hưởng chữ đậm" và "không xóa được đoạn cuối" như Checksheet d1.50; kiểm việc vắt tháng/năm ở hồ sơ tháng; số nhiều chữ số lẻ bị làm tròn khi in.
-- Phiên 6: tra bảng quyền bằng chữ người gửi (`constructor`…); PIN tạm mất phản hồi thì app chỉ báo "Đã lưu", không báo phải cấp lại; máy dùng chung.
+- Phiên 5 đã kiểm và không thấy lỗi: hồ sơ tháng với dữ liệu đã lưu trữ năm, phiếu làm từ tháng trước xong tháng này (nằm ở tháng xong), báo cáo đã lưu và quyền xem giá, logo, biểu đồ. Giả lập Google Docs nay có thừa hưởng chữ đậm/nghiêng và không xóa được đoạn cuối.
+- Phiên 6: các biến nhớ tạm của từng màn (vật tư ngừng dùng, thiết bị ngừng dùng, tệp vừa dựng…) còn lại sau khi đổi người trên cùng máy;
+  tra bảng quyền bằng chữ người gửi (`constructor`…); PIN tạm mất phản hồi thì app chỉ báo "Đã lưu", không báo phải cấp lại; máy dùng chung.
 - Phiên 7: so phiên bản app tối thiểu bỏ phần `-dX.Y`; Sao lưu ngay kẹt "đang chờ"; dọn bản sao lưu đang dùng làm dữ liệu.

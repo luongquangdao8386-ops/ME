@@ -1,4 +1,6 @@
 // Excel trên trình duyệt (phụ lục 1.5 mục 3.15 Nhập Excel, 5.4.6): SheetJS CE 0.20.3 nạp theo nhu cầu (không cache vỏ app)
+import { fracDigits } from './core.js';
+
 let loading = null;
 
 /** Nạp vendor/xlsx-0.20.3.full.min.js một lần (CSP script-src 'self') */
@@ -34,10 +36,17 @@ function dateToIso(d) {
   return d.getHours() || d.getMinutes() ? `${day} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : day;
 }
 
+/** Định dạng ô số: tối đa 3 số lẻ như trước; số gõ nhiều số lẻ hơn (0,00125) thì đủ chữ số, không hiện thành 0.001 (d4.60) */
+function numFormat(v) {
+  if (Number.isInteger(v)) return '#,##0';
+  const a = Math.abs(v), n = fracDigits(a) === 9 ? a.toFixed(9).replace(/0+$/, '').split('.')[1].length : 0;
+  return n > 3 ? '#,##0.' + '0'.repeat(n) : '#,##0.0##';
+}
+
 /** Một ô theo kiểu (5.4.6): số #,##0 / #,##0.0##, ngày dd/mm/yyyy, mã @ giữ số 0, chữ luôn là chuỗi (không thành công thức) */
 export function cell(type, v) {
   if (v === null || v === undefined || v === '') return type === 'code' ? { t: 's', v: '', z: '@' } : null;
-  if (type === 'num' && typeof v === 'number' && isFinite(v)) return { t: 'n', v, z: Number.isInteger(v) ? '#,##0' : '#,##0.0##' };
+  if (type === 'num' && typeof v === 'number' && isFinite(v)) return { t: 'n', v, z: numFormat(v) };
   if (type === 'date') { const n = isoToSerial(v); if (n !== null) return { t: 'n', v: n, z: 'dd\\/mm\\/yyyy' }; }
   if (type === 'bool') return { t: 'b', v: v === true };
   return { t: 's', v: String(v), z: type === 'code' ? '@' : undefined };

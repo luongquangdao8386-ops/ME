@@ -83,11 +83,14 @@ export function deviceId() {
 
 /* ---------------- Định dạng (5.4) ---------------- */
 export const THOUSANDS_SEP = ' ';
-export function fmtNumber(n, maxFrac = 3) {
+/** Số chữ số lẻ khi không chỉ định: số đã gõ giữ đủ (tới 9 số lẻ, 0,00125 không thành 0,001), số tính ra dài hơn (10/3) làm tròn 3 số — như bản in (d4.60) */
+export const fracDigits = (a) => (Math.abs(a - Number(a.toFixed(9))) > 1e-12 * Math.max(1, a) ? 3 : 9);
+export function fmtNumber(n, maxFrac) {
   if (n === null || n === undefined || n === '' || isNaN(Number(n))) return '';
   const v = Number(n);
-  const neg = v < 0;
-  let s = Math.abs(v).toFixed(maxFrac);
+  const a = Math.abs(v);
+  let s = a.toFixed(maxFrac === undefined ? fracDigits(a) : maxFrac);
+  const neg = v < 0 && Number(s) !== 0;
   if (s.includes('.')) s = s.replace(/\.?0+$/, ''); // bỏ số 0 cuối phần lẻ, không đụng phần nguyên
   const [i, f] = s.split('.');
   const grouped = i.length >= 4 ? i.replace(/\B(?=(\d{3})+(?!\d))/g, THOUSANDS_SEP) : i;
