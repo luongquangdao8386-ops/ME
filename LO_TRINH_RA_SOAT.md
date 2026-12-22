@@ -166,5 +166,6 @@ App:
   giá và tệp hợp đồng không lọt cho người không có quyền giá qua mọi cửa đọc, báo cáo, PDF, Excel, đồng bộ; phiên PIN tạm chỉ đổi PIN được; khóa, hạ cấp, cấp PIN mới, thu hồi phiên có hiệu lực ngay;
   chữ có mã HTML trên 78 màn (iPhone và web) chỉ hiện thành chữ; ảnh nền.
 - Phiên 7 đã kiểm và không thấy lỗi: `setup`, `migrateSchema` chạy lại nhiều lần không đổi dữ liệu; khôi phục khi điện thoại đang mở app (việc chưa gửi nằm ở Nháp thế hệ dữ liệu cũ, không tự gửi);
-  máy chủ bị cắt ở từng lượt ghi rồi gửi lại (toàn bộ test máy chủ); giả lập 16 tháng sinh phiếu; dữ liệu 1 000 thiết bị, 5 000 phiếu; trang chủ, menu, màn phụ, gỡ điện nước.
+  máy chủ bị cắt ở từng lượt ghi rồi gửi lại (toàn bộ test máy chủ); giả lập 16 tháng sinh phiếu; dữ liệu 1 000 thiết bị, 5 000 phiếu; trang chủ, menu, màn phụ, gỡ điện nước;
+  lúc cài dở dang: app d4.62 với máy chủ d4.55 và app d4.55 với máy chủ d4.62 đều chạy bình thường (159 test giao diện cũ, chỉ lệch ở bài so số bản và bài tạo máy "Ngừng sử dụng" kiểu cũ).
 - Mã mới đọc nhiều dòng thì dùng `findAll_` / `readRowsAt_` (đọc theo khối), đừng gọi `findOne_` trong vòng lặp; việc nền chạy lâu phải nhả khóa ghi giữa các mẻ. Mẫu nhập mới: sau khi lưu chuyển màn bằng `navigate(…, { from: view })`.
