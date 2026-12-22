@@ -409,7 +409,8 @@ function sendExpiryDigestRun_() {
   refreshAlerts_();
   // Đợt 2: phiếu bảo trì tới hạn theo ngày lịch mới (Gmail Bảo trì vẫn tắt, 1.4 §5.2)
   try { generateDueWorkOrders_(); } catch (e) { console.warn('generateDueWorkOrders_ ' + (e && e.message)); }
-  housekeeping_();
+  // Dọn bảng lỗi thì hôm sau dọn tiếp, không được làm mất thư nhắc hạn của ngày
+  try { housekeeping_(); } catch (e) { console.warn('housekeeping_ ' + (e && e.message)); }
   if (!setting_('gmail_enabled')) { log_('sendExpiryDigest: gmail_enabled = FALSE — chỉ tính lại Alerts.'); return; }
   var res = processMailQueue_();
   log_('sendExpiryDigest: xếp ' + res.queued + ', gửi ' + res.sent + ' thư, lỗi ' + res.failed + ', bỏ qua ' + res.skipped + '.');
@@ -498,7 +499,7 @@ function housekeeping_() {
       if (!t || t.getTime() >= cutoff) break;
       n++;
     }
-    if (n > 0) sh_('AuthAttempts').deleteRows(2, n);
+    if (n > 0) deleteRowBlock_('AuthAttempts', 2, rows[n - 1].__row - 1);
   });
   var sCut = now_().getTime() - 30 * 86400000;
   withWriteLock_(function () {
@@ -506,6 +507,6 @@ function housekeeping_() {
       var end = parseTime_(s.revoked_at) || parseTime_(s.expires_at);
       return end && end.getTime() < sCut;
     }).map(function (s) { return s.__row; }).sort(function (a, b) { return b - a; });
-    del.slice(0, 200).forEach(function (r) { sh_('Sessions').deleteRow(r); });
+    del.slice(0, 200).forEach(function (r) { deleteRowBlock_('Sessions', r, 1); });
   });
 }

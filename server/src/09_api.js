@@ -367,7 +367,7 @@ function dispatchInner_(req, viaPush) {
   if (!dotReleased_(def.dot) || !HANDLERS_[req.action]) throw apiError_('FEATURE_NOT_ENABLED');
   if (req.action !== 'system.health' && req.action !== 'system.getPublicState') {
     // feed.equipment, feed.maintenance (Checksheet), feed.isoEvidence (ISO) do máy chủ app khác gọi: không theo phiên bản app M&E tối thiểu
-    if (!FEED_ACTIONS_[req.action] && cmpVersion_(req.app_version, setting_('min_client_version')) < 0) throw apiError_('CLIENT_UPDATE_REQUIRED');
+    if (!FEED_ACTIONS_[req.action] && cmpAppVersion_(req.app_version, setting_('min_client_version')) < 0) throw apiError_('CLIENT_UPDATE_REQUIRED');
     if (!isUuidV4_(req.device_id)) throw validationError_([fieldError_('device_id', 'ID_INVALID')]);
   }
   // 3. Bảo trì

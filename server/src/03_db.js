@@ -196,6 +196,14 @@ function ensureRows_(sheet, needLastRow, name) {
   }
 }
 
+/** Xóa n dòng liền nhau từ dòng start (dưới khóa ghi). Sheets không cho xóa hết mọi dòng dưới tiêu đề: thiếu dòng trống thì thêm trước */
+function deleteRowBlock_(name, start, n) {
+  if (!(n > 0)) return;
+  var sheet = sh_(name);
+  if (sheet.getMaxRows() - n < 2) ensureRows_(sheet, sheet.getMaxRows() + 1, name);
+  sheet.deleteRows(start, n);
+}
+
 /** Thêm dòng ở cuối; trả số dòng đầu tiên */
 function insertRows_(name, objs) {
   if (!objs.length) return 0;

@@ -210,9 +210,14 @@ class MockSheet {
     return this;
   }
   insertColumnsAfter(after, n) { this._maxCols += n; return this; }
-  deleteRows(start, n) { this._rows.splice(start - 1, n); this._maxRows -= n; return this; }
+  /** Như Sheets thật (d4.62): không xóa được hết mọi dòng dưới các dòng cố định */
+  deleteRows(start, n) {
+    if (n < 1 || start < 1 || start + n - 1 > this._maxRows) throw new Error('Those rows are out of bounds.');
+    if (this._maxRows - n <= (this._frozen || 0)) throw new Error('Sorry, it is not possible to delete all non-frozen rows.');
+    this._rows.splice(start - 1, n); this._maxRows -= n; return this;
+  }
   deleteRow(r) { return this.deleteRows(r, 1); }
-  setFrozenRows() { return this; }
+  setFrozenRows(n) { this._frozen = n; return this; }
   _fmtAt(r, c) {
     const segs = this._fmt[c] || [];
     for (let k = segs.length - 1; k >= 0; k--) if (r >= segs[k][0] && r <= segs[k][1]) return segs[k][2];
@@ -266,7 +271,7 @@ class MockSpreadsheet {
     c._sheets = this._sheets.map((sh) => {
       const n = new MockSheet(c, sh._name);
       n._rows = sh._rows.map((r) => (r ? r.slice() : r));
-      n._maxRows = sh._maxRows; n._maxCols = sh._maxCols;
+      n._maxRows = sh._maxRows; n._maxCols = sh._maxCols; n._frozen = sh._frozen;
       n._fmt = JSON.parse(JSON.stringify(sh._fmt));
       return n;
     });

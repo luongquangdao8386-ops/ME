@@ -181,7 +181,8 @@ function parseSettingInput_(def, v) {
   }
   var s = trimStr_(v);
   if (key === 'app_base_url' && s && !/^https:\/\/[^\s]+\/$/.test(s)) throw bad();
-  if (key === 'min_client_version' && !/^\d+\.\d+\.\d+$/.test(s)) throw bad();
+  // Cao hơn bản máy chủ thì không máy nào vào được nữa, kể cả Quản trị để sửa lại
+  if (key === 'min_client_version' && (!appVersionParts_(s) || cmpAppVersion_(s, SERVER_VERSION) > 0)) throw bad();
   if (key === 'default_currency' && !/^[A-Z]{3}$/.test(s)) throw bad();
   if (key === 'shift_starts') { var sh = parseShiftStarts_(s); if (!sh) throw bad(); return sh.map(function (x) { return x.hhmm; }).join(','); }
   if (s.length > 500) throw bad();

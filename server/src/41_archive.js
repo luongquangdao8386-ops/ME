@@ -117,8 +117,8 @@ function arcSheet_(ss, name, head) {
   return s;
 }
 
-/** Ghi thêm dòng vào cuối sheet (mở rộng hàng/cột khi cần) */
-function arcWrite_(s, rows) {
+/** Ghi thêm dòng vào cuối sheet (mở rộng hàng/cột khi cần). asText: ô Văn bản — chữ bắt đầu bằng "=" không thành công thức, "00123" không mất số 0 */
+function arcWrite_(s, rows, asText) {
   if (!rows.length) return;
   var w = 0;
   rows.forEach(function (r) { if (r.length > w) w = r.length; });
@@ -128,7 +128,9 @@ function arcWrite_(s, rows) {
   if (needR > 0) s.insertRowsAfter(s.getMaxRows(), needR);
   var needC = w - s.getMaxColumns();
   if (needC > 0) s.insertColumnsAfter(s.getMaxColumns(), needC);
-  s.getRange(start, 1, rows.length, w).setValues(rows);
+  var rg = s.getRange(start, 1, rows.length, w);
+  if (asText) rg.setNumberFormat('@');
+  rg.setValues(rows);
 }
 
 /** Xóa các dòng (chỉ số trong t.rows, tức hàng sheet = i + 2) theo khối liền nhau từ dưới lên; xóa hết thì xóa nội dung (Sheets cấm xóa mọi hàng) */
@@ -164,7 +166,7 @@ function arcMoveTable_(run, phase, ss) {
     var have = {};
     if (target.getLastRow() > 1) target.getRange(2, 1, target.getLastRow() - 1, 1).getValues().forEach(function (r) { have[arcStr_(r[0])] = true; });
     var rows = part.filter(function (i) { return !have[arcStr_(t.rows[i][0])]; }).map(function (i) { return t.rows[i].map(function (v) { return v instanceof Date ? isoVN_(v) : v; }); });
-    arcWrite_(target, rows);
+    arcWrite_(target, rows, true);
     SpreadsheetApp.flush();
     arcDelete_(t, part);
     resetBumpTable_(name);
@@ -177,10 +179,16 @@ function arcMoveTable_(run, phase, ss) {
 function arcAdvance_(budgetMs) {
   var run = arcRun_();
   if (!run || run.phase === 'DONE' || run.phase === 'FAILED') return run;
-  var now = Date.now();
-  var lease = Number(prop_(ARCHIVE_LEASE_PROP_) || 0);
-  if (lease > now) return run; // đang chạy ở lượt khác
-  setProp_(ARCHIVE_LEASE_PROP_, String(now + ARCHIVE_LEASE_MS_));
+  // Giữ chỗ dưới khóa, đọc thẳng thuộc tính (prop_ nhớ giá trị từ đầu request): hai lượt gọi cùng lúc chỉ một lượt chạy
+  var mine = withWriteLock_(function () {
+    var now = Date.now();
+    if (Number(PropertiesService.getScriptProperties().getProperty(ARCHIVE_LEASE_PROP_) || 0) > now) return false;
+    setProp_(ARCHIVE_LEASE_PROP_, String(now + ARCHIVE_LEASE_MS_));
+    return true;
+  });
+  if (!mine) return run; // đang chạy ở lượt khác
+  run = arcRun_(); // lượt kia có thể vừa đi thêm một bước
+  if (!run || run.phase === 'DONE' || run.phase === 'FAILED') { delProp_(ARCHIVE_LEASE_PROP_); return run; }
   var t0 = Date.now();
   // Lượt dở từ bản cũ (≤ d4.45) đang ở bước điện nước đã bỏ (SUMMARY, READINGS, PHOTOS): đi tiếp từ bước nhật ký
   if (ARCHIVE_PHASES_.indexOf(run.phase) < 0) run.phase = 'AUDIT';

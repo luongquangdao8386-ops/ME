@@ -153,7 +153,7 @@ function migrateSchema() {
 }
 
 function clearSysCaches_() {
-  cache_().removeAll(['sys:props', 'sys:state', 'cfg:settings']);
+  cache_().removeAll(['sys:props', 'sys:state', 'cfg:settings', 'glossary:approved']);
 }
 
 /** Sinh PIN_PEPPER_V1, TOKEN_SECRET_V1 nếu chưa có; không ghi đè */
@@ -231,10 +231,12 @@ function adminResetOwnerPin() {
 
 var TRIGGER_FUNCS_ = ['sendExpiryDigest', 'runBackgroundJobs', 'backupData'];
 
-/** Xóa trigger trùng tên rồi tạo lại đúng 3 trigger định kỳ */
+/** Xóa trigger định kỳ trùng tên rồi tạo lại đúng 3 trigger định kỳ */
 function installTriggers() {
+  // Sao lưu ngay / chạy lại sau 15 phút đang chờ: giữ lại (đổi giờ gửi mail không được làm mất lượt sao lưu vừa bấm)
+  var once = oneShotIds_();
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (TRIGGER_FUNCS_.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
+    if (TRIGGER_FUNCS_.indexOf(t.getHandlerFunction()) >= 0 && once.indexOf(t.getUniqueId()) < 0) ScriptApp.deleteTrigger(t);
   });
   ScriptApp.newTrigger('sendExpiryDigest').timeBased().everyDays(1).atHour(Number(setting_('email_hour'))).inTimezone(TZ).create();
   ScriptApp.newTrigger('runBackgroundJobs').timeBased().everyHours(3).create();

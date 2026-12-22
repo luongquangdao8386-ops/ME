@@ -130,6 +130,8 @@ function runBackgroundJobs() {
     if (releasedDot_() >= 3) withWriteLock_(function () { nRpt = seedReportDefinitions_(); });
     if (nRpt) log_('runBackgroundJobs: thêm ' + nRpt + ' mẫu báo cáo.');
   } catch (e) { console.warn('seedReportDefinitions_ ' + (e && e.message)); }
+  // Khôi phục có nhiều tệp: làm tiếp phần tệp còn lại
+  try { dbReset_(); restoreFiles_(90000); } catch (e) { console.warn('restoreFiles_ ' + (e && e.message)); }
   if (!mtEnabled_()) { recordTriggerRun_('runBackgroundJobs', t0); return; }
   var done = 0;
   Object.keys(MT_SHEETS_).forEach(function (sheet) {

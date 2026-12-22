@@ -46,7 +46,13 @@ function listBackups_() {
 
 /** Trigger chạy một lần của backupData (Sao lưu ngay, chạy lại sau INCONSISTENT) */
 function oneShotIds_() {
-  try { return JSON.parse(prop_('BACKUP_ONESHOT_IDS') || '[]'); } catch (e) { return []; }
+  var ids = [];
+  try { ids = JSON.parse(prop_('BACKUP_ONESHOT_IDS') || '[]'); } catch (e) { ids = []; }
+  if (!ids.length) return [];
+  // Trigger bị xóa ngoài app (xóa tay, cài lại trigger ở bản cũ): không còn chờ gì nữa, không thì "Đang chờ" mãi và không sao lưu ngay được
+  var live = {};
+  ScriptApp.getProjectTriggers().forEach(function (t) { live[t.getUniqueId()] = true; });
+  return ids.filter(function (id) { return live[id]; });
 }
 function scheduleBackupOnce_(afterMs) {
   var t = ScriptApp.newTrigger('backupData').timeBased().after(afterMs).create();
@@ -57,7 +63,7 @@ function scheduleBackupOnce_(afterMs) {
 }
 function clearOneShotTriggers_() {
   var ids = oneShotIds_();
-  if (!ids.length) return;
+  if (!ids.length) { if ((prop_('BACKUP_ONESHOT_IDS') || '[]') !== '[]') setProp_('BACKUP_ONESHOT_IDS', '[]'); return; }
   ScriptApp.getProjectTriggers().forEach(function (t) {
     if (t.getHandlerFunction() === 'backupData' && ids.indexOf(t.getUniqueId()) >= 0) ScriptApp.deleteTrigger(t);
   });
@@ -81,8 +87,12 @@ function backupDataRun_() {
   dbReset_();
   var started = now_();
   var stamp = backupStamp_(started);
-  var root = backupRoot_();
-  var folder = root.createFolder(stamp);
+  var folder;
+  try { folder = backupRoot_().createFolder(stamp); } catch (e0) {
+    // Drive không tạo được thư mục: vẫn ghi lần sao lưu hỏng để app và healthCheck báo, không im lặng như chưa từng chạy
+    backupMark_(isoVN_(started), '', 'FAILED');
+    throw e0;
+  }
   // Mọi bước sau khi có thư mục đều trong try: lỗi gì cũng ghi được manifest FAILED kèm lý do
   var manifest = {
     app_id: APP_ID, created_at: isoVN_(started), folder: stamp, server_version: SERVER_VERSION, retry: isRetry,
@@ -119,21 +129,31 @@ function backupDataRun_() {
     manifest.error = String(e && e.message || e).slice(0, 200);
   }
   manifest.finished_at = isoVN_(now_());
-  folder.createFile(Utilities.newBlob(JSON.stringify(manifest, null, 2), 'application/json', 'manifest.json'));
-  withWriteLock_(function () {
-    var st = readState_();
-    stateWrite_(st, {
-      last_backup_at: ['DATETIME', manifest.created_at], last_backup_ref: ['STRING', stamp], last_backup_status: ['ENUM', manifest.status]
-    }, SYSTEM_USER);
-  });
-  cache_().remove('sys:state');
+  try {
+    folder.createFile(Utilities.newBlob(JSON.stringify(manifest, null, 2), 'application/json', 'manifest.json'));
+  } catch (e1) {
+    // Không có manifest thì bản này không dùng để khôi phục được: không được báo Đã kiểm chứng (Xóa sạch, Lưu trữ năm dựa vào đây)
+    manifest.status = 'FAILED';
+    manifest.consistent = false;
+    manifest.error = ('manifest: ' + String(e1 && e1.message || e1)).slice(0, 200);
+  }
+  backupMark_(manifest.created_at, stamp, manifest.status);
   if (manifest.status === 'INCONSISTENT' && !isRetry) {
     setProp_('BACKUP_RETRY_PENDING', 'true');
     scheduleBackupOnce_(15 * 60000);
   }
-  var trashed = pruneBackups_();
+  var trashed = 0;
+  try { trashed = pruneBackups_(); } catch (e2) { console.warn('pruneBackups_ ' + (e2 && e2.message)); } // dọn bản cũ lỗi: lần sau dọn tiếp
   log_('backupData: ' + stamp + ' → ' + manifest.status + (trashed ? '; đã chuyển ' + trashed + ' bản cũ vào thùng rác' : '') + '.');
   return manifest;
+}
+
+/** Ghi kết quả lần sao lưu gần nhất */
+function backupMark_(at, ref, status) {
+  withWriteLock_(function () {
+    stateWrite_(readState_(), { last_backup_at: ['DATETIME', at], last_backup_ref: ['STRING', ref], last_backup_status: ['ENUM', status] }, SYSTEM_USER);
+  });
+  cache_().remove('sys:state');
 }
 
 /** Giữ backup_keep_count bản VERIFIED mới nhất; thư mục cũ hơn bản giữ cuối cùng vào thùng rác (chỉ trong Backups) */
@@ -143,11 +163,16 @@ function pruneBackups_() {
   var verified = list.filter(function (b) { return b.manifest && b.manifest.status === 'VERIFIED'; });
   if (verified.length <= keep) return 0;
   var cut = verified[keep - 1].name;
+  // Khôi phục mà dùng thẳng tệp trong thư mục sao lưu (quên chuyển ra ngoài): tệp đó là dữ liệu đang chạy, không dọn
+  var live = {};
+  ['BUSINESS_SPREADSHEET_ID', 'SECURITY_SPREADSHEET_ID', 'PREVIOUS_BUSINESS_SPREADSHEET_ID', 'RESTORE_SOURCE_ID'].forEach(function (k) { if (prop_(k)) live[prop_(k)] = true; });
   var n = 0;
   list.forEach(function (b) {
     if (b.name >= cut) return;
-    var it = b.folder.getFiles();
-    while (it.hasNext()) it.next().setTrashed(true);
+    var files = [], it = b.folder.getFiles();
+    while (it.hasNext()) files.push(it.next());
+    if (files.some(function (f) { return live[f.getId()]; })) return;
+    files.forEach(function (f) { f.setTrashed(true); });
     b.folder.setTrashed(true);
     n++;
   });
@@ -206,6 +231,33 @@ function backupRun_(ctx) {
 }
 
 /* ---------------- Khôi phục thủ công (6.5.4 bước 6) ---------------- */
+
+/**
+ * Tệp của dữ liệu vừa khôi phục. Bản sao lưu không chứa ảnh/tài liệu, mà Xóa sạch đã đưa tệp về riêng tư (link hết hiệu lực) hoặc vào thùng
+ * rác: trả về đúng như hồ sơ ghi — ra khỏi thùng rác, ảnh LINK_SHARED xem bằng link lại được. Nhiều tệp thì làm dần: chỗ đang làm ở
+ * RESTORE_FILES_AT, runBackgroundJobs làm tiếp. Trả {left: số hồ sơ còn lại, bad: số tệp không mở được}; không có việc thì null.
+ */
+function restoreFiles_(budgetMs) {
+  var at = prop_('RESTORE_FILES_AT');
+  if (at === null || at === '') return null;
+  var t0 = Date.now(), docs = readRows_('Documents'), i = Number(at) || 0, bad = 0;
+  for (; i < docs.length && Date.now() - t0 < budgetMs; i++) {
+    var d = docs[i];
+    if (!d.drive_file_id) continue;
+    var shared = d.access_scope === 'LINK_VIEW' && d.drive_sharing_state === 'LINK_SHARED';
+    [d.drive_file_id, d.thumb_drive_file_id].forEach(function (id, k) {
+      if (!id) return;
+      try {
+        var f = DriveApp.getFileById(String(id));
+        if (!d.owned_by_app) return;
+        if (f.isTrashed()) f.setTrashed(false);
+        if (shared && f.getSharingAccess() === DriveApp.Access.PRIVATE) f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      } catch (e) { if (!k && d.active) bad++; }
+    });
+  }
+  if (i >= docs.length) delProp_('RESTORE_FILES_AT'); else setProp_('RESTORE_FILES_AT', String(i));
+  return { left: docs.length - i, bad: bad };
+}
 
 /** Thao tác dở (PREPARED) của bản khôi phục: áp lại theo intent; không có intent thì đánh dấu cần xử lý */
 function recoverOperations_() {
@@ -274,7 +326,9 @@ function adminFinalizeManualRestore() {
   var backups = listBackups_();
   // Chạy lại sau khi đã đổi file: dùng đúng bản đã ghi ở lần trước
   if (switched && srcState.restored_from_ref) match = backups.filter(function (b) { return b.name === srcState.restored_from_ref && b.manifest; })[0] || null;
-  backups.forEach(function (b) {
+  var srcRev = Number(srcState.sync_revision || 0);
+  // Nhiều bản cùng số dòng (chỉ sửa, không thêm): bản cùng số phiên bản đồng bộ mới là bản đang khôi phục
+  backups.filter(function (b) { return b.manifest && Number(b.manifest.sync_revision) === srcRev; }).concat(backups).forEach(function (b) {
     if (match || !b.manifest || b.manifest.status !== 'VERIFIED') return;
     var m = b.manifest;
     if (String(m.schema_version) !== String(srcState.schema_version || m.schema_version)) return;
@@ -310,7 +364,7 @@ function adminFinalizeManualRestore() {
     // 6. NotificationLogs: chép từ bản đang chạy; QUEUED → SKIPPED, SENDING → UNKNOWN
     var dst = sh_('NotificationLogs');
     var hdr = prevLogs[0].map(String);
-    if (dst.getLastRow() > 1) dst.deleteRows(2, dst.getLastRow() - 1);
+    if (dst.getLastRow() > 1) deleteRowBlock_('NotificationLogs', 2, dst.getLastRow() - 1);
     var rows = prevLogs.slice(1).filter(function (r) { return r.some(function (v) { return v !== ''; }); }).map(function (r) {
       var o = {};
       hdr.forEach(function (h, i) { o[h] = r[i] instanceof Date ? isoVN_(r[i]) : r[i]; });
@@ -343,7 +397,16 @@ function adminFinalizeManualRestore() {
     su.restored_from_ref = ['STRING', match.name];
     su.restored_backup_at = ['DATETIME', match.manifest.created_at || ''];
     su.restored_by = ['STRING', actor];
+    // Lượt lưu trữ theo năm / đợt Xóa sạch đang chạy lúc chụp bản sao lưu: của dữ liệu cũ, không được chạy tiếp trên dữ liệu vừa khôi phục
+    // (d4.62: bản tự làm trước Xóa sạch ghi "đợt xóa đang chạy" → khôi phục xong mở trang tiến độ là xóa sạch lần nữa)
+    var ar = arcRun_();
+    if (ar && ar.phase !== 'DONE') su.archive_run = ['STRING', ''];
     stateWrite_(st, su, actor);
+    readRows_('ResetRuns').forEach(function (r) {
+      if (!RESET_ACTIVE_[r.status] && r.status !== 'FAILED_NEEDS_RECOVERY' && r.status !== 'PREVIEWED') return;
+      writeCells_('ResetRuns', r.__row, { status: 'CANCELLED', phase: 'CANCELLED', confirmation_nonce_hash: '', error_code: 'CANCELLED_BY_RESTORE', updated_at: isoVN_(now_()) });
+    });
+    releaseResetLease_();
     // 8. Lô nhập dở → FAILED; thao tác PREPARED → áp lại
     readRows_('ImportBatches').forEach(function (b) {
       if (b.status !== 'COMMITTED' && b.status !== 'FAILED') writeCells_('ImportBatches', b.__row, { status: 'FAILED', updated_at: isoVN_(now_()) });
@@ -364,19 +427,19 @@ function adminFinalizeManualRestore() {
     var et = ENTITY_TYPES[q.entity_type];
     if (et && !findRowNums_(et.sheet, et.key, q.entity_id).length) qrBad++;
   });
-  var docBad = 0;
-  readRows_('Documents').forEach(function (d) {
-    if (!d.active || !d.drive_file_id) return;
-    try { DriveApp.getFileById(d.drive_file_id); } catch (e) { docBad++; }
-  });
+  removeResetTrigger_();
+  setProp_('RESTORE_FILES_AT', '0');
   withWriteLock_(function () {
     writeAudit_({ user_id: 'ADMIN_RESTORE', action: 'system.manualRestore', entity_type: 'SYSTEM', entity_id: match.name,
-      before_json: { business_spreadsheet: prevId }, after_json: { business_spreadsheet: srcId, backup: match.name, qr_missing: qrBad, documents_missing: docBad },
+      before_json: { business_spreadsheet: prevId }, after_json: { business_spreadsheet: srcId, backup: match.name, qr_missing: qrBad },
       operation_id: '', auth_basis: 'SYSTEM' });
   });
   delProp_('RESTORE_SOURCE_ID');
   cache_().remove('sys:state');
   clearSysCaches_();
-  log_('Khôi phục xong từ bản ' + match.name + '. QR trỏ hồ sơ không còn: ' + qrBad + '; tài liệu không mở được: ' + docBad +
+  // Tệp ảnh, tài liệu: sau cùng, có giới hạn giờ — nhiều tệp cũng không làm hỏng lượt khôi phục (dữ liệu đã xong ở trên)
+  var rf = restoreFiles_(150000) || { left: 0, bad: 0 };
+  log_('Khôi phục xong từ bản ' + match.name + '. QR trỏ hồ sơ không còn: ' + qrBad + '; tài liệu không mở được: ' + rf.bad +
+    (rf.left ? '; còn ' + rf.left + ' tài liệu chưa kiểm, máy chủ tự làm tiếp mỗi 3 giờ (muốn xong ngay: tắt bảo trì rồi chạy runBackgroundJobs)' : '') +
     '. Kiểm tra theo bước 7 rồi chạy adminMaintenanceOff. Bảo trì vẫn đang BẬT.');
 }
