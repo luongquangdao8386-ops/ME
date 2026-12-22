@@ -4,6 +4,10 @@ let onRoute = null;
 let depth = 0;
 let lastHash = null, lastAt = 0;
 let navKind = 'push';
+let onLeave = null;
+
+/** Gọi khi sắp sang màn khác (đổi địa chỉ); trả true thì thôi không vẽ (trang sắp tải lại) */
+export function setLeaveHook(fn) { onLeave = fn; }
 
 /** Gọi màn hiện tại; popstate và hashchange cùng bắn khi lùi lịch sử → chỉ vẽ một lần */
 function fire(force, kind = 'push') {
@@ -11,6 +15,7 @@ function fire(force, kind = 'push') {
   const h = location.hash || '#/';
   const t = Date.now();
   if (!force && h === lastHash && t - lastAt < 300) return;
+  if (h !== lastHash && onLeave && onLeave()) return;
   lastHash = h; lastAt = t;
   navKind = kind;
   onRoute();

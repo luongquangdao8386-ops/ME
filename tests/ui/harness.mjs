@@ -11,8 +11,11 @@ const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAA
 export const EXEC = 'https://script.google.com/macros/s/TESTONLY_fake_deployment_id_000/exec';
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
 
-/** config(site, src): nội dung config.js cho trang site ('ME' | 'ME-thu'); mặc định mọi link /exec → EXEC giả */
-export function startStatic({ config = null } = {}) {
+/**
+ * config(site, src): nội dung config.js cho trang site ('ME' | 'ME-thu'); mặc định mọi link /exec → EXEC giả.
+ * transform(tệp, src) → nội dung: giả lập trang đang phát hành bản khác (chỉ config.js, sw.js)
+ */
+export function startStatic({ config = null, transform = null } = {}) {
   return new Promise((resolve) => {
     const srv = http.createServer((req, res) => {
       const u = new URL(req.url, 'http://x');
@@ -27,9 +30,11 @@ export function startStatic({ config = null } = {}) {
       // config.js trỏ tới /exec thật: trong test thay bằng link giả để mọi request đi vào máy chủ giả lập
       if (p === 'config.js') {
         const src = fs.readFileSync(f, 'utf8');
-        res.end(config ? config(site[1], src) : src.replace(/https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec/g, EXEC));
+        const out = config ? config(site[1], src) : src.replace(/https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec/g, EXEC);
+        res.end(transform ? transform(p, out) : out);
         return;
       }
+      if (p === 'sw.js' && transform) { res.end(transform(p, fs.readFileSync(f, 'utf8'))); return; }
       fs.createReadStream(f).pipe(res);
     });
     srv.listen(0, '127.0.0.1', () => resolve({ srv, base: `http://127.0.0.1:${srv.address().port}/ME/` }));
@@ -42,13 +47,13 @@ export function startStatic({ config = null } = {}) {
  * 'EXEC_THEN_AS_GET': máy chủ đã chạy doPost nhưng phản hồi mất ở chặng chuyển hướng;
  * n là số thứ tự request của action đó (bắt đầu từ 1).
  */
-export async function openApp({ env = freshServer(), viewport = { width: 390, height: 844 }, mobile = true, delays = {}, sw = false, fault = null, launchArgs = [], permissions = [] } = {}) {
-  const { srv, base } = await startStatic();
+export async function openApp({ env = freshServer(), viewport = { width: 390, height: 844 }, mobile = true, delays = {}, sw = false, fault = null, launchArgs = [], permissions = [], transform = null } = {}) {
+  const { srv, base } = await startStatic({ transform });
   const browser = await chromium.launch({ args: launchArgs });
   const context = await browser.newContext({
     viewport, deviceScaleFactor: mobile ? 3 : 1, isMobile: mobile, hasTouch: mobile,
     userAgent: mobile ? 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1' : undefined,
-    serviceWorkers: sw ? 'allow' : 'block', permissions
+    serviceWorkers: sw || transform ? 'allow' : 'block', permissions
   });
   const calls = [];
   // Ảnh link-view (lh3) không ra mạng ngoài trong test: trả ảnh PNG 1×1

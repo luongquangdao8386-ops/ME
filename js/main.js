@@ -5,7 +5,7 @@ import { bootstrap, pullChanges, getMeta, queueItems, exportBackup, deleteQueued
 import { shareFileNow } from './media.js';
 import { renderLogin, renderChangePin, renderUnlock, renderBoot, toast, dialog, $, reloadFreshHtml, wireReloadFresh } from './ui.js';
 import { app, enterApp, syncNow } from './app.js';
-import { stopRouter } from './router.js';
+import { stopRouter, setLeaveHook } from './router.js';
 import { invalidate } from './data.js';
 import { applyBg, forgetBg } from './bg.js';
 
@@ -20,14 +20,22 @@ document.addEventListener('securitypolicyviolation', (e) => {
   window.__meCsp.push({ directive: e.violatedDirective, blocked: e.blockedURI, at: isoNowVN() });
 });
 
+/** Sắp sang màn khác hoặc vừa vào app: hết gõ dở; có bản mới đang đợi thì tải lại, trả true */
+let screenDone = () => false;
 if ('serviceWorker' in navigator) {
-  // Bản mới của app được kích hoạt → tải lại một lần để không chạy lẫn mã cũ và mới (nháp ở IndexedDB giữ nguyên)
-  const hadController = !!navigator.serviceWorker.controller;
-  let reloaded = false;
+  // Bản mới của app được kích hoạt → tải lại một lần để không chạy lẫn mã cũ và mới (nháp ở IndexedDB giữ nguyên).
+  // Lần mở đầu tiên trên máy: lượt nhận quyền đầu là của chính bản đang chạy (bỏ qua), các lượt sau là bản mới thật (d4.62: trước đây cũng
+  // bỏ qua → app mở lần đầu rồi để đó chạy lõi cũ với các màn của bản mới).
+  // Đang gõ dở (nhiều mẫu không giữ nháp: hợp đồng, tủ điện, hộp thoại…): đợi sang màn khác mới tải lại, không làm mất chữ đang gõ.
+  let hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false, typing = false, waiting = false;
+  const reloadNew = () => { if (!reloaded) { reloaded = true; location.reload(); } return true; };
+  for (const t of ['input', 'change']) document.addEventListener(t, () => { typing = true; }, true);
+  screenDone = () => { typing = false; return waiting ? reloadNew() : false; };
+  setLeaveHook(screenDone);
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || reloaded) return;
-    reloaded = true;
-    location.reload();
+    if (!hadController) { hadController = true; return; }
+    if (typing) waiting = true; else reloadNew();
   });
   navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => { /* tab riêng tư có thể chặn */ });
 }
@@ -95,6 +103,7 @@ function switchedUser() {
 }
 
 async function goApp(offline = false, maintenance = false) {
+  if (screenDone()) return;
   appUser = session.user ? session.user.user_id : null;
   const target = takeTarget();
   if (target) history.replaceState(null, '', target);
@@ -216,9 +225,21 @@ app.onChangePin = () => {
   });
 };
 
+/**
+ * Máy chủ báo bản đang chạy cũ hơn Phiên bản app tối thiểu (Trạng thái hệ thống): hỏi ngay trang có bản mới không — có thì Service Worker mới
+ * lên thay và trang tự tải lại (controllerchange ở trên), nháp và việc chờ gửi ở IndexedDB giữ nguyên. App mở suốt ngày nên không tự hỏi.
+ */
+let askedNewAt = 0;
+async function askNewVersion() {
+  if (!('serviceWorker' in navigator) || (askedNewAt && Date.now() - askedNewAt < 60000)) return;
+  askedNewAt = Date.now();
+  try { const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update(); } catch (e) { /* lần sau hỏi lại */ }
+}
+
 // Lỗi phiên từ bất kỳ request nào khi đang ở trong app
 let handlingAuth = false;
 import('./core.js').then(({ onApiEvent }) => onApiEvent(async (r) => {
+  if (r.code === 'CLIENT_UPDATE_REQUIRED') askNewVersion();
   if (!app.shell || handlingAuth) return;
   if (['AUTH_REQUIRED', 'SESSION_EXPIRED', 'DATASET_RESET', 'MUST_CHANGE_PIN'].includes(r.code) && r.request && r.request.action !== 'auth.login') {
     handlingAuth = true;
