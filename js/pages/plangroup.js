@@ -449,7 +449,7 @@ async function editFormHtml(first, cls) {
       ${bilingualInputs('title', first, { labelKey: 'mt.title', suggest: 'maintenance' })}
       ${first.interval_type === 'DATES' ? planDatesField(first) : numberInput('interval_value', 'mt.interval_value', first.interval_value, { integer: true, required: true, hint: esc(typeLabel) })}
       ${selectInput('checklist_template_id', 'mt.checklist', list.map((c) => [c.template_id, `${esc(nameText(c.head, 'template_name'))} · ${esc(biText('mt.revision'))} ${c.revision}`]), first.checklist_template_id)}
-      ${selectInput('assignee_user_id', 'mt.default_assignee', users.map((u) => [u.user_id, esc(`${u.employee_code} · ${u.display_name}`)]), first.assignee_user_id)}
+      ${selectInput('assignee_user_id', 'mt.default_assignee', users.map((u) => [u.user_id, esc(`${u.employee_code} · ${u.display_name}`)]), first.assignee_user_id, { keep: first.assignee_name || '' })}
       ${selectInput('priority', 'wk.col.priority', PRIORITIES.map((x) => [x, bi('priority.' + x)]), first.priority || 'NORMAL', { empty: null })}
       ${numberInput('estimated_minutes', 'mt.estimated', first.estimated_minutes, { integer: true, hint: 'min' })}
       ${bilingualInputs('safety_note', first, { labelKey: 'mt.safety', required: false, area: true, maxlength: 500, suggest: 'maintenance' })}

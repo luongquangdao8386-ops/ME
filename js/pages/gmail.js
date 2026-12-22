@@ -109,7 +109,7 @@ async function recipientDialog(x, users) {
     <h2>${bi(x ? 'btn.edit' : 'gmail.add_recipient')}</h2>
     ${textInput('email', 'gmail.email', rec.email || '', { required: true, maxlength: 120, inputmode: 'email' })}
     ${selectInput('entity_scope', 'gmail.scope', SCOPES.map((s) => [s, bi('gmail.scope.' + s)]), rec.entity_scope || 'ALL', { empty: '' })}
-    ${selectInput('user_id', 'gmail.user', users.map((u) => [u.user_id, `${esc(u.employee_code)} · ${esc(u.display_name)}`]), rec.user_id || '', { hint: bi('gmail.user_hint') })}
+    ${selectInput('user_id', 'gmail.user', users.map((u) => [u.user_id, `${esc(u.employee_code)} · ${esc(u.display_name)}`]), rec.user_id || '', { keep: '', hint: bi('gmail.user_hint') })}
     ${check('confirm', 'gmail.confirm', !!rec.confirmed_at, bi('gmail.confirm_hint'))}
     ${check('active', 'gmail.active', rec.active !== false)}
     <p class="form-err err"></p>

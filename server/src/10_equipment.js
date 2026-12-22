@@ -377,6 +377,9 @@ function equipmentSpecEdit_(ctx) {
   var lookups = readRows_('LookupValues');
   var key = trimStr_(p.spec_key);
   var lab = /^[a-z][a-z0-9_]{0,40}$/.test(key) ? specLabel_(key, lookups) : null;
+  // Dòng đang có dùng khóa / đơn vị nay đã ngừng trong danh mục: sửa giá trị vẫn được, giữ nhãn cũ (d4.57)
+  var sameKey = !!cur0 && cur0.spec_key === key;
+  if (!lab && sameKey) lab = { vi: cur0.label_vi, zh: cur0.label_zh, sort: 500 };
   if (!lab) errs.push(fieldError_('spec_key', 'INVALID_VALUE'));
   if (!cur0 && !isUuidV4_(p.equipment_id)) errs.push(fieldError_('equipment_id', 'ID_INVALID'));
   if (cur0 && p.equipment_id && p.equipment_id !== cur0.equipment_id) errs.push(fieldError_('equipment_id', 'INVALID_VALUE'));
@@ -387,8 +390,9 @@ function equipmentSpecEdit_(ctx) {
   if (num === null && !text) errs.push(fieldError_('value_num', 'REQUIRED'));
   var unit = normUnit_(p.unit);
   if (lab && !unit && SPEC_STD_[key]) unit = SPEC_STD_[key][0];
-  if (lab && unit && allowedUnits_(key, lookups).indexOf(unit) < 0) errs.push(fieldError_('unit', 'UNIT_NOT_ALLOWED'));
-  var sort = p.sort_order === undefined || p.sort_order === '' || p.sort_order === null ? (lab ? lab.sort : 500) : Number(p.sort_order);
+  if (lab && unit && allowedUnits_(key, lookups).indexOf(unit) < 0 && !(sameKey && unit === cur0.unit)) errs.push(fieldError_('unit', 'UNIT_NOT_ALLOWED'));
+  var sort = p.sort_order === undefined || p.sort_order === '' || p.sort_order === null ?
+    (sameKey && cur0.sort_order !== '' && cur0.sort_order !== null && cur0.sort_order !== undefined ? Number(cur0.sort_order) : (lab ? lab.sort : 500)) : Number(p.sort_order);
   if (!(sort >= 0 && sort <= 100000)) errs.push(fieldError_('sort_order', 'INVALID_VALUE'));
   if (!cur0 && Number(ctx.req.expected_version || 0) !== 0) errs.push(fieldError_('expected_version', 'INVALID_VALUE'));
   if (errs.length) throw validationError_(errs);

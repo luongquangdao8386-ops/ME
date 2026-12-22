@@ -572,6 +572,7 @@
   "field.reason": ["Lý do", "原因"],
   "field.reason_required": ["Bắt buộc nhập lý do", "必须填写原因"],
   "field.choose": ["— Chọn —", "— 请选择 —"],
+  "field.current_value": ["(đang chọn)", "（当前值）"],
   "field.none": ["— Không —", "— 无 —"],
   "field.search_placeholder": ["Tìm mã, tên, model, serial", "搜索编号、名称、型号、序列号"],
   "field.include_retired": ["Gồm thiết bị ngừng sử dụng", "含停用设备"],

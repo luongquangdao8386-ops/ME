@@ -7,7 +7,7 @@ import { isWide, comingSoon, RELEASED_DOT } from '../shell.js';
 import { recs, byId, mapOf, can, invalidate, today } from '../data.js';
 import { navigate, back } from '../router.js';
 import { app, afterCommit } from '../app.js';
-import { sameAsRecord,
+import { pickable, saveEditDraft, sameAsRecord,
   textInput, selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline,
   loadFormDraft, saveFormDraft, clearFormDraft, clearOpenFormDraft, busy, unconfirmedAmbiguous, fieldWrap, parseNumberInput, retranslateButton, wireRetranslate
 } from '../form.js';
@@ -27,7 +27,8 @@ export const SPEC_STD = {
   speed: ['rpm', ['rpm'], 'num'], dimensions: ['mm', ['mm', 'm'], 'text'], weight: ['kg', ['kg', 't'], 'num'],
   throughput: ['kg/h', ['kg/h', 't/h', 'm³/h'], 'num'], rated_capacity_kva: ['kVA', ['kVA'], 'num']
 };
-const UNITS = ['kWh', 'm³', 'kW', 'kVA', 'W', 'HP', 'V', 'kV', 'A', 'Hz', 'bar', 'MPa', 'kPa', 'm³/h', 'L/min', 'L/s', 'rpm', 'kg/h', 't/h', 'mm²', 'mm', 'm', 'kg', 't', '°C', 'h', 'min', '%', 'MΩ', 'kΩ', 'Ω'];
+/** Khớp UNITS_ của máy chủ */
+const UNITS = ['kWh', 'm³', 'kW', 'kVA', 'W', 'HP', 'V', 'kV', 'A', 'Hz', 'bar', 'MPa', 'kPa', 'm³/h', 'L/min', 'L/s', 'rpm', 'kg/h', 't/h', 'mm²', 'mm', 'm', 'kg', 't', '°C', 'h', 'min', '%', 'cái', 'bộ', 'm²', 'L', 'cuộn', 'hộp', 'MΩ', 'kΩ', 'Ω'];
 
 /** Giá trị + đơn vị (U+00A0 giữa số và đơn vị, 5.4.4) */
 export function fmtQty(v, unit) {
@@ -43,7 +44,7 @@ export function fmtSpecText(t, unit) {
   return unit ? `${v}\u00A0${esc(unit)}` : v;
 }
 
-const lookupOpts = async (group) => (await recs('LOOKUP')).filter((l) => l.group_key === group && l.active !== false)
+const lookupOpts = async (group, cur = '') => pickable((await recs('LOOKUP')).filter((l) => l.group_key === group), 'value_id', cur)
   .map((l) => [l.value_id, esc(nameText(l))]);
 
 async function locLabel(id) {
@@ -64,11 +65,24 @@ async function listRows() {
   let rows = (await recs('EQUIPMENT')).slice();
   if (filt.retired && navigator.onLine) {
     if (!retiredCache) {
-      const r = await api('equipment.view', { include_archived: true, page_size: 200 }, { retry: true });
-      retiredCache = r.ok ? r.data.items.filter((x) => x.archived_at) : [];
+      // Đọc hết các trang: máy ngừng sử dụng có thể nằm sau 200 máy đầu (d4.57)
+      const got = [];
+      let token = '', bad = false;
+      do {
+        const r = await api('equipment.view', { include_archived: true, page_size: 200, page_token: token }, { retry: true });
+        if (!r.ok) { bad = true; break; }
+        got.push(...r.data.items.filter((x) => x.archived_at));
+        token = r.data.next_page_token || '';
+      } while (token);
+      if (bad) return withFilters(rows.concat(got.filter((x) => !rows.some((y) => y.equipment_id === x.equipment_id))));
+      retiredCache = got;
     }
     rows = rows.concat(retiredCache.filter((x) => !rows.some((y) => y.equipment_id === x.equipment_id)));
   }
+  return withFilters(rows);
+}
+
+function withFilters(rows) {
   const q = filt.q.toLowerCase();
   return rows.filter((e) => (!filt.status || e.status === filt.status) && (!filt.location || e.location_id === filt.location) &&
       (!filt.category || e.category_id === filt.category) &&
@@ -182,7 +196,7 @@ export async function renderEquipment(view, ctx) {
   await renderPane($('#eq-pane', view), params.id, query.get('tab') || 'specs', ctx);
 }
 
-async function findEquipment(id) {
+export async function findEquipment(id) {
   let eq = await byId('EQUIPMENT', id);
   if (!eq && navigator.onLine) {
     // Hồ sơ đã lưu trữ (không có trong dữ liệu tải về) — đọc trực tiếp khi có mạng
@@ -313,9 +327,10 @@ function wireSpecs(tb, eq, repaint) {
 
 /** Hộp thoại thêm/sửa một dòng thông số; trả true khi đã lưu */
 async function specDialog(eq, spec) {
-  const custom = (await recs('LOOKUP')).filter((l) => l.group_key === 'SPEC_KEY' && l.active !== false);
+  const custom = (await recs('LOOKUP')).filter((l) => l.group_key === 'SPEC_KEY' && (l.active !== false || (spec && spec.spec_key === l.code)));
   const unitLookups = (await recs('LOOKUP')).filter((l) => l.group_key === 'UNIT' && l.active !== false).map((l) => l.code);
   const keys = Object.keys(SPEC_STD).map((k) => [k, bi('spec.' + k)]).concat(custom.map((l) => [l.code, esc(nameText(l))]));
+  if (spec && !keys.some(([k]) => k === spec.spec_key)) keys.push([spec.spec_key, bi([spec.label_vi, spec.label_zh])]);
   const used = new Set((await recs('EQUIPMENT_SPEC')).filter((s) => s.equipment_id === eq.equipment_id && (!spec || s.spec_id !== spec.spec_id)).map((s) => s.spec_key));
   const unitsFor = (k) => (SPEC_STD[k] ? SPEC_STD[k][1] : UNITS.concat(unitLookups));
   const wrap = h(`<div class="modal" role="dialog" aria-modal="true"><div class="modal-card form-card">
@@ -331,12 +346,16 @@ async function specDialog(eq, spec) {
   const paintVal = () => {
     const k = keySel.value;
     const isText = SPEC_STD[k] && SPEC_STD[k][2] === 'text';
-    const units = unitsFor(k);
-    const curUnit = spec ? spec.unit : (SPEC_STD[k] ? SPEC_STD[k][0] : '');
+    const curUnit = spec ? spec.unit || '' : (SPEC_STD[k] ? SPEC_STD[k][0] : '');
+    // Dòng đang có: giữ đơn vị ngoài danh sách (danh mục đã ngừng) và giá trị kiểu kia (nhập từ Excel) — sửa không làm mất (d4.57)
+    const units = [...new Set(unitsFor(k).concat(curUnit || []))];
+    const has = (v) => v !== '' && v !== null && v !== undefined;
+    const withText = k === 'voltage' || (spec && has(spec.value_text));
     $('#sp-val', wrap).innerHTML = (isText
-      ? fieldWrap('value_text', 'field.spec_value', `<input class="inp" id="f-value_text" type="text" maxlength="200" value="${esc(spec ? spec.value_text : '')}" placeholder="1200×800×1500">`)
+      ? (spec && has(spec.value_num) ? numberInput('value_num', 'field.spec_value', spec.value_num) : '') +
+        fieldWrap('value_text', 'field.spec_value', `<input class="inp" id="f-value_text" type="text" maxlength="200" value="${esc(spec ? spec.value_text : '')}" placeholder="1200×800×1500">`)
       : numberInput('value_num', 'field.spec_value', spec ? spec.value_num : '') +
-        (k === 'voltage' ? fieldWrap('value_text', 'field.spec_text', `<input class="inp" id="f-value_text" type="text" maxlength="60" value="${esc(spec ? spec.value_text : '')}" placeholder="380/220">`) : '')) +
+        (withText ? fieldWrap('value_text', 'field.spec_text', `<input class="inp" id="f-value_text" type="text" maxlength="${k === 'voltage' ? 60 : 200}" value="${esc(spec ? spec.value_text : '')}"${k === 'voltage' ? ' placeholder="380/220"' : ''}>`) : '')) +
       fieldWrap('unit', 'field.unit', `<select class="inp sel" id="f-unit">${(SPEC_STD[k] ? [] : [['', '—']]).concat(units.map((u) => [u, u])).map(([v, t]) => `<option value="${esc(v)}"${v === curUnit ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select>`);
     wireForm(wrap);
   };
@@ -549,13 +568,15 @@ export async function renderEquipmentForm(view, ctx) {
   if (!(await can(isNew ? 'equipment.create' : 'equipment.edit'))) { view.innerHTML = `<div class="card">${bi('err.forbidden')}</div>`; return; }
   let rec = isNew ? { status: 'RUNNING' } : await findEquipment(params.id);
   if (!rec) { view.innerHTML = `<div class="card">${bi('err.not_found')}</div>`; return; }
+  // Đã lưu trữ: phải Dùng lại trước (nút ở trang hồ sơ) — mở form rồi mới báo lỗi lúc Lưu là mất công điền
+  if (!isNew && rec.archived_at) { navigate(`/equipment/${params.id}`, { replace: true }); return; }
   const draftKey = isNew ? 'equipment:new' : `equipment:${params.id}`;
   const draft = await loadFormDraft(draftKey);
   const mine = ctx.mine || null; // giá trị của tôi khi sửa tiếp trên bản máy chủ
   const vals = { ...rec, ...(draft || {}) };
-  const locs = (await recs('LOCATION')).filter((l) => l.active !== false).sort((a, b) => String(a.location_code).localeCompare(String(b.location_code)));
-  const vendors = (await recs('VENDOR')).filter((v) => v.active !== false);
-  const cats = await lookupOpts('EQUIPMENT_CATEGORY');
+  const locs = pickable(await recs('LOCATION'), 'location_id', vals.location_id).sort((a, b) => String(a.location_code).localeCompare(String(b.location_code)));
+  const vendors = pickable(await recs('VENDOR'), 'vendor_id', vals.vendor_id);
+  const cats = await lookupOpts('EQUIPMENT_CATEGORY', vals.category_id);
   let users = [];
   if (await can('user.pickList')) {
     const r = await api('user.pickList', {}, { retry: true });
@@ -602,8 +623,9 @@ export async function renderEquipmentForm(view, ctx) {
     EQ_FIELDS.forEach((f) => { out[f] = readField(form, f); });
     return out;
   };
-  form.addEventListener('input', () => { saveFormDraft(draftKey, collect()); });
-  form.addEventListener('change', () => { saveFormDraft(draftKey, collect()); });
+  const keepDraft = () => (isNew ? saveFormDraft(draftKey, collect()) : saveEditDraft(draftKey, collect(), rec));
+  form.addEventListener('input', keepDraft);
+  form.addEventListener('change', keepDraft);
   const dd = $('#fd-discard', form);
   if (dd) dd.addEventListener('click', async () => { await clearFormDraft(draftKey); renderEquipmentForm(view, ctx); });
   $('#fm-cancel', form).addEventListener('click', () => back(isNew ? '/equipment' : `/equipment/${params.id}`));
@@ -632,7 +654,7 @@ export async function renderEquipmentForm(view, ctx) {
         if (k === 'strict_safety' && x !== undefined) { if ((rec.strict_safety === true) !== (x === true)) payload[k] = x === true; return; }
         if (String(cur) !== String(nx)) payload[k] = nx;
       });
-      if (payload.equipment_code === rec.equipment_code) delete payload.equipment_code;
+      if (!payload.equipment_code) delete payload.equipment_code; // xóa trống = giữ mã đang có (tem đã in)
     }
     if (!isNew && sameAsRecord(payload, rec, ['equipment_id'])) { await clearFormDraft(draftKey); toast(bi('form.no_change')); navigate(`/equipment/${rec.equipment_id}`, { replace: true }); return; }
     const btn = $('#fm-save', form);

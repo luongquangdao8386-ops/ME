@@ -520,14 +520,14 @@ function maintenancePlanEdit_(ctx) {
       if (cur) assertVersion_(ctx, cur, 'MAINTENANCE_PLAN', 'MaintenancePlans');
       var e2 = [];
       var eq = findOne_('Equipment', 'equipment_id', eqId);
-      if (!eq || eq.archived_at) e2.push(fieldError_('equipment_id', 'NOT_FOUND'));
+      if (!eq || (eq.archived_at && !keepRef_(cur, 'equipment_id', eqId, p))) e2.push(fieldError_('equipment_id', 'NOT_FOUND'));
       var tplId = v('checklist_template_id');
       if (tplId) {
         var cl = latestChecklist_(tplId);
         if (!cl.revision || (!cl.active && (!cur || cur.checklist_template_id !== tplId))) e2.push(fieldError_('checklist_template_id', 'NOT_FOUND'));
       }
       var asg = v('assignee_user_id');
-      if (asg && !workerOk_(asg)) e2.push(fieldError_('assignee_user_id', 'NOT_FOUND'));
+      if (asg && !workerOk_(asg) && !(cur && cur.assignee_user_id === asg)) e2.push(fieldError_('assignee_user_id', 'NOT_FOUND'));
       var target = tgt === undefined || tgt === null || tgt === '' ? null : Number(tgt);
       if (itype === 'OPERATING_HOURS' && target === null) {
         var last = latestHours_(eqId);

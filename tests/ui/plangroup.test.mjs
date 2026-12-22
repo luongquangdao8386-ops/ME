@@ -38,7 +38,11 @@ function setup() {
   ok(c.write('lookup.edit', { value_id: ch, group_key: 'EQUIPMENT_CATEGORY', code: 'CHILLER', name_vi: 'Chiller', name_zh: '冷水机组' }));
   const eqs = [uuid(), uuid(), uuid()];
   eqs.forEach((e, i) => ok(c.write('equipment.create', { equipment_id: e, name_vi: `Máy nén khí 0${i + 1}`, category_id: ac })));
-  ok(c.write('equipment.create', { equipment_id: uuid(), name_vi: 'Máy nén khí cũ', category_id: ac, status: 'RETIRED' }));
+  // Dữ liệu cũ: máy "Ngừng sử dụng" mà chưa lưu trữ (từ d4.57 không tạo mới được trạng thái này) → ghi thẳng vào sheet
+  const old = uuid();
+  ok(c.write('equipment.create', { equipment_id: old, name_vi: 'Máy nén khí cũ', category_id: ac }));
+  env.g.withWriteLock_(() => { const x = env.g.findOne_('Equipment', 'equipment_id', old); env.g.writeCells_('Equipment', x.__row, { status: 'RETIRED' }); });
+  env.g.dbReset_();
   ok(c.write('equipment.create', { equipment_id: uuid(), name_vi: 'Chiller 01', category_id: ch }));
   return { env, c, ac, eqs };
 }

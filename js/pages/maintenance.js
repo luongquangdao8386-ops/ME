@@ -374,7 +374,7 @@ export async function renderPlanForm(view, ctx) {
       <div id="pf-cal">${dateInput('anchor_date', 'mt.anchor_date', rec.anchor_date, { required: true, hint: bi('mt.anchor_hint') })}</div>
       <div id="pf-hrs">${numberInput('operating_hours_target', 'mt.hours_target', rec.operating_hours_target, { hint: bi('mt.hours_target_hint') })}</div>
       ${selectInput('checklist_template_id', 'mt.checklist', cls.map((c) => [c.template_id, `${esc(nameText(c.head, 'template_name'))} · ${esc(biText('mt.revision'))} ${c.revision}`]), rec.checklist_template_id)}
-      ${selectInput('assignee_user_id', 'mt.default_assignee', users.map((u) => [u.user_id, esc(`${u.employee_code} · ${u.display_name}`)]), rec.assignee_user_id, { hint: bi('mt.default_assignee_hint') })}
+      ${selectInput('assignee_user_id', 'mt.default_assignee', users.map((u) => [u.user_id, esc(`${u.employee_code} · ${u.display_name}`)]), rec.assignee_user_id, { keep: rec.assignee_name || '', hint: bi('mt.default_assignee_hint') })}
       ${selectInput('priority', 'wk.col.priority', PRIORITIES.map((x) => [x, bi('priority.' + x)]), rec.priority || 'NORMAL', { empty: null })}
       ${numberInput('estimated_minutes', 'mt.estimated', rec.estimated_minutes, { integer: true, hint: 'min' })}
       ${bilingualInputs('safety_note', rec, { labelKey: 'mt.safety', required: false, area: true, maxlength: 500, suggest: 'maintenance' })}

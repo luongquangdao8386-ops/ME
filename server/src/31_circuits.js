@@ -225,7 +225,7 @@ function panelSave_(ctx, p) {
         if (row.location_id && !findRowNums_('Locations', 'location_id', row.location_id).length) e2.push(fieldError_('location_id', 'NOT_FOUND'));
         if (row.equipment_id) {
           var eq = findOne_('Equipment', 'equipment_id', row.equipment_id);
-          if (!eq || eq.archived_at) e2.push(fieldError_('equipment_id', 'NOT_FOUND'));
+          if (!eq || (eq.archived_at && !keepRef_(before, 'equipment_id', row.equipment_id))) e2.push(fieldError_('equipment_id', 'NOT_FOUND'));
           else {
             // B2: một thiết bị chỉ nối một tủ; khu vực của tủ theo thiết bị
             g = g || circuitGraph_();
@@ -419,7 +419,7 @@ function loadSave_(ctx, p) {
         if (dup) throw validationError_([fieldError_(row.equipment_id ? 'equipment_id' : 'downstream_panel_id', 'LOAD_DUPLICATE')]);
         if (row.equipment_id) {
           var eq = findOne_('Equipment', 'equipment_id', row.equipment_id);
-          if (!eq || eq.archived_at) throw validationError_([fieldError_('equipment_id', 'NOT_FOUND')]);
+          if (!eq || (eq.archived_at && !keepRef_(before, 'equipment_id', row.equipment_id))) throw validationError_([fieldError_('equipment_id', 'NOT_FOUND')]);
           // Thiết bị đã nối với tủ không làm phụ tải trực tiếp: trỏ tủ đó (3.13 kiểm 3)
           if (g.panelByEq[row.equipment_id]) throw validationError_([fieldError_('equipment_id', 'PANEL_EQUIPMENT_AS_LOAD')]);
         } else {

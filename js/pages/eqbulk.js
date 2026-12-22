@@ -1,14 +1,14 @@
 // Thêm nhiều thiết bị một lần (d4.49 — người dùng 09/12/2026: "khi thêm hiện ra một bảng, điền rồi lưu một lần, lưu từng máy chờ rất mất
 // thời gian"). Web: bảng nhiều cột (dán được nhiều dòng từ Excel); iPhone: mỗi thiết bị một thẻ. Bấm Lưu tất cả → MỘT lượt gọi
 // equipment.createMany (≤ 50 máy). Nội dung đang điền giữ trên máy (nháp biểu mẫu) tới khi lưu xong. Lỗi máy chủ theo dòng tô đúng dòng.
-import { bi, biText, esc, nameText, uuid } from '../core.js';
+import { bi, biText, esc, fmtDate, nameText, uuid } from '../core.js';
 import { ICON, toast, dialog, $ } from '../ui.js';
 import { isWide, RELEASED_DOT } from '../shell.js';
 import { recs, can } from '../data.js';
 import { navigate, back } from '../router.js';
 import { afterCommit } from '../app.js';
 import { writeOnline, loadFormDraft, saveFormDraft, clearFormDraft, busy, parseDmy, parseNumberInput } from '../form.js';
-import { handleWriteError } from './equipment.js';
+import { handleWriteError, findEquipment } from './equipment.js';
 
 export const BULK_MAX = 50;
 const DRAFT = 'equipment:bulk';
@@ -58,8 +58,12 @@ async function columns() {
   return cols;
 }
 
+/** Ngày trong bảng / nháp: màn rộng gõ dd/mm/yyyy, màn hẹp dùng ô chọn ngày (ISO) — nhận cả hai dạng (nháp mở lại trên màn khác bề rộng) */
+const isoDate = (s) => (/^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? String(s) : parseDmy(s));
+
 function cellHtml(c, r, i, wide) {
-  const v = r[c.k] ?? '';
+  let v = r[c.k] ?? '';
+  if (c.type === 'date' && v) { const iso = isoDate(v); if (iso) v = wide ? fmtDate(iso) : iso; }
   const a = `data-r="${i}" data-k="${c.k}" aria-label="${esc(biText(c.label))} ${i + 1}"`;
   if (c.type === 'select') {
     const opts = (c.noEmpty ? [] : [['', biText('field.choose')]]).concat(c.opts);
@@ -315,7 +319,7 @@ export async function renderEquipmentBulk(view, ctx) {
         const s = String(v ?? '').trim().normalize('NFC');
         if (!s) return;
         if (c.type === 'date') {
-          const iso = wide ? parseDmy(s) : s;
+          const iso = isoDate(s);
           if (!iso) e[c.k] = biText('field.invalid_date'); else it[c.k] = iso;
         } else if (c.type === 'year') {
           const y = parseNumberInput(s, { integer: true });
@@ -332,16 +336,25 @@ export async function renderEquipmentBulk(view, ctx) {
     if (!items.length) { toast(bi('bk.none'), 'err'); return; }
     if (items.length > BULK_MAX) { toast(bi('bk.too_many', { N: BULK_MAX }), 'err'); return; }
     busy(btn, true);
-    const r = await writeOnline('equipment.createMany', { items }, { expected_version: 0 });
+    const total = items.length;
+    let r = await writeOnline('equipment.createMany', { items }, { expected_version: 0 });
+    // Lần trước đã ghi xong mà app mất phản hồi: máy chủ báo "đã có ID" cho các dòng đó → các dòng còn lại lưu mới, dòng đã có mà
+    // người dùng sửa thêm sau đó thì ghi phần sửa (d4.57 — trước đây báo "đã lưu" mà phần sửa mất, có thêm dòng mới thì kẹt hẳn)
+    const made = new Set((r.code === 'VALIDATION_ERROR' ? r.errors || [] : []).filter((e) => e.code === 'ID_EXISTS').map((e) => e.row));
+    if (made.size) {
+      const old = items.filter((_, j) => made.has(j)), oldMap = map.filter((_, j) => made.has(j));
+      const rest = items.filter((_, j) => !made.has(j)), restMap = map.filter((_, j) => !made.has(j));
+      items.splice(0, items.length, ...rest); map.splice(0, map.length, ...restMap);
+      r = rest.length ? await writeOnline('equipment.createMany', { items }, { expected_version: 0 }) : { ok: true };
+      if (r.ok) r = await editSaved(old, oldMap);
+    }
     busy(btn, false);
-    // Lần trước đã ghi xong mà app mất phản hồi: lưu lại → máy chủ báo "đã có ID" cho mọi dòng = đã lưu rồi
-    const allExist = r.code === 'VALIDATION_ERROR' && (r.errors || []).length && r.errors.every((e) => e.code === 'ID_EXISTS');
-    if (r.ok || allExist) {
+    if (r.ok) {
       done = true;
       clearTimeout(timer);
       await clearFormDraft(DRAFT);
       await afterCommit();
-      toast(bi('bk.saved', { N: items.length }), 'ok');
+      toast(bi('bk.saved', { N: total }), 'ok');
       navigate('/equipment', { replace: true });
       return;
     }
@@ -359,6 +372,29 @@ export async function renderEquipmentBulk(view, ctx) {
     // Máy chủ chưa dán Code.gs d4.49: không biết equipment.createMany → báo FORBIDDEN dù người dùng có quyền Thêm
     if (r.code === 'FORBIDDEN') { toast(bi('bk.server_old'), 'err'); return; }
     await handleWriteError(r);
+  }
+
+  /** Các dòng máy chủ đã có từ lần lưu mất phản hồi: gửi phần khác với hồ sơ đang có */
+  async function editSaved(old, oldMap) {
+    await afterCommit();
+    for (let j = 0; j < old.length; j++) {
+      const it = old[j], rec = await findEquipment(it.equipment_id);
+      if (!rec) continue;
+      const p = { equipment_id: it.equipment_id };
+      cols.forEach((c) => {
+        const nx = c.type === 'check' ? it[c.k] === true : it[c.k] ?? '';
+        if ((c.k === 'equipment_code' || c.k.startsWith('name_')) && !nx) return; // mã máy chủ cấp, tên máy chủ dịch
+        const cur = c.type === 'check' ? rec[c.k] === true : rec[c.k] ?? '';
+        if (String(cur) !== String(nx)) p[c.k] = nx;
+      });
+      if (Object.keys(p).length === 1) continue;
+      const r = await writeOnline('equipment.edit', p, { expected_version: rec.record_version });
+      if (!r.ok) {
+        if (r.code === 'VALIDATION_ERROR') { map.splice(0, map.length, oldMap[j]); (r.errors || []).forEach((e) => { e.row = 0; }); }
+        return r;
+      }
+    }
+    return { ok: true };
   }
 
   function scrollFirst() {

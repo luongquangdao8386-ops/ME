@@ -410,6 +410,11 @@ function qrRow_(qrKey, entityType, entityId, code, labelVi, labelZh) {
   };
 }
 
+/** Hồ sơ đang có giữ nguyên mối nối tới mục đã lưu trữ thì vẫn sửa / ngừng được; chỉ chặn khi nối mới hoặc bật hoạt động lại */
+function keepRef_(cur, field, value, p) {
+  return !!cur && cur[field] === value && !(p && p.active === true && cur.active === false);
+}
+
 /** Bộ cột C cho dòng mới */
 function cNew_(ctx, row) {
   var nowIso = isoVN_(now_());

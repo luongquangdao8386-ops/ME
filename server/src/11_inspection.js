@@ -85,10 +85,11 @@ function inspectionRequirementEdit_(ctx) {
       var cur = findOne_('InspectionRequirements', 'requirement_id', p.requirement_id);
       if (cur) assertVersion_(ctx, cur, 'INSPECTION_REQUIREMENT', 'InspectionRequirements');
       var e2 = [];
-      if (eqId) { var eq = findOne_('Equipment', 'equipment_id', eqId); if (!eq || eq.archived_at) e2.push(fieldError_('equipment_id', 'NOT_FOUND')); }
+      // Yêu cầu đang có mà thiết bị đã lưu trữ / loại đã ngừng dùng: vẫn sửa, ngừng được (d4.57 — trước đó không ngừng được nên nhắc hạn mãi)
+      if (eqId) { var eq = findOne_('Equipment', 'equipment_id', eqId); if (!eq || (eq.archived_at && !keepRef_(cur, 'equipment_id', eqId, p))) e2.push(fieldError_('equipment_id', 'NOT_FOUND')); }
       if (locId && !findRowNums_('Locations', 'location_id', locId).length) e2.push(fieldError_('location_id', 'NOT_FOUND'));
       var ty = findOne_('InspectionTypes', 'inspection_type_id', typeId);
-      if (!ty || ty.active === false) e2.push(fieldError_('inspection_type_id', 'NOT_FOUND'));
+      if (!ty || (ty.active === false && !(cur && cur.inspection_type_id === typeId))) e2.push(fieldError_('inspection_type_id', 'NOT_FOUND'));
       if (p.owner_user_id && !findRowNums_('Users', 'user_id', p.owner_user_id).length) e2.push(fieldError_('owner_user_id', 'NOT_FOUND'));
       // Một thiết bị/khu vực không có hai yêu cầu đang hiệu lực cùng loại
       var same = readRows_('InspectionRequirements').filter(function (r) {

@@ -163,3 +163,74 @@ test('E2b "Ngừng sử dụng" chỉ đặt bằng Lưu trữ (có lý do): s�
   ok(c.write('equipment.edit', { equipment_id: eq, model: 'GA', status: 'RETIRED' }, { expected_version: 1 }));
   ok(c.write('equipment.edit', { equipment_id: eq, status: 'STOPPED' }, { expected_version: 2 }));
 });
+
+/* ---------------- E3: sửa hồ sơ đang trỏ tới mục đã ngừng dùng / đã lưu trữ ---------------- */
+
+const ver = (env, sheet, key, id) => env.rows(sheet).find((x) => x[key] === id).record_version;
+
+test('E3a thiết bị đã lưu trữ: vẫn ngừng được yêu cầu kiểm định và kế hoạch bảo trì của nó (không thì nhắc hạn mãi); không bật lại được', () => {
+  const { env, c, eq } = setup();
+  const ty = uuid(), rq = uuid(), plan = uuid();
+  ok(c.write('inspection.type.edit', { inspection_type_id: ty, code: 'KD1', name_vi: 'Kiểm định' }));
+  ok(c.write('inspection.requirement.edit', { requirement_id: rq, equipment_id: eq, inspection_type_id: ty }));
+  ok(c.write('maintenance.plan.edit', { plan_id: plan, equipment_id: eq, title_vi: 'BD', interval_type: 'MONTH', interval_value: 1, anchor_date: env.g.addDaysIso_(env.g.todayVN_(), 60) }));
+  ok(c.call('equipment.archive', { equipment_id: eq, reason: 'hỏng' }, { operation_id: uuid(), expected_version: ver(env, 'Equipment', 'equipment_id', eq), reauth_token: c.reauth() }));
+  ok(c.write('inspection.requirement.edit', { requirement_id: rq, active: false, reason: 'máy đã bỏ' }, { expected_version: 1 }));
+  assert.equal(env.rows('InspectionRequirements')[0].active, false);
+  ok(c.write('maintenance.plan.edit', { plan_id: plan, active: false, reason: 'máy đã bỏ' }, { expected_version: ver(env, 'MaintenancePlans', 'plan_id', plan) }));
+  assert.equal(env.rows('MaintenancePlans')[0].active, false);
+  assert.equal(c.write('inspection.requirement.edit', { requirement_id: rq, active: true }, { expected_version: 2 }).errors[0].field, 'equipment_id');
+  assert.equal(c.write('maintenance.plan.edit', { plan_id: plan, active: true }, { expected_version: ver(env, 'MaintenancePlans', 'plan_id', plan) }).errors[0].field, 'equipment_id');
+  assert.equal(c.write('inspection.requirement.edit', { requirement_id: uuid(), equipment_id: eq, inspection_type_id: ty }).ok, false, 'không lập mới cho máy đã lưu trữ');
+});
+
+test('E3b loại kiểm định đã ngừng dùng: yêu cầu đang có vẫn sửa được; không chọn mới được', () => {
+  const { env, c, eq } = setup();
+  const ty = uuid(), rq = uuid(), lo = uuid();
+  ok(c.write('location.edit', { location_id: lo, name_vi: 'Khu A' }));
+  ok(c.write('inspection.type.edit', { inspection_type_id: ty, code: 'KD1', name_vi: 'Kiểm định' }));
+  ok(c.write('inspection.requirement.edit', { requirement_id: rq, equipment_id: eq, inspection_type_id: ty }));
+  ok(c.write('inspection.type.edit', { inspection_type_id: ty, active: false }, { expected_version: 1 }));
+  ok(c.write('inspection.requirement.edit', { requirement_id: rq, inspection_type_id: ty, obligation_status: 'VOLUNTARY' }, { expected_version: 1 }));
+  assert.equal(env.rows('InspectionRequirements')[0].obligation_status, 'VOLUNTARY');
+  assert.equal(c.write('inspection.requirement.edit', { requirement_id: uuid(), location_id: lo, inspection_type_id: ty }).ok, false);
+});
+
+test('E3c tủ điện, phụ tải nối thiết bị đã lưu trữ: sửa phần khác vẫn lưu được, mối nối giữ nguyên', () => {
+  const { env, c, eq } = setup();
+  const eq2 = uuid(), pn = uuid(), ci = uuid(), ld = uuid(), pn2 = uuid();
+  ok(c.write('equipment.create', { equipment_id: eq2, name_vi: 'Bơm' }));
+  ok(c.write('circuit.edit', { entity: 'PANEL', panel_id: pn, name_vi: 'Tủ 1', panel_type: 'DISTRIBUTION_BOARD', equipment_id: eq }));
+  ok(c.write('circuit.edit', { entity: 'PANEL', panel_id: pn2, name_vi: 'Tủ 2', panel_type: 'DISTRIBUTION_BOARD' }));
+  ok(c.write('circuit.edit', { entity: 'CIRCUIT', circuit_id: ci, name_vi: 'Lộ 1', panel_id: pn }));
+  ok(c.write('circuit.edit', { entity: 'LOAD', load_link_id: ld, circuit_id: ci, equipment_id: eq2, supply_role: 'PRIMARY', rated_load_kw: 5 }));
+  for (const e of [eq, eq2]) ok(c.call('equipment.archive', { equipment_id: e, reason: 'hỏng' }, { operation_id: uuid(), expected_version: ver(env, 'Equipment', 'equipment_id', e), reauth_token: c.reauth() }));
+  ok(c.write('circuit.edit', { entity: 'PANEL', panel_id: pn, equipment_id: eq, rated_current: 100 }, { expected_version: ver(env, 'Panels', 'panel_id', pn) }));
+  assert.deepEqual([env.rows('Panels')[0].rated_current, env.rows('Panels')[0].equipment_id], [100, eq]);
+  ok(c.write('circuit.edit', { entity: 'LOAD', load_link_id: ld, circuit_id: ci, equipment_id: eq2, downstream_panel_id: '', supply_role: 'PRIMARY', rated_load_kw: 7.5 }, { expected_version: 1 }));
+  assert.equal(env.rows('CircuitLoads')[0].rated_load_kw, 7.5);
+  assert.equal(c.write('circuit.edit', { entity: 'PANEL', panel_id: pn2, equipment_id: eq2 }, { expected_version: 1 }).ok, false, 'không nối mới');
+});
+
+test('E3d thông số dùng khóa / đơn vị đã ngừng: sửa giá trị vẫn lưu được, giữ nhãn, đơn vị và thứ tự; người làm đã khóa không chặn sửa kế hoạch', () => {
+  const { env, c, eq } = setup();
+  const k = uuid(), u = uuid(), sp = uuid();
+  ok(c.write('lookup.edit', { value_id: k, group_key: 'SPEC_KEY', code: 'loai_dau', name_vi: 'Loại dầu', name_zh: '油品' }));
+  ok(c.write('lookup.edit', { value_id: u, group_key: 'UNIT', code: 'mbar', name_vi: 'mbar' }));
+  ok(c.write('equipment.spec.edit', { spec_id: sp, equipment_id: eq, spec_key: 'loai_dau', value_num: 5, unit: 'mbar', sort_order: 37 }));
+  ok(c.write('lookup.edit', { value_id: k, active: false }, { expected_version: 1 }));
+  ok(c.write('lookup.edit', { value_id: u, active: false }, { expected_version: 1 }));
+  ok(c.write('equipment.spec.edit', { spec_id: sp, spec_key: 'loai_dau', value_num: 6, unit: 'mbar' }, { expected_version: 1 }));
+  const s = env.rows('EquipmentSpecs')[0];
+  assert.deepEqual([s.value_num, s.unit, s.label_vi, s.label_zh, s.sort_order], [6, 'mbar', 'Loại dầu', '油品', 37]);
+  assert.equal(c.write('equipment.spec.edit', { spec_id: uuid(), equipment_id: eq, spec_key: 'loai_dau', value_num: 1, unit: '' }).ok, false);
+  assert.equal(c.write('equipment.spec.edit', { spec_id: sp, spec_key: 'weight', value_num: 6, unit: 'mbar' }, { expected_version: 2 }).ok, false);
+  // Người làm mặc định bị khóa tài khoản
+  const nv = uuid(), plan = uuid();
+  ok(c.call('user.create', { user_id: nv, employee_code: 'KT-9', display_name: 'KT 9', role_level: 2, subroles: ['KY_THUAT'] }, { operation_id: uuid(), expected_version: 0, reauth_token: c.reauth() }));
+  ok(c.write('maintenance.plan.edit', { plan_id: plan, equipment_id: eq, title_vi: 'BD', interval_type: 'MONTH', interval_value: 1, anchor_date: env.g.addDaysIso_(env.g.todayVN_(), 60), assignee_user_id: nv }));
+  env.g.withWriteLock_(() => { const x = env.g.findOne_('Users', 'user_id', nv); env.g.writeCells_('Users', x.__row, { active: false }); });
+  env.g.cache_().remove('users:dir'); env.g.dbReset_();
+  ok(c.write('maintenance.plan.edit', { plan_id: plan, title_vi: 'BD tháng', assignee_user_id: nv }, { expected_version: 1 }));
+  assert.equal(c.write('maintenance.plan.edit', { plan_id: uuid(), equipment_id: eq, title_vi: 'BD 2', interval_type: 'MONTH', interval_value: 1, anchor_date: env.g.addDaysIso_(env.g.todayVN_(), 60), assignee_user_id: nv }).ok, false);
+});

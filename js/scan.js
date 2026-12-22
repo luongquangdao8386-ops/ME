@@ -35,8 +35,8 @@ export async function resolveScan(p) {
     if (r.ok) return r.data;
     if (r.code !== 'NETWORK_ERROR') return { qr_state: 'UNAVAILABLE', error: r.code };
   }
-  const CODE_F = { EQUIPMENT: 'equipment_code', INSPECTION_REQUIREMENT: 'requirement_code', INSPECTION: 'inspection_code', MAINTENANCE_PLAN: 'plan_code', WORK_ORDER: 'work_order_code', REPAIR: 'repair_code' };
-  const KEY_F = { EQUIPMENT: 'equipment_id', INSPECTION_REQUIREMENT: 'requirement_id', INSPECTION: 'inspection_id', MAINTENANCE_PLAN: 'plan_id', WORK_ORDER: 'work_order_id', REPAIR: 'repair_id' };
+  const CODE_F = { EQUIPMENT: 'equipment_code', MATERIAL: 'material_code', CONTRACT: 'contract_code', PANEL: 'panel_code', CIRCUIT: 'circuit_code', REPORT_RUN: 'report_run_code', INSPECTION_REQUIREMENT: 'requirement_code', INSPECTION: 'inspection_code', MAINTENANCE_PLAN: 'plan_code', WORK_ORDER: 'work_order_code', REPAIR: 'repair_code' };
+  const KEY_F = { EQUIPMENT: 'equipment_id', MATERIAL: 'material_id', CONTRACT: 'contract_id', PANEL: 'panel_id', CIRCUIT: 'circuit_id', REPORT_RUN: 'report_run_id', INSPECTION_REQUIREMENT: 'requirement_id', INSPECTION: 'inspection_id', MAINTENANCE_PLAN: 'plan_id', WORK_ORDER: 'work_order_id', REPAIR: 'repair_id' };
   for (const type of Object.keys(CODE_F)) {
     const list = await getRecords(type);
     const codeField = CODE_F[type];

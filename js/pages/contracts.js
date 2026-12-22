@@ -7,7 +7,7 @@ import { navigate, back } from '../router.js';
 import { afterCommit } from '../app.js';
 import { queueItems } from '../sync.js';
 import { hasPending } from '../work.js';
-import { sameAsRecord,
+import { pickable, sameAsRecord,
   textInput, selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeOrQueue, writeWithPin, oneLang, busy, evBtn, fieldWrap, assistedFields, retranslateButton, wireRetranslate
 } from '../form.js';
 import { docsTabHtml, wireDocsTab } from './docs.js';
@@ -336,7 +336,7 @@ export async function renderContractForm(view, ctx) {
   if (params.id && !base) { view.innerHTML = `<div class="card">${bi('err.not_found')}</div>`; return; }
   const showCost = (await costModules()).includes('contracts');
   const termsEditable = isNew || renew || (base && ['DRAFT', 'REJECTED'].includes(base.status));
-  const vendors = (await recs('VENDOR')).filter((v) => v.active !== false);
+  const vendors = pickable(await recs('VENDOR'), 'vendor_id', (base || {}).vendor_id);
   const eqAll = (await recs('EQUIPMENT')).slice().sort(eqCompare);
   let users = [];
   if (await can('user.pickList')) { const u = await api('user.pickList', {}, { retry: true }); if (u.ok) users = u.data.items; }
@@ -349,7 +349,7 @@ export async function renderContractForm(view, ctx) {
       ${renew ? '' : bilingualInputs('title', rec, { labelKey: 'co.title' })}
       ${renew ? '' : textInput('contract_number', 'co.number', rec.contract_number, { maxlength: 80 })}
       ${renew ? '' : selectInput('vendor_id', 'field.vendor', vendors.map((v) => [v.vendor_id, `${esc(v.vendor_code)} · ${esc(v.name)}`]), rec.vendor_id)}
-      ${renew ? '' : selectInput('owner_user_id', 'field.owner', users.map((u) => [u.user_id, esc(`${u.employee_code} · ${u.display_name}`)]), rec.owner_user_id)}
+      ${renew ? '' : selectInput('owner_user_id', 'field.owner', users.map((u) => [u.user_id, esc(`${u.employee_code} · ${u.display_name}`)]), rec.owner_user_id, { keep: rec.owner_name || '' })}
       ${termsEditable ? dateInput('start_date', 'co.start_date', rec.start_date) + dateInput('end_date', 'field.end_date', rec.end_date, { required: true }) + dateInput('renewal_notice_date', 'field.renewal_notice_date', rec.renewal_notice_date) : ''}
       ${termsEditable && showCost ? numberInput('value', 'co.value', rec.value, { hint: 'VND' }) : ''}
       ${renew ? '' : bilingualInputs('scope', rec, { required: false, labelKey: 'co.scope', area: true, maxlength: 1000, suggest: 'contracts' })}

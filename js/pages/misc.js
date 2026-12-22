@@ -44,7 +44,7 @@ const QR_TYPES = {
   MATERIAL: { type: 'MATERIAL', code: 'material_code', back: '/materials/' },
   INSPECTION_REQUIREMENT: { type: 'INSPECTION_REQUIREMENT', code: 'requirement_code', back: '/inspections/' },
   CONTRACT: { type: 'CONTRACT', code: 'contract_code', back: '/contracts/' },
-  INSPECTION: { type: 'INSPECTION', code: 'inspection_code', back: '/inspections/record/' },
+  INSPECTION: { type: 'INSPECTION', code: 'inspection_code', back: '/inspections/record/', noPrint: true },
   // Đợt 2: kế hoạch, phiếu bảo trì, phiếu sửa (tem dán tại máy/phiếu giấy)
   MAINTENANCE_PLAN: { type: 'MAINTENANCE_PLAN', code: 'plan_code', back: '/maintenance/plans/' },
   WORK_ORDER: { type: 'WORK_ORDER', code: 'work_order_code', back: '/maintenance/wo/' },
@@ -52,7 +52,7 @@ const QR_TYPES = {
   // Đợt 3: tủ, lộ điện, báo cáo đã lưu (đồng hồ điện nước đã gỡ khỏi M&E, d4.45)
   PANEL: { type: 'PANEL', code: 'panel_code', back: '/circuits/p/' },
   CIRCUIT: { type: 'CIRCUIT', code: 'circuit_code', back: '/circuits/c/' },
-  REPORT_RUN: { type: 'REPORT_RUN', code: 'report_run_code', back: '/reports/saved/' }
+  REPORT_RUN: { type: 'REPORT_RUN', code: 'report_run_code', back: '/reports/saved/', noPrint: true }
 };
 
 /** Mục in tem: tên lấy theo loại hồ sơ; yêu cầu kiểm định dùng tên loại kiểm định + thiết bị */
@@ -93,7 +93,7 @@ export async function renderQrView(view, { shell, params }) {
   const { qrSvg } = await import('../labels.js');
   const { APP_BASE_URL } = await import('../core.js');
   const it = await labelItem(cfg.type, rec);
-  const canPrint = await can('qr.print');
+  const canPrint = !cfg.noPrint && await can('qr.print'); // loại hồ sơ máy chủ không in tem (PRINTABLE_)
   view.innerHTML = `<div class="card qr-view">
     <div class="qr-big">${qrSvg(APP_BASE_URL + '#/r/' + rec.qr_key)}</div>
     <div class="qr-code">${esc(it.code || biText('tag.pending_code'))}</div>
@@ -117,10 +117,15 @@ export async function renderPrintLabels(view, { shell, query }) {
   view.innerHTML = `<div class="card"><div class="spinner small"></div></div>`;
   // qr.print: máy chủ kiểm quyền, trả dữ liệu tem và ghi nhật ký in (4.4.11)
   const { api, resMsg } = await import('../core.js');
-  const res = await api('qr.print', { entity_type: cfg.type, ids }, { retry: true });
-  if (!res.ok) { view.innerHTML = `<div class="card">${esc(resMsg(res))}</div>`; return; }
+  // Máy chủ nhận tối đa 240 hồ sơ mỗi lượt → chọn nhiều hơn thì hỏi từng lượt (d4.57)
+  const got = [];
+  for (let i = 0; i < Math.max(ids.length, 1); i += 240) {
+    const res = await api('qr.print', { entity_type: cfg.type, ids: ids.slice(i, i + 240) }, { retry: true });
+    if (!res.ok) { view.innerHTML = `<div class="card">${esc(resMsg(res))}</div>`; return; }
+    got.push(...res.data.items);
+  }
   const items = [];
-  for (const it of res.data.items) {
+  for (const it of got) {
     const local = await byId(cfg.type, it.entity_id);
     items.push(local ? { ...(await labelItem(cfg.type, local)), qr_key: it.qr_key, code: it.code } : { ...it, location_code: it.location_code || it.equipment_code || '' });
   }

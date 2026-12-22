@@ -7,7 +7,7 @@ import { isWide, comingSoon, RELEASED_DOT } from '../shell.js';
 import { recs, byId, mapOf, can, canSync, boot, invalidate, roleLevel, adminSelf } from '../data.js';
 import { navigate, back } from '../router.js';
 import { afterCommit } from '../app.js';
-import { sameAsRecord,
+import { pickable, saveEditDraft, sameAsRecord,
   textInput, selectInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeWithPin, oneLang,
   loadFormDraft, saveFormDraft, clearFormDraft, busy, unconfirmedAmbiguous, fieldWrap, parseNumberInput, retranslateButton, wireRetranslate
 } from '../form.js';
@@ -263,7 +263,7 @@ export async function renderMaterialForm(view, ctx) {
   const draft = await loadFormDraft(draftKey);
   const mine = ctx.mine || null;
   const vals = { ...rec, ...(draft || {}) };
-  const vendors = (await recs('VENDOR')).filter((v) => v.active !== false);
+  const vendors = pickable(await recs('VENDOR'), 'vendor_id', vals.vendor_id);
   const units = [...new Set(BASE_UNITS.concat((await recs('LOOKUP')).filter((l) => l.group_key === 'UNIT' && l.active !== false).map((l) => l.code)))];
   const mineHint = (f) => (mine && Object.prototype.hasOwnProperty.call(mine, f) && String(mine[f] ?? '') !== String(rec[f] ?? '') ? `${bi('form.my_value')}: <strong>${esc(mine[f])}</strong>` : '');
   view.innerHTML = `${notConnected()}<form class="card form-card" novalidate>
@@ -295,8 +295,9 @@ export async function renderMaterialForm(view, ctx) {
     out.is_equipment_component = $('#f-is_equipment_component', form).checked;
     return out;
   };
-  form.addEventListener('input', () => saveFormDraft(draftKey, collect()));
-  form.addEventListener('change', () => saveFormDraft(draftKey, collect()));
+  const keepDraft = () => (isNew ? saveFormDraft(draftKey, collect()) : saveEditDraft(draftKey, collect(), rec));
+  form.addEventListener('input', keepDraft);
+  form.addEventListener('change', keepDraft);
   const dd = $('#fd-discard', form);
   if (dd) dd.addEventListener('click', async () => { await clearFormDraft(draftKey); renderMaterialForm(view, ctx); });
   $('#fm-cancel', form).addEventListener('click', () => back(linkEq ? `/equipment/${linkEq}?tab=parts` : (isNew ? '/materials' : `/materials/${params.id}`)));
@@ -320,7 +321,7 @@ export async function renderMaterialForm(view, ctx) {
         const nx = x === null || x === undefined ? '' : x;
         if (String(cur) !== String(nx)) payload[k] = nx;
       });
-      if (payload.material_code === rec.material_code) delete payload.material_code;
+      if (!payload.material_code) delete payload.material_code; // xóa trống = giữ mã đang có (tem đã in)
     }
     if (!isNew && sameAsRecord(payload, rec, ['material_id'])) { await clearFormDraft(draftKey); toast(bi('form.no_change')); navigate(`/materials/${rec.material_id}`, { replace: true }); return; }
     const btn = $('#fm-save', form);

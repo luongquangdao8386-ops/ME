@@ -8,7 +8,7 @@ import { recs, byId, mapOf, can, invalidate, adminSelf, approvalOff } from '../d
 import { upsertLocal } from '../sync.js';
 import { navigate, back } from '../router.js';
 import { afterCommit } from '../app.js';
-import { sameAsRecord,
+import { pickable, fmtInput, sameAsRecord,
   textInput, selectInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeWithPin, busy, evBtn, unconfirmedAmbiguous, oneLang
 } from '../form.js';
 import { uploadDoc, downloadDoc, shareFileNow, isTouchMobile } from '../media.js';
@@ -131,8 +131,8 @@ async function locChildren(id) {
   return out;
 }
 
-async function locOptions() {
-  return [...(await mapOf('LOCATION')).values()].filter((l) => l.active !== false).sort((a, b) => String(a.location_code).localeCompare(String(b.location_code)))
+async function locOptions(cur = '') {
+  return pickable([...(await mapOf('LOCATION')).values()], 'location_id', cur).sort((a, b) => String(a.location_code).localeCompare(String(b.location_code)))
     .map((l) => [l.location_id, `${esc(l.location_code)} · ${esc(nameText(l))}`]);
 }
 
@@ -363,11 +363,11 @@ async function loadDialog(g, c, l) {
   const panels = [...g.panels.values()].filter((pn) => pn.panel_id !== c.panel_id && !NO_FEED.has(pn.panel_type)).sort((a, b) => String(a.panel_code).localeCompare(String(b.panel_code)));
   const kind0 = l && l.downstream_panel_id ? 'PANEL' : 'EQ';
   const body = `<div class="segs" id="ld-kind">${['EQ', 'PANEL'].map((k) => `<button type="button" class="seg${k === kind0 ? ' on' : ''}" data-k="${k}">${bi(k === 'EQ' ? 'ci.load_eq' : 'ci.load_panel')}</button>`).join('')}</div>
-    <div id="ld-eq"${kind0 === 'EQ' ? '' : ' hidden'}><label for="ld-e">${bi('ci.load_eq')}</label><select id="ld-e" class="inp sel"><option value="">${bi('field.choose')}</option>${eqs.map((e) => `<option value="${esc(e.equipment_id)}"${l && l.equipment_id === e.equipment_id ? ' selected' : ''}${g.panelByEq.has(e.equipment_id) ? ' disabled' : ''}>${esc(e.equipment_code + ' · ' + nameText(e))}</option>`).join('')}</select>
+    <div id="ld-eq"${kind0 === 'EQ' ? '' : ' hidden'}><label for="ld-e">${bi('ci.load_eq')}</label><select id="ld-e" class="inp sel"><option value="">${bi('field.choose')}</option>${eqs.map((e) => `<option value="${esc(e.equipment_id)}"${l && l.equipment_id === e.equipment_id ? ' selected' : ''}${g.panelByEq.has(e.equipment_id) ? ' disabled' : ''}>${esc(e.equipment_code + ' · ' + nameText(e))}</option>`).join('')}${l && l.equipment_id && !eqs.some((e) => e.equipment_id === l.equipment_id) ? `<option value="${esc(l.equipment_id)}" selected>${esc(biText('field.current_value'))}</option>` : ''}</select>
       <p class="muted small">${bi('ci.load_eq_hint')}</p></div>
     <div id="ld-pn"${kind0 === 'PANEL' ? '' : ' hidden'}><label for="ld-p">${bi('ci.load_panel')}</label><select id="ld-p" class="inp sel"><option value="">${bi('field.choose')}</option>${panels.map((pn) => `<option value="${esc(pn.panel_id)}"${l && l.downstream_panel_id === pn.panel_id ? ' selected' : ''}>${esc(pn.panel_code + ' · ' + nameText(pn))}</option>`).join('')}</select></div>
     <label for="ld-r">${bi('ci.supply_role')}</label><select id="ld-r" class="inp sel">${ROLES.map((r) => `<option value="${r}"${(l ? l.supply_role : 'PRIMARY') === r ? ' selected' : ''}>${bi('supply_role.' + r)}</option>`).join('')}</select>
-    <label for="ld-kw">${bi('ci.rated_kw')}</label><input id="ld-kw" class="inp num" type="text" inputmode="decimal" value="${l && l.rated_load_kw !== '' && l.rated_load_kw !== null && l.rated_load_kw !== undefined ? esc(fmtNumber(l.rated_load_kw)) : ''}">
+    <label for="ld-kw">${bi('ci.rated_kw')}</label><input id="ld-kw" class="inp num" type="text" inputmode="decimal" value="${l && l.rated_load_kw !== '' && l.rated_load_kw !== null && l.rated_load_kw !== undefined ? esc(fmtInput(l.rated_load_kw)) : ''}">
     <label for="ld-n">${bi('field.note')}</label><input id="ld-n" class="inp" type="text" maxlength="300" value="${esc(l ? (l.note_vi || l.note_zh || '') : '')}">
     <p class="ferr err" id="ld-err" role="alert"></p>`;
   const wrapPromise = dialog({ title: bi(l ? 'ci.edit_load' : 'ci.add_load'), body, actions: [{ label: bi('btn.cancel'), value: null }, { label: bi('btn.save'), kind: 'primary', read: (w) => ({
@@ -629,12 +629,12 @@ export async function renderPanelForm(view, ctx) {
   const pn = id ? g.panels.get(id) : null;
   if (id && !pn) { view.innerHTML = `<div class="card">${bi('err.not_found')}</div>`; return; }
   const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort(eqCompare);
-  const locOpts = await locOptions();
+  const locOpts = await locOptions(pn ? pn.location_id : '');
   view.innerHTML = `<form class="card form-card" novalidate><div class="form-grid">
     ${bilingualInputs('name', pn, { required: true })}
     ${textInput('panel_code', 'ci.panel_code', pn ? pn.panel_code : '', { maxlength: 32, upper: true, hint: pn ? '' : bi('field.code_auto') })}
     ${selectInput('panel_type', 'ci.panel_type', PANEL_TYPES.map((t) => [t, bi('panel_type.' + t)]), pn ? pn.panel_type : 'DISTRIBUTION_BOARD', { required: true, empty: '' })}
-    ${selectInput('equipment_id', 'ci.equipment_of_panel', eqs.map((e) => [e.equipment_id, `${esc(e.equipment_code)} · ${esc(nameText(e))}`]), pn ? pn.equipment_id : '', { hint: bi('ci.panel_eq_hint'), empty: 'ci.equipment_none' })}
+    ${selectInput('equipment_id', 'ci.equipment_of_panel', eqs.map((e) => [e.equipment_id, `${esc(e.equipment_code)} · ${esc(nameText(e))}`]), pn ? pn.equipment_id : '', { hint: bi('ci.panel_eq_hint'), empty: 'ci.equipment_none', keep: '' })}
     ${selectInput('location_id', 'field.location', locOpts, pn ? pn.location_id : '', { hint: bi('ci.location_hint') })}
     ${numberInput('supply_voltage', 'ci.supply_voltage', pn ? pn.supply_voltage : '')}
     ${numberInput('rated_current', 'ci.rated_current', pn ? pn.rated_current : '')}

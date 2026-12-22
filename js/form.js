@@ -26,9 +26,17 @@ export function textArea(id, labelKey, value, { rows = 3, hint = '', maxlength =
   return fieldWrap(id, labelKey, `<textarea class="inp" id="f-${esc(id)}" name="${esc(id)}" rows="${rows}" maxlength="${maxlength}">${esc(value ?? '')}</textarea>`, { hint });
 }
 
-/** options: [[value, htmlLabel]] */
-export function selectInput(id, labelKey, options, value, { required = false, hint = '', empty = 'field.choose' } = {}) {
+/** Danh sách chọn: mục còn dùng + mục đang chọn (dù đã ngừng dùng) — sửa hồ sơ không làm mất giá trị đang có (d4.57) */
+export const pickable = (list, key, cur) => list.filter((x) => x.active !== false || (cur && x[key] === cur));
+
+/**
+ * options: [[value, htmlLabel]]. keep (biểu mẫu SỬA): chữ hiện cho giá trị đang có mà không còn trong danh sách (đã lưu trữ, tài khoản khóa,
+ * danh sách người lấy lỗi) — không giữ thì ô hiện trống và bấm Lưu là mất giá trị (d4.57)
+ */
+export function selectInput(id, labelKey, options, value, { required = false, hint = '', empty = 'field.choose', keep = null } = {}) {
   const opts = (empty ? [['', bi(empty)]] : []).concat(options);
+  const cur = String(value ?? '');
+  if (keep !== null && cur && !opts.some(([v]) => String(v) === cur)) opts.push([cur, keep ? esc(keep) : bi('field.current_value')]);
   return fieldWrap(id, labelKey, `<select class="inp sel" id="f-${esc(id)}" name="${esc(id)}">${opts.map(([v, t]) => `<option value="${esc(v)}"${String(v) === String(value ?? '') ? ' selected' : ''}>${t}</option>`).join('')}</select>`, { hint, required });
 }
 
@@ -70,8 +78,16 @@ export function parseNumberInput(s, { negative = false, integer = false } = {}) 
   return { value: v, error: null, ambiguous };
 }
 
+/** Số hiện trong ô nhập: đủ số lẻ đang có (5.4.1: chỉ làm tròn khi hiển thị, giá trị lưu không làm tròn — trước d4.57 0,0125 thành 0,013) */
+export function fmtInput(v) {
+  if (v === null || v === undefined || v === '' || isNaN(Number(v))) return '';
+  const n = Number(Number(v).toPrecision(15)); // bỏ nhiễu dấu phẩy động (0.1 + 0.2)
+  const m = /(?:\.(\d+))?(?:e-(\d+))?$/.exec(String(n));
+  return fmtNumber(n, Math.min(20, (m[1] || '').length + Number(m[2] || 0)));
+}
+
 export function numberInput(id, labelKey, value, { integer = false, hint = '', required = false } = {}) {
-  return fieldWrap(id, labelKey, `<input class="inp num" id="f-${esc(id)}" name="${esc(id)}" type="text" inputmode="${integer ? 'numeric' : 'decimal'}" value="${esc(value === null || value === undefined || value === '' ? '' : fmtNumber(value))}" data-num="${integer ? 'int' : 'dec'}" autocomplete="off">
+  return fieldWrap(id, labelKey, `<input class="inp num" id="f-${esc(id)}" name="${esc(id)}" type="text" inputmode="${integer ? 'numeric' : 'decimal'}" value="${esc(fmtInput(value))}" data-num="${integer ? 'int' : 'dec'}" autocomplete="off">
     <div class="amb" hidden></div>`, { hint, required });
 }
 
@@ -114,10 +130,10 @@ export function wireForm(root) {
       const r = parseNumberInput(i.value, { integer: i.dataset.num === 'int' });
       i.dataset.confirmed = '';
       if (r.error || r.value === null) { if (amb) amb.hidden = true; return; }
-      i.value = fmtNumber(r.value);
+      i.value = fmtInput(r.value);
       if (r.ambiguous && amb) {
         amb.hidden = false;
-        amb.innerHTML = `${bi('field.number_ambiguous', { A: fmtNumber(r.value) })} <button type="button" class="btn tiny">${bi('btn.confirm')}</button>`;
+        amb.innerHTML = `${bi('field.number_ambiguous', { A: fmtInput(r.value) })} <button type="button" class="btn tiny">${bi('btn.confirm')}</button>`;
         amb.querySelector('button').addEventListener('click', () => { i.dataset.confirmed = '1'; amb.hidden = true; });
       } else if (amb) amb.hidden = true;
     });
@@ -334,6 +350,13 @@ export async function loadFormDraft(key) {
 }
 export async function saveFormDraft(key, values) {
   await setMeta('form:' + key, { user_id: session.user && session.user.user_id, values, at: Date.now() });
+}
+/** Nháp của biểu mẫu SỬA: chỉ các ô khác bản đang có (d4.57) — nháp giữ cả biểu mẫu thì mở lại sẽ đưa giá trị cũ đè lên thay đổi của người khác */
+export async function saveEditDraft(key, values, rec) {
+  const norm = (v) => (v === null || v === undefined ? '' : typeof v === 'number' ? v : String(v).trim());
+  const out = {};
+  Object.keys(values).forEach((k) => { const v = values[k]; if (v !== undefined && !(typeof v === 'boolean' ? v === (rec[k] === true) : String(norm(v)) === String(norm(rec[k])))) out[k] = v; });
+  if (Object.keys(out).length) await saveFormDraft(key, out); else await clearFormDraft(key);
 }
 export async function clearFormDraft(key) { await setMeta('form:' + key, null); }
 /** d4.43: xung đột khi lưu — bỏ bản nháp của biểu mẫu đang mở (biểu mẫu mở lại theo bản máy chủ, không đè bằng nháp cũ) */

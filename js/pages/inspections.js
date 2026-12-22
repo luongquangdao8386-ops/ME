@@ -9,7 +9,7 @@ import { navigate, back } from '../router.js';
 import { afterCommit, syncNow } from '../app.js';
 import { enqueue, queueItems } from '../sync.js';
 import { processPhoto, uploadDoc, queueLostUpload } from '../media.js';
-import { sameAsRecord,
+import { pickable, sameAsRecord,
   textInput, selectInput, dateInput, numberInput, bilingualInputs, wireForm, readField, showErrors, writeOnline, writeOrQueue, writeWithPin, assistedFields,
   loadFormDraft, saveFormDraft, clearFormDraft, busy, evBtn, unconfirmedAmbiguous, fieldWrap
 } from '../form.js';
@@ -279,10 +279,10 @@ export async function renderSubmitForm(view, ctx) {
   if (!r) { view.innerHTML = `<div class="card">${bi('err.not_found')}</div>`; return; }
   if (!(await can('inspection.submit'))) { view.innerHTML = `<div class="card">${bi('err.forbidden')}</div>`; return; }
   const t = await byId('INSPECTION_TYPE', r.inspection_type_id);
-  const vendors = (await recs('VENDOR')).filter((v) => v.active !== false);
   const showCost = (await costModules()).includes('inspections');
   const draftKey = `insp-submit:${r.requirement_id}`;
   const draft = (await loadFormDraft(draftKey)) || {};
+  const vendors = pickable(await recs('VENDOR'), 'vendor_id', draft.vendor_id);
   const files = { cert: [], photo: [] };
   view.innerHTML = `<form class="card form-card" novalidate>
     <p><strong>${esc(r.requirement_code)}</strong> · ${t ? biName(t) : ''}</p>
@@ -393,8 +393,8 @@ export async function renderRequirementForm(view, ctx) {
   const rec = isNew ? { obligation_status: 'REQUIRED' } : await byId('INSPECTION_REQUIREMENT', params.id);
   if (!rec) { view.innerHTML = `<div class="card">${bi('err.not_found')}</div>`; return; }
   const eqs = (await recs('EQUIPMENT')).slice().sort(eqCompare);
-  const locs = (await recs('LOCATION')).filter((l) => l.active !== false);
-  const types = (await recs('INSPECTION_TYPE')).filter((t) => t.active !== false);
+  const locs = pickable(await recs('LOCATION'), 'location_id', rec.location_id);
+  const types = pickable(await recs('INSPECTION_TYPE'), 'inspection_type_id', rec.inspection_type_id);
   let users = [];
   if (await can('user.pickList')) { const u = await api('user.pickList', {}, { retry: true }); if (u.ok) users = u.data.items; }
   const byLoc = !rec.equipment_id && !!rec.location_id;
@@ -403,10 +403,10 @@ export async function renderRequirementForm(view, ctx) {
       <label class="check inline"><input type="radio" name="tg" value="eq" ${byLoc ? '' : 'checked'}><span>${bi('in.by_equipment')}</span></label>
       <label class="check inline"><input type="radio" name="tg" value="loc" ${byLoc ? 'checked' : ''}><span>${bi('in.by_location')}</span></label></div></div>
     <div class="form-grid">
-      <div id="tg-eq">${selectInput('equipment_id', 'module.equipment', eqs.map((e) => [e.equipment_id, `${esc(e.equipment_code)} · ${esc(nameText(e))}`]), rec.equipment_id)}</div>
+      <div id="tg-eq">${selectInput('equipment_id', 'module.equipment', eqs.map((e) => [e.equipment_id, `${esc(e.equipment_code)} · ${esc(nameText(e))}`]), rec.equipment_id, { keep: '' })}</div>
       <div id="tg-loc">${selectInput('location_id', 'field.location', locs.map((l) => [l.location_id, `${esc(l.location_code)} · ${esc(nameText(l))}`]), rec.location_id)}</div>
       ${selectInput('inspection_type_id', 'field.inspection_type', types.map((t) => [t.inspection_type_id, `${esc(t.code)} · ${esc(nameText(t))}`]), rec.inspection_type_id, { required: true })}
-      ${selectInput('owner_user_id', 'field.owner', users.map((u) => [u.user_id, esc(`${u.employee_code} · ${u.display_name}`)]), rec.owner_user_id)}
+      ${selectInput('owner_user_id', 'field.owner', users.map((u) => [u.user_id, esc(`${u.employee_code} · ${u.display_name}`)]), rec.owner_user_id, { keep: rec.owner_name || '' })}
       ${selectInput('obligation_status', 'in.obligation', [['REQUIRED', bi('obligation.REQUIRED')], ['VOLUNTARY', bi('obligation.VOLUNTARY')]], rec.obligation_status, { empty: null })}
     </div>
     <p class="form-err err" role="alert"></p>
