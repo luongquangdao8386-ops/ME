@@ -219,7 +219,8 @@ function importRowCheckD2_(x) {
     var last = null;
     chain.forEach(function (f) { var m = ms(f); if (m === null) return; if (last !== null && m < last) x.errs.push([f, 'TIME_ORDER_INVALID']); last = m; });
     if (ms('stopped_at') !== null && ms('restored_at') !== null && ms('restored_at') < ms('stopped_at')) x.errs.push(['restored_at', 'TIME_ORDER_INVALID']);
-    if (ms('repair_end_at') !== null && ms('repair_start_at') === null) x.errs.push(['repair_start_at', 'REQUIRED']);
+    // d4.63: không bắt duyệt → hồ sơ cũ không ghi giờ bắt đầu vẫn nhập được (như phiếu làm trong app)
+    if (ms('repair_end_at') !== null && ms('repair_start_at') === null && !approvalOff_()) x.errs.push(['repair_start_at', 'REQUIRED']);
   }
 }
 

@@ -97,7 +97,13 @@ export function withLocal(server, local, key) {
   return [...server, ...local.filter((r) => !has.has(r[key]))];
 }
 
-/** Phiếu tạo trên máy chưa gửi (maintenance.wo.create, repair.report): bản giả có nhãn Chờ cấp mã */
+/**
+ * d4.63 chế độ hồ sơ: không bắt duyệt và máy chủ có thao tác ghi một bước → ô mở sẵn (không phải bấm Bắt đầu), giờ bắt đầu không bắt buộc,
+ * việc đã xong lưu một lần. Máy chủ cũ hoặc bật duyệt → như trước.
+ */
+export async function recordMode(kind) { return approvalOff() && can(kind === 'WO' ? 'maintenance.record' : 'repair.record'); }
+
+/** Phiếu tạo trên máy chưa gửi (maintenance.wo.create/record, repair.report/record): bản giả có nhãn Chờ cấp mã */
 export function localCreations(ops) {
   const wos = [], reps = [];
   for (const o of ops) {
@@ -105,6 +111,13 @@ export function localCreations(ops) {
     const p = o.payload || {};
     if (o.action === 'maintenance.wo.create') {
       wos.push({ work_order_id: p.work_order_id, work_order_code: '', equipment_id: p.equipment_id, title_vi: p.title_vi || '', title_zh: p.title_zh || '', due_date: p.due_date || today(), status: 'DRAFT', priority: p.priority || 'NORMAL', created_by: uid(), _local: true, _op: o });
+    }
+    if (o.action === 'maintenance.record') {
+      const end = p.end_at || o.local_created_at;
+      wos.push({ ...p, title_vi: p.title_vi || '', title_zh: p.title_zh || '', work_order_code: '', due_date: String(end).slice(0, 10), end_at: end, status: 'COMPLETED', priority: 'NORMAL', created_by: uid(), _local: true, _op: o });
+    }
+    if (o.action === 'repair.record') {
+      reps.push({ ...p, symptom_vi: p.symptom_vi || '', symptom_zh: p.symptom_zh || '', repair_code: '', priority: 'NORMAL', status: 'COMPLETED', reported_by: uid(), reported_at: p.reported_at || o.local_created_at, repair_end_at: p.repair_end_at || o.local_created_at, _local: true, _op: o });
     }
     if (o.action === 'repair.report') {
       reps.push({ repair_id: p.repair_id, repair_code: '', equipment_id: p.equipment_id, symptom_vi: p.symptom_vi || '', symptom_zh: p.symptom_zh || '', severity: p.severity, priority: 'NORMAL', status: 'REPORTED', reported_by: uid(), reported_at: o.local_created_at, stopped_at: p.stopped_at || (p.machine_stopped ? o.local_created_at : ''), _local: true, _op: o });
@@ -117,8 +130,11 @@ export function localCreations(ops) {
 
 const num = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
 
-/** Trả [{field, key, vars?}] — field dạng results[<id>] để cuộn tới mục thiếu đầu tiên (C8) */
-export function woSubmitIssues(w, results, usage = []) {
+/**
+ * Trả [{field, key, vars?}] — field dạng results[<id>] để cuộn tới mục thiếu đầu tiên (C8).
+ * rec: chế độ hồ sơ — không đòi giờ bắt đầu; giờ kết thúc trống thì lấy lúc bấm Hoàn thành.
+ */
+export function woSubmitIssues(w, results, usage = [], rec = false) {
   const out = [];
   let anyFail = false;
   for (const r of results) {
@@ -135,9 +151,9 @@ export function woSubmitIssues(w, results, usage = []) {
   if (!w.overall_result) out.push({ field: 'overall_result', key: 'mt.issue.overall' });
   else if (anyFail && w.overall_result !== 'FAIL') out.push({ field: 'overall_result', key: 'mt.issue.overall_mismatch' });
   const s = Date.parse(w.start_at || ''), e = Date.parse(w.end_at || '');
-  if (!w.start_at) out.push({ field: 'start_at', key: 'mt.issue.start' });
-  if (!w.end_at) out.push({ field: 'end_at', key: 'mt.issue.end', now: 'end_at' });
-  if (w.start_at && w.end_at && (s > e || e > Date.now() + 5 * 60000)) out.push({ field: 'end_at', key: 'mt.issue.time_order' });
+  if (!w.start_at && !rec) out.push({ field: 'start_at', key: 'mt.issue.start' });
+  if (!w.end_at && !rec) out.push({ field: 'end_at', key: 'mt.issue.end', now: 'end_at' });
+  if (w.end_at && ((w.start_at && s > e) || e > Date.now() + 5 * 60000)) out.push({ field: 'end_at', key: 'mt.issue.time_order' });
   if (w.downtime_start_at && !w.downtime_end_at && !String(w.downtime_note || '').trim()) out.push({ field: 'downtime_note', key: 'mt.issue.downtime_note' });
   if (w.downtime_start_at && w.downtime_end_at && Date.parse(w.downtime_start_at) > Date.parse(w.downtime_end_at)) out.push({ field: 'downtime_end_at', key: 'mt.issue.time_order' });
   if (w.downtime_end_at && !w.downtime_start_at) out.push({ field: 'downtime_start_at', key: 'mt.issue.downtime_start' });
@@ -150,14 +166,21 @@ export function outOfRange(r, v) {
   return (lo !== null && v < lo) || (hi !== null && v > hi);
 }
 
-export function repairSubmitIssues(r, tasks) {
+/** Kết quả chung suy từ checklist: đủ mọi mục bắt buộc thì Đạt, có mục Không đạt thì Không đạt; không có checklist hoặc còn thiếu → '' */
+export function overallFromChecklist(results) {
+  if (!results.length) return '';
+  if (results.some((r) => r.result_status === 'FAIL')) return 'FAIL';
+  return results.some((r) => (r.required !== false && r.result_status !== 'PASS')) || !results.some((r) => r.result_status === 'PASS') ? '' : 'PASS';
+}
+
+export function repairSubmitIssues(r, tasks, rec = false) {
   const out = [];
-  if (!r.repair_start_at) out.push({ field: 'repair_start_at', key: 'rp.issue.start' });
-  if (!r.repair_end_at) out.push({ field: 'repair_end_at', key: 'rp.issue.end', now: 'repair_end_at' });
+  if (!r.repair_start_at && !rec) out.push({ field: 'repair_start_at', key: 'rp.issue.start' });
+  if (!r.repair_end_at && !rec) out.push({ field: 'repair_end_at', key: 'rp.issue.end', now: 'repair_end_at' });
   if (!r.test_run_result) out.push({ field: 'test_run_result', key: 'rp.issue.test_run' });
-  if (r.repair_start_at && r.repair_end_at && (Date.parse(r.repair_start_at) > Date.parse(r.repair_end_at) || Date.parse(r.repair_end_at) > Date.now() + 5 * 60000)) out.push({ field: 'repair_end_at', key: 'mt.issue.time_order' });
+  if (r.repair_end_at && ((r.repair_start_at && Date.parse(r.repair_start_at) > Date.parse(r.repair_end_at)) || Date.parse(r.repair_end_at) > Date.now() + 5 * 60000)) out.push({ field: 'repair_end_at', key: 'mt.issue.time_order' });
   if (r.stopped_at && r.restored_at && Date.parse(r.stopped_at) > Date.parse(r.restored_at)) out.push({ field: 'restored_at', key: 'mt.issue.time_order' });
-  if (r.stopped_at && !r.restored_at && !String(r.downtime_note || '').trim()) out.push({ field: 'downtime_note', key: 'mt.issue.downtime_note' });
+  if (r.stopped_at && !r.restored_at && !String(r.downtime_note || '').trim()) out.push(rec ? { field: 'restored_at', key: 'rp.issue.restored', now: 'restored_at' } : { field: 'downtime_note', key: 'mt.issue.downtime_note' });
   for (const t of tasks) if (t.status === 'PENDING' || t.status === 'IN_PROGRESS') out.push({ field: `tasks[${t.repair_task_id}]`, key: 'rp.issue.task_open', vars: { T: t.task_vi || t.task_zh || '' }, task: t.repair_task_id });
   return out;
 }
@@ -177,6 +200,7 @@ export function wireIssueList(view) {
   view.querySelectorAll('[data-goto]').forEach((b) => b.addEventListener('click', () => {
     const el = view.querySelector(`[data-field="${CSS.escape(b.dataset.goto)}"]`);
     if (!el) return;
+    const fold = el.closest('details'); if (fold) fold.open = true; // ô nằm trong "Thêm chi tiết"
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600);
   }));
@@ -375,8 +399,8 @@ export function qtyText(v, unit) {
 /** Quyền thao tác theo vai trò (chưa xét hồ sơ) */
 export async function workPerms() {
   const p = {};
-  for (const a of ['maintenance.view', 'maintenance.plan.edit', 'maintenance.checklist.edit', 'maintenance.wo.create', 'maintenance.assign', 'maintenance.execute',
-    'maintenance.submit', 'maintenance.accept', 'maintenance.cancel', 'maintenance.hours.record', 'repair.view', 'repair.report', 'repair.editReport', 'repair.assign',
+  for (const a of ['maintenance.view', 'maintenance.plan.edit', 'maintenance.checklist.edit', 'maintenance.wo.create', 'maintenance.record', 'maintenance.assign', 'maintenance.execute',
+    'maintenance.submit', 'maintenance.accept', 'maintenance.cancel', 'maintenance.hours.record', 'repair.view', 'repair.report', 'repair.record', 'repair.editReport', 'repair.assign',
     'repair.process', 'repair.submit', 'repair.accept', 'repair.cancel', 'repair.reopen', 'matreq.create', 'matreq.submit', 'matreq.approve', 'matreq.cancel',
     'usage.record', 'usage.confirm', 'work.cost.edit', 'part.replace', 'qr.print', 'doc.upload', 'user.pickList']) p[a] = await can(a);
   return p;

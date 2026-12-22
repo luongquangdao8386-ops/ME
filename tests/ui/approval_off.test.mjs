@@ -38,7 +38,7 @@ function setup() {
   return { env, c, eq, ktId, wo, rid };
 }
 
-test('iPhone KT (không được giao): Công việc không có nhóm Chờ nghiệm thu; phiếu BT Nháp → Bắt đầu làm → Hoàn thành; sự cố Mới báo → Bắt đầu sửa → Xong', async () => {
+test('iPhone KT (không được giao): Công việc không có nhóm Chờ nghiệm thu; phiếu BT Nháp → Hoàn thành, sự cố Mới báo → Xong; vẫn bấm Bắt đầu được khi muốn ghi giờ', async () => {
   const { env, ktId, wo, rid } = setup();
   const app = await openApp({ env, ...IPHONE });
   try {
@@ -55,9 +55,10 @@ test('iPhone KT (không được giao): Công việc không có nhóm Chờ nghi
     await page.click(`a.rec-card[href="#/maintenance/wo/${wo}"]`);
     await page.waitForSelector('#wo-start', { timeout: 15000 });
     let s = await steps(page);
-    assert.ok(s[0].includes('Bắt đầu làm'), s[0]);
+    assert.ok(s[0].includes('Chọn kết quả chung rồi bấm Hoàn thành'), s[0]); // d4.63: không bắt buộc bấm Bắt đầu làm
     await page.click('#wo-start');
-    await page.waitForSelector('#wo-submit', { timeout: 15000 });
+    await page.waitForSelector('#wo-start', { state: 'detached', timeout: 15000 });
+    await page.waitForSelector('#wo-submit');
     let w = env.rows('WorkOrders').find((x) => x.work_order_id === wo);
     assert.equal(w.status, 'IN_PROGRESS');
     assert.equal(w.assignee_user_id, ktId, 'người bắt đầu nhận việc');
@@ -81,12 +82,10 @@ test('iPhone KT (không được giao): Công việc không có nhóm Chờ nghi
     await go(page, `#/repairs/${rid}`);
     await page.waitForSelector('#rp-start', { timeout: 15000 });
     s = await steps(page);
-    assert.ok(s[0].includes('Bắt đầu sửa'), s[0]);
+    assert.ok(s[0].includes('Ghi việc đã làm') && s[0].includes('rồi bấm Xong'), s[0]);
     await page.click('#rp-start');
-    await page.waitForSelector('#rp-submit', { timeout: 15000 });
+    await page.waitForSelector('#rp-start', { state: 'detached', timeout: 15000 });
     assert.ok((await page.textContent('#rp-submit')).includes('Xong'));
-    await page.click('[data-now="repair_end_at"]');
-    await page.waitForFunction(() => document.querySelector('#f-re').value !== '');
     await page.click('[data-test="PASS"]');
     await page.waitForSelector('[data-test="PASS"].on');
     await page.waitForSelector('#rp-submit:not([disabled])');

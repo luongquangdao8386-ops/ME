@@ -994,9 +994,10 @@ function woSubmitErrors_(w, results, expect) {
   if (!w.overall_result) errs.push(fieldError_('overall_result', 'REQUIRED'));
   else if (anyFail && w.overall_result !== 'FAIL') errs.push(fieldError_('overall_result', 'OVERALL_RESULT_MISMATCH'));
   var s = tms_(w.start_at), e = tms_(w.end_at), nowMs = now_().getTime() + 5 * 60000;
-  if (s === null) errs.push(fieldError_('start_at', 'REQUIRED'));
+  // d4.63: không bắt duyệt → không ghi giờ bắt đầu thì để trống, không bắt buộc (C9: không tự điền)
+  if (s === null && !approvalOff_()) errs.push(fieldError_('start_at', 'REQUIRED'));
   if (e === null) errs.push(fieldError_('end_at', 'REQUIRED'));
-  if (s !== null && e !== null && (s > e || e > nowMs)) errs.push(fieldError_('end_at', 'TIME_ORDER_INVALID'));
+  if (e !== null && ((s !== null && s > e) || e > nowMs)) errs.push(fieldError_('end_at', 'TIME_ORDER_INVALID'));
   var ds = tms_(w.downtime_start_at), de = tms_(w.downtime_end_at);
   if (ds !== null && de === null && !trimStr_(w.downtime_note)) errs.push(fieldError_('downtime_note', 'REQUIRED'));
   if (ds !== null && de !== null && ds > de) errs.push(fieldError_('downtime_end_at', 'TIME_ORDER_INVALID'));

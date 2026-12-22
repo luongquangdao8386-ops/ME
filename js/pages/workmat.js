@@ -130,17 +130,21 @@ export async function workMatHtml(kind, work) {
         ${showCost && costOf(u) ? `<div class="small">${bi('mat.unit_cost')}: ${costOf(u)}</div>` : ''}
         ${u.note_vi || u.note_zh ? `<div class="muted small">${esc(u.note_vi || u.note_zh)}</div>` : ''}
         <div class="rec-badges">${useState(u)}</div></li>`).join('')}</ul>`;
+  // d4.63: hồ sơ đã xong mà không ghi vật tư gì → không hiện khung trống; đề nghị vật tư đi theo hệ thống của công ty nên chỉ mở sẵn khi đã có đề nghị
+  if (off && !data.reqs.length && !data.usage.length && !canReq && !canUse) return '';
+  const reqBtn = canReq ? `<div class="row"><button type="button" class="btn small" id="wm-req-new">${ICON.plus}<span>${bi('mat.req_new')}</span></button></div>` : '';
+  const reqBlock = off && !data.reqs.length ? '' : `<h4>${bi('tab.requests')}</h4><ul class="list">${reqHtml}</ul>${reqBtn}`;
+  const reqFold = off && !data.reqs.length && reqBtn ? `<details class="fold"><summary><span>${bi('tab.requests')}</span></summary>${reqBtn}</details>` : '';
   return `<section class="card" id="wm-card"><h3>${bi('mat.on_work')}</h3>
     <p class="muted small">${bi('tag.warehouse_not_connected')} — ${bi('mat.no_stock_note')}</p>
-    <h4>${bi('tab.requests')}</h4><ul class="list">${reqHtml}</ul>
-    ${canReq ? `<div class="row"><button type="button" class="btn small" id="wm-req-new">${ICON.plus}<span>${bi('mat.req_new')}</span></button></div>` : ''}
+    ${reqBlock}
     <h4>${bi('mat.actual_use')}</h4>${useHtml}
     <div class="row">
       ${canUse ? `<button type="button" class="btn small" id="wm-use-new">${ICON.plus}<span>${bi('mat.use_record')}</span></button>` : ''}
       ${canConfirm && pendingConfirm.length && level() >= 3 ? `<button type="button" class="btn small primary" id="wm-confirm" ${online ? '' : 'disabled'}>${ICON.check}<span>${bi('mat.confirm_all')} (${pendingConfirm.length})</span></button>` : ''}
       ${canCost ? `<button type="button" class="btn small" id="wm-cost" ${online ? '' : 'disabled'}>${bi('mat.cost_ref')}</button>` : ''}
     </div>
-    ${!online && (canConfirm || canCost) ? `<p class="muted small">${bi('sync.need_network')}</p>` : ''}
+    ${reqFold}${!online && (canConfirm || canCost) ? `<p class="muted small">${bi('sync.need_network')}</p>` : ''}
   </section>`;
 }
 

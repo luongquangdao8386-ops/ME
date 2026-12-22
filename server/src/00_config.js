@@ -5,7 +5,7 @@
  * ===================================================================== */
 
 var APP_ID = 'ME';
-var SERVER_VERSION = '1.0.0-d4.62';
+var SERVER_VERSION = '1.0.0-d4.63';
 var API_CONTRACT_VERSION = '1.0';
 var SCHEMA_VERSION = '1.5.9';  // 1.5.0 = Đợt 1; 1.5.2 = thêm 10 sheet Đợt 2; 1.5.3 = thêm 10 sheet Đợt 3; 1.5.4 = thêm ResetRuns, ResetFiles (Đợt 4);
                                // 1.5.5 = kế hoạch năm: MaintenancePlans.plan_group_id + sheet AnnualPlans ("đợt" 5, d4.18);
@@ -78,7 +78,7 @@ var SETTINGS_DEFAULTS = [
   ['email_max_attempts', 'INT', 3, false, 1, 'Số lần gửi lại email tối đa', '邮件最多重试次数'],
   ['gmail_enabled', 'BOOL', false, false, 1, 'Bật gửi Gmail', '启用Gmail发送'],
   ['app_base_url', 'STRING', '', false, 1, 'Địa chỉ app dùng trong link email', '邮件链接使用的应用地址'],
-  ['min_client_version', 'STRING', '1.0.0', true, 1, 'Phiên bản app tối thiểu (vd 1.0.0-d4.62; không cao hơn bản máy chủ)', '最低应用版本（如 1.0.0-d4.62；不高于服务器版本）'],
+  ['min_client_version', 'STRING', '1.0.0', true, 1, 'Phiên bản app tối thiểu (vd 1.0.0-d4.63; không cao hơn bản máy chủ)', '最低应用版本（如 1.0.0-d4.63；不高于服务器版本）'],
   ['client_timeout_seconds', 'INT', 30, true, 1, 'Thời gian chờ request thường (giây)', '普通请求超时（秒）'],
   ['client_long_timeout_seconds', 'INT', 55, true, 1, 'Thời gian chờ request dài (giây)', '长请求超时（秒）'],
   ['list_page_size', 'INT', 50, true, 1, 'Số dòng mỗi trang danh sách', '列表每页行数'],

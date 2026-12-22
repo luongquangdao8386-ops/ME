@@ -297,8 +297,8 @@ function repairSubmitErrors_(r, tasks, expect) {
   if (!r.repair_end_at) errs.push(fieldError_('repair_end_at', 'REQUIRED'));
   if (!r.test_run_result) errs.push(fieldError_('test_run_result', 'REQUIRED'));
   var s = tms_(r.repair_start_at), e = tms_(r.repair_end_at), nowMs = now_().getTime() + 5 * 60000;
-  if (s === null) errs.push(fieldError_('repair_start_at', 'REQUIRED'));
-  if (s !== null && e !== null && (s > e || e > nowMs)) errs.push(fieldError_('repair_end_at', 'TIME_ORDER_INVALID'));
+  if (s === null && !approvalOff_()) errs.push(fieldError_('repair_start_at', 'REQUIRED')); // d4.63: không bắt duyệt → giờ bắt đầu không bắt buộc
+  if (e !== null && ((s !== null && s > e) || e > nowMs)) errs.push(fieldError_('repair_end_at', 'TIME_ORDER_INVALID'));
   var st = tms_(r.stopped_at), rs = tms_(r.restored_at);
   if (st !== null && rs !== null && st > rs) errs.push(fieldError_('restored_at', 'TIME_ORDER_INVALID'));
   if (st !== null && rs === null && !trimStr_(r.downtime_note)) errs.push(fieldError_('downtime_note', 'REQUIRED'));

@@ -247,7 +247,7 @@ export function showErrors(root, errors) {
   }
   const g = $('.form-err', root);
   if (g) g.textContent = general.join(' · ');
-  if (first) first.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  if (first) { const fold = first.closest('details'); if (fold) fold.open = true; first.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
 }
 
 /* ---------------- Ghi trực tuyến (action loại mạng) ---------------- */

@@ -100,6 +100,7 @@ var HANDLERS_ = {
   'maintenance.plan.edit': function (ctx) { return maintenancePlanEdit_(ctx); },
   'maintenance.checklist.edit': function (ctx) { return maintenanceChecklistEdit_(ctx); },
   'maintenance.wo.create': function (ctx) { return maintenanceWoCreate_(ctx); },
+  'maintenance.record': function (ctx) { return maintenanceRecord_(ctx); },
   'maintenance.assign': function (ctx) { return maintenanceAssign_(ctx); },
   'maintenance.execute': function (ctx) { return maintenanceExecute_(ctx); },
   'maintenance.submit': function (ctx) { return maintenanceSubmit_(ctx); },
@@ -117,6 +118,7 @@ var HANDLERS_ = {
   'annual_plan.pdf': function (ctx) { return annualPlanPdf_(ctx); },
   'repair.view': function (ctx) { return repairView_(ctx); },
   'repair.report': function (ctx) { return repairReport_(ctx); },
+  'repair.record': function (ctx) { return repairRecord_(ctx); },
   'repair.editReport': function (ctx) { return repairEditReport_(ctx); },
   'repair.assign': function (ctx) { return repairAssign_(ctx); },
   'repair.process': function (ctx) { return repairProcess_(ctx); },
@@ -183,6 +185,14 @@ var PIN_WAIVERS_ = {
   'system.reset.status': function () { return true; },
   'system.reset.resume': function () { return true; }
 };
+
+/**
+ * d4.63: không bắt duyệt → thao tác duyệt/mở lại/sửa điều khoản trên hồ sơ không hỏi lại PIN (đã đăng nhập, có quyền và có nhật ký).
+ * VẪN hỏi PIN: thu hồi kiểm định, đóng hợp đồng, ghi lô Excel, và mọi việc quản trị (tài khoản, quyền, thiết lập, sao lưu, xóa sạch).
+ */
+['repair.accept', 'repair.reopen', 'maintenance.accept', 'matreq.approve', 'usage.confirm', 'part.approve', 'circuit.verify', 'circuit.drawing.approve',
+  'contract.editTerms', 'contract.renewal.approve', 'contract.service.accept', 'inspection.approve', 'annual_plan.approve'
+].forEach(function (a) { PIN_WAIVERS_[a] = function () { return approvalOff_(); }; });
 
 /** Thao tác làm đổi hạn: ghi xong thì tính lại Alerts ngay (không đợi trigger hằng ngày) */
 var DUE_ACTIONS_ = {

@@ -16,7 +16,7 @@ import { workMatHtml, wireWorkMat, workMatData, localUsageIds } from './workmat.
 import { replaceDialog } from './partreplace.js';
 import {
   myQueue, overlayRepair, localCreations, withLocal, repairSubmitIssues, statusBadge, prioBadges, eqText, uid, level, PRIORITIES, SEVERITIES,
-  queueWork, hasPending, mergeExecPayload, workerPick, pickCached, REPAIR_OPEN, nextStepHtml, wireNextStep, issueListHtml, wireIssueList, repairSelfPeople, pendingForMe
+  queueWork, hasPending, mergeExecPayload, workerPick, pickCached, REPAIR_OPEN, nextStepHtml, wireNextStep, issueListHtml, wireIssueList, repairSelfPeople, pendingForMe, recordMode
 } from '../work.js';
 import { eqCompare } from '../eqsort.js';
 
@@ -36,6 +36,15 @@ function downtimeText(r) {
   if (Number.isNaN(a) || Number.isNaN(b) || b < a) return '';
   return `${fmtNumber((b - a) / 3600000, 1)} h`;
 }
+
+/** Đang gõ vào ô vừa bị báo thiếu → bỏ dòng báo của ô đó */
+const clearBad = (e) => {
+  const f = e.target.closest('.fld.bad'), err = f && $(':scope > .ferr', f);
+  if (err) { err.textContent = ''; f.classList.remove('bad'); }
+};
+
+/** Danh mục nguyên nhân còn dùng (và mã đang ghi trên phiếu) */
+const causeList = (lookups, cur = '') => lookups.filter((l) => l.group_key === 'CAUSE' && (l.active !== false || l.code === cur)).sort((a, b) => String(a.code).localeCompare(String(b.code)));
 
 /** Phiếu sửa: bản máy chủ hoặc phiếu báo trên máy chưa gửi, đã áp các mục chờ gửi của tôi */
 async function repairsAll(ops) {
@@ -139,16 +148,25 @@ export async function renderReportForm(view, ctx) {
   const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort(eqCompare);
   const draftKey = editId ? 'rp-edit:' + editId : 'rp-new';
   const draft = (await loadFormDraft(draftKey)) || {};
+  // d4.63: "Đã sửa xong" → ghi cả việc đã làm, lưu một lần là thành hồ sơ Hoàn thành (repair.record)
+  const rec1 = !editId && await recordMode('REPAIR');
+  const causes = rec1 ? causeList(await recs('LOOKUP')) : [];
+  const users = rec1 && navigator.onLine && await can('repair.assign') ? await workerPick().catch(() => []) : [];
   const v0 = {
     equipment_id: draft.equipment_id ?? (rec ? rec.equipment_id : ((query && query.get('equipment')) || '')),
     symptom: draft.symptom ?? (rec ? (rec.symptom_vi || rec.symptom_zh || '') : ''),
     severity: draft.severity ?? (rec ? rec.severity : ''),
     stopped: draft.stopped ?? !!(rec && rec.stopped_at),
     stopped_at: draft.stopped_at ?? (rec ? toLocalInput(rec.stopped_at) : ''),
-    photos: editId ? [] : (draft.photos || [])
+    photos: editId ? [] : (draft.photos || []),
+    done: rec1 && !!(draft.done ?? (query && query.get('done') === '1')),
+    action: draft.action || '', repair_end_at: draft.repair_end_at || '', repair_start_at: draft.repair_start_at || '', restored_at: draft.restored_at || '',
+    test_run_result: draft.test_run_result || '', root_cause_code: draft.root_cause_code || '', assignee_user_id: draft.assignee_user_id || ''
   };
+  const nowLocal = toLocalInput(isoNowVN());
   const preEq = v0.equipment_id && eqs.find((e) => e.equipment_id === v0.equipment_id);
   view.innerHTML = `<form class="card form-card" novalidate>
+    ${rec1 ? `<div class="segs rec-mode">${[['0', 'rp.mode.open'], ['1', 'rp.mode.done']].map(([k, l]) => `<button type="button" class="seg${(k === '1') === v0.done ? ' on' : ''}" data-done="${k}" aria-pressed="${(k === '1') === v0.done}">${bi(l)}</button>`).join('')}</div>` : ''}
     <div class="form-grid">
       ${selectInput('equipment_id', 'module.equipment', eqs.map((e) => [e.equipment_id, esc(eqText(e))]), v0.equipment_id, { required: true, keep: editId ? '' : null })}
       <div class="fld" data-field="symptom"><label for="f-symptom">${bi('rp.symptom')} <span class="req">*</span></label>
@@ -158,17 +176,33 @@ export async function renderReportForm(view, ctx) {
         <div class="segs">${SEVERITIES.map((s) => `<button type="button" class="seg${v0.severity === s ? ' on s-sev-' + s.toLowerCase() : ''}" data-sev="${s}" aria-pressed="${v0.severity === s}">${bi('severity.' + s)}</button>`).join('')}</div>
         <div class="hint">${bi('rp.severity_hint')}</div><div class="ferr" role="alert"></div></fieldset>
       <div class="fld" data-field="stopped_at">
-        <label class="check"><input type="checkbox" id="f-stopped" ${v0.stopped ? 'checked' : ''}><span>${bi('rp.machine_stopped')}</span></label>
-        <div id="rp-stop-at" ${v0.stopped ? '' : 'hidden'}><label for="f-stopped_at">${bi('rp.stopped_at')}</label><input class="inp" type="datetime-local" id="f-stopped_at" value="${esc(v0.stopped_at || toLocalInput(isoNowVN()))}"></div>
+        <label class="check"><input type="checkbox" id="f-stopped" ${v0.stopped ? 'checked' : ''}><span id="rp-stop-label">${bi(v0.done ? 'rp.machine_was_stopped' : 'rp.machine_stopped')}</span></label>
+        <div id="rp-stop-at" ${v0.stopped ? '' : 'hidden'}><label for="f-stopped_at">${bi('rp.stopped_at')}</label><input class="inp" type="datetime-local" id="f-stopped_at" value="${esc(v0.stopped_at || (v0.done ? '' : nowLocal))}"></div>
         <div class="ferr" role="alert"></div></div>
+      ${rec1 ? `<div class="fld" data-field="restored_at" id="rp-restored" ${v0.done && v0.stopped ? '' : 'hidden'}><label for="f-restored_at">${bi('rp.ms.restored_at')}</label><input class="inp" type="datetime-local" id="f-restored_at" value="${esc(v0.restored_at || v0.repair_end_at || nowLocal)}"><div class="ferr" role="alert"></div></div>` : ''}
     </div>
+    ${rec1 ? `<section id="rp-done-box" ${v0.done ? '' : 'hidden'}>
+      <div class="form-grid">
+        <div class="fld" data-field="action"><label for="f-action">${bi('rp.action')} <span class="req">*</span></label>
+          <textarea class="inp" id="f-action" rows="3" maxlength="1000">${esc(v0.action)}</textarea><div class="ferr" role="alert"></div></div>
+        <div class="fld" data-field="repair_end_at"><label for="f-repair_end_at">${bi('rp.done_at')} <span class="req">*</span></label>
+          <input class="inp" type="datetime-local" id="f-repair_end_at" value="${esc(v0.repair_end_at || nowLocal)}"><div class="ferr" role="alert"></div></div>
+        <fieldset class="bi-pair" data-field="test_run_result"><legend>${bi('rp.test_run')} <span class="req">*</span></legend>
+          <div class="segs">${['PASS', 'FAIL'].map((x) => `<button type="button" class="seg${v0.test_run_result === x ? ' on s-' + x.toLowerCase() : ''}" data-test="${x}" aria-pressed="${v0.test_run_result === x}">${bi('check_result.' + x)}</button>`).join('')}</div><div class="ferr" role="alert"></div></fieldset>
+      </div>
+      <details class="fold" ${v0.repair_start_at || v0.root_cause_code || v0.assignee_user_id ? 'open' : ''}><summary><span>${bi('form.more')}</span></summary><div class="form-grid">
+        <div class="fld" data-field="repair_start_at"><label for="f-repair_start_at">${bi('rp.ms.repair_start_at')}</label><input class="inp" type="datetime-local" id="f-repair_start_at" value="${esc(v0.repair_start_at)}"><div class="ferr" role="alert"></div></div>
+        ${selectInput('root_cause_code', 'rp.root_cause', causes.map((c) => [c.code, `${esc(c.code)} · ${esc(nameText(c))}`]), v0.root_cause_code)}
+        ${users.length ? selectInput('assignee_user_id', 'rp.doer', users.map((x) => [x.user_id, esc(`${x.employee_code} · ${x.display_name}`)]), v0.assignee_user_id, { empty: 'rp.me' }) : ''}
+      </div></details>
+    </section>` : ''}
     ${preEq && !editId ? `<p class="muted small">${bi('rp.for_equipment', { C: esc(preEq.equipment_code) })}</p>` : ''}
     ${editId ? '' : `<section class="rp-photos"><h3>${bi('rp.photos')}</h3><div class="photos" id="rp-photo-list"></div>
       <label class="btn small file">${ICON.camera}<span>${bi('rp.add_photo')}</span><input type="file" accept="image/*" id="rp-photo" hidden></label>
       <p class="muted small">${bi('rp.photo_help', { N: MAX_PHOTOS })}</p></section>`}
     ${!navigator.onLine ? `<p class="banner info">${bi('rp.offline_report')}</p>` : ''}
     <p class="form-err err" role="alert"></p>
-    <div class="row form-actions"><button type="button" class="btn" id="fm-cancel">${bi('btn.cancel')}</button><button type="submit" class="btn primary" id="fm-save">${bi(editId ? 'btn.save' : 'rp.send')}</button></div>
+    <div class="row form-actions"><button type="button" class="btn" id="fm-cancel">${bi('btn.cancel')}</button><button type="submit" class="btn primary" id="fm-save">${bi(editId ? 'btn.save' : v0.done ? 'form.save_record' : 'rp.send')}</button></div>
   </form>`;
   const form = $('form', view);
   wireForm(form);
@@ -194,7 +228,41 @@ export async function renderReportForm(view, ctx) {
     $(':scope > .ferr', fs).textContent = '';
     saveDraft();
   }));
-  $('#f-stopped', form).addEventListener('change', (e) => { v.stopped = e.target.checked; $('#rp-stop-at', form).hidden = !v.stopped; if (v.stopped && !v.stopped_at) v.stopped_at = $('#f-stopped_at', form).value; saveDraft(); });
+  // ----- Đã sửa xong: ghi luôn việc đã làm (d4.63) -----
+  const paintDone = () => {
+    $$('[data-done]', form).forEach((b) => { const on = (b.dataset.done === '1') === v.done; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+    $('#rp-done-box', form).hidden = !v.done;
+    $('#rp-restored', form).hidden = !(v.done && v.stopped);
+    $('#rp-stop-label', form).innerHTML = bi(v.done ? 'rp.machine_was_stopped' : 'rp.machine_stopped');
+    $('#fm-save', form).innerHTML = bi(v.done ? 'form.save_record' : 'rp.send');
+  };
+  // Việc đã xong: giờ dừng máy phải tự chọn (điền sẵn "bây giờ" thì thành dừng 0 giờ); máy đang hỏng thì điền sẵn như trước
+  const syncStop = () => {
+    const el = $('#f-stopped_at', form);
+    if (v.done && (!v.stopped_at || v.stopped_at === nowLocal)) { v.stopped_at = ''; el.value = ''; }
+    else if (!v.done && !v.stopped_at) { el.value = nowLocal; if (v.stopped) v.stopped_at = nowLocal; }
+  };
+  if (rec1) {
+    form.addEventListener('input', clearBad);
+    $$('[data-done]', form).forEach((b) => b.addEventListener('click', () => { v.done = b.dataset.done === '1'; syncStop(); saveDraft(); paintDone(); }));
+    $('#f-action', form).addEventListener('input', (e) => { v.action = e.target.value; saveDraft(); });
+    for (const k of ['repair_end_at', 'restored_at', 'repair_start_at', 'root_cause_code', 'assignee_user_id']) {
+      const el = $('#f-' + k, form);
+      if (el) el.addEventListener('change', () => {
+        v[k] = el.value;
+        if (k === 'repair_end_at' && !v.restored_at) $('#f-restored_at', form).value = el.value; // máy chạy lại lúc sửa xong, trừ khi đã chọn giờ khác
+        saveDraft();
+      });
+    }
+    $$('[data-test]', form).forEach((b) => b.addEventListener('click', () => {
+      v.test_run_result = b.dataset.test;
+      $$('[data-test]', form).forEach((x) => { const on = x === b; x.className = 'seg' + (on ? ' on s-' + x.dataset.test.toLowerCase() : ''); x.setAttribute('aria-pressed', String(on)); });
+      const fs = $('[data-field="test_run_result"]', form);
+      fs.classList.remove('bad'); $(':scope > .ferr', fs).textContent = '';
+      saveDraft();
+    }));
+  }
+  $('#f-stopped', form).addEventListener('change', (e) => { v.stopped = e.target.checked; if (rec1) $('#rp-restored', form).hidden = !(v.done && v.stopped); $('#rp-stop-at', form).hidden = !v.stopped; if (v.stopped && !v.stopped_at) v.stopped_at = $('#f-stopped_at', form).value; saveDraft(); });
   $('#f-stopped_at', form).addEventListener('change', (e) => { v.stopped_at = e.target.value; saveDraft(); });
   const pin = $('#rp-photo', form);
   if (pin) pin.addEventListener('change', async () => {
@@ -216,6 +284,19 @@ export async function renderReportForm(view, ctx) {
     if (!v.severity) errs.push({ field: 'severity', key: 'rp.severity_required' });
     const stopIso = v.stopped ? fromLocalInput(v.stopped_at || $('#f-stopped_at', form).value) : '';
     if (v.stopped && stopIso && Date.parse(stopIso) > Date.now() + 5 * 60000) errs.push({ field: 'stopped_at', key: 'mt.issue.time_order' });
+    const dv = {}; // các ô của "Đã sửa xong"
+    if (v.done) {
+      for (const k of ['repair_end_at', 'repair_start_at', 'restored_at']) dv[k] = fromLocalInput($('#f-' + k, form).value);
+      if (!v.stopped) dv.restored_at = '';
+      const ms = (x) => Date.parse(x || ''), late = Date.now() + 5 * 60000;
+      if (!String(v.action || '').trim()) errs.push({ field: 'action', key: 'field.required' });
+      if (!dv.repair_end_at) errs.push({ field: 'repair_end_at', key: 'field.required' });
+      else if (ms(dv.repair_end_at) > late || (dv.repair_start_at && ms(dv.repair_start_at) > ms(dv.repair_end_at))) errs.push({ field: 'repair_end_at', key: 'mt.issue.time_order' });
+      if (v.stopped && !stopIso) errs.push({ field: 'stopped_at', key: 'field.required' });
+      if (v.stopped && !dv.restored_at) errs.push({ field: 'restored_at', key: 'field.required' });
+      else if (v.stopped && (ms(dv.restored_at) > late || ms(stopIso) > ms(dv.restored_at))) errs.push({ field: 'restored_at', key: 'mt.issue.time_order' });
+      if (!v.test_run_result) errs.push({ field: 'test_run_result', key: 'rp.issue.test_run' });
+    }
     if (errs.length) { showErrors(form, errs); return; }
     const btn = $('#fm-save', form);
     const sym = editId ? oneLangEdit('symptom', v.symptom, rec) : oneLang('symptom', v.symptom);
@@ -238,6 +319,11 @@ export async function renderReportForm(view, ctx) {
     }
     const p = { repair_id: uuid(), equipment_id: v.equipment_id, ...sym, severity: v.severity, reported_at: isoNowVN() };
     if (v.stopped) { p.machine_stopped = true; if (stopIso) p.stopped_at = stopIso; }
+    if (v.done) {
+      delete p.machine_stopped;
+      Object.assign(p, oneLang('action', v.action), { test_run_result: v.test_run_result });
+      for (const [k, x] of Object.entries({ ...dv, root_cause_code: v.root_cause_code, assignee_user_id: $('#f-assignee_user_id', form) ? v.assignee_user_id : '' })) if (x) p[k] = x;
+    }
     const photos = v.photos.slice();
     const queuePhoto = async (ph, i) => {
       const d = { document_id: uuid(), entity_type: 'REPAIR', entity_id: p.repair_id, kind: 'PHOTO_SITE', mime_type: 'image/jpeg', content_b64: ph.main_b64, ...photoLabel(i) };
@@ -245,7 +331,7 @@ export async function renderReportForm(view, ctx) {
       await queueWork('doc.upload', d, { entity_type: 'DOCUMENT', entity_id: d.document_id, expected_version: 0, parent_id: p.repair_id, chain: false });
     };
     busy(btn, true);
-    const res = await writeOrQueue('repair.report', p, { entity_type: 'REPAIR', entity_id: p.repair_id, chain: true });
+    const res = await writeOrQueue(v.done ? 'repair.record' : 'repair.report', p, { entity_type: 'REPAIR', entity_id: p.repair_id, chain: true });
     if (res.queued) {
       for (const [i, ph] of photos.entries()) await queuePhoto(ph, i);
       busy(btn, false);
@@ -270,7 +356,7 @@ export async function renderReportForm(view, ctx) {
     }
     busy(btn, false);
     await afterCommit();
-    toast(failed ? bi('rp.photos_failed', { N: failed }) : bi('rp.sent', { C: (res.data && res.data.display_code) || '' }), failed ? 'err' : 'ok');
+    toast(failed ? bi('rp.photos_failed', { N: failed }) : bi(v.done ? 'form.record_saved' : 'rp.sent', { C: (res.data && res.data.display_code) || '' }), failed ? 'err' : 'ok');
     navigate(`/repairs/${p.repair_id}`, { replace: true, from: view });
   });
 }
@@ -322,13 +408,15 @@ export async function renderRepair(view, ctx) {
   // d4.51: không bắt duyệt → KT nào cũng sửa được sự cố đang mở (kể cả chưa phân công), bấm Xong là hoàn thành
   const off = approvalOff();
   const canProc = p.process && (lead || mineAssigned || off) && !localNew;
-  const processing = r.status === 'IN_PROGRESS' && canProc;
   const canStart = canProc && (r.status === 'ASSIGNED' || (off && r.status === 'REPORTED'));
+  // d4.63 chế độ hồ sơ: ô mở sẵn, không phải bấm Bắt đầu sửa; ô ít dùng nằm trong "Thêm chi tiết"; phiếu xong chỉ hiện ô có dữ liệu
+  const rec = await recordMode('REPAIR');
+  const processing = canProc && (r.status === 'IN_PROGRESS' || (rec && canStart));
   // Phiếu cũ còn Chờ nghiệm thu từ lúc bắt duyệt: người sửa bấm Xong để đóng
   const showFinishOld = off && r.status === 'PENDING_ACCEPTANCE' && !r._local_submit && p.submit && (lead || mineAssigned || r.submitted_by === u) && !localNew;
   const online = navigator.onLine;
   const usageData = localNew ? { usage: [] } : await workMatData('REPAIR', r);
-  const issues = repairSubmitIssues(r, tasks);
+  const issues = repairSubmitIssues(r, tasks, rec);
   const notSelf = !repairSelfPeople(r, tasks0).includes(u);
   const showAccept = r.status === 'PENDING_ACCEPTANCE' && !r._local_submit && p.accept && notSelf;
   const queuedDocs = ops.filter((o) => o.action === 'doc.upload' && o.parent_id === r.repair_id && o.state !== 'REJECTED');
@@ -338,6 +426,7 @@ export async function renderRepair(view, ctx) {
   const who = r.assignee_name || biText('field.not_set');
   const doer = mineAssigned || !r.assignee_user_id || off;
   const next = localNew ? null
+    : rec && processing ? { key: 'rp.next.record', target: 'rp-submit', at: 'exec' }
     : off && ['REPORTED', 'ASSIGNED'].includes(r.status) ? (canStart ? { key: 'rp.next.start', target: 'rp-start', at: 'top' } : { key: 'rp.next.wait_start_any', wait: true })
       : off && r.status === 'IN_PROGRESS' ? (processing ? { key: 'rp.next.do_complete', target: 'rp-submit', at: 'exec' } : { key: 'rp.next.wait_complete', vars: { NAME: who }, wait: true })
         : off && r.status === 'PENDING_ACCEPTANCE' ? (r._local_submit ? { key: 'mt.next.wait_sync_done', wait: true } : showFinishOld ? { key: 'mt.next.finish_old', target: 'rp-finish', at: 'exec' } : showAccept ? { key: 'mt.next.accept', target: 'rp-accept', at: 'exec' } : { key: 'rp.next.wait_complete', vars: { NAME: who }, wait: true })
@@ -346,7 +435,7 @@ export async function renderRepair(view, ctx) {
         : r.status === 'IN_PROGRESS' ? (processing && doer ? { key: 'rp.next.do', target: 'rp-submit', at: 'exec' } : { key: 'rp.next.wait_submit', vars: { NAME: who }, wait: true })
           : r.status === 'PENDING_ACCEPTANCE' ? (r._local_submit ? { key: 'mt.next.wait_sync', wait: true } : showAccept ? { key: 'mt.next.accept', target: 'rp-accept', at: 'exec' } : { key: p.accept ? 'rp.self_no_accept' : 'mt.wait_accept', wait: true })
             : null;
-  const execLocked = ['REPORTED', 'ASSIGNED'].includes(r.status);
+  const execLocked = ['REPORTED', 'ASSIGNED'].includes(r.status) && !processing;
   const kv = (k, v) => (v ? `<div class="kv"><span>${bi(k)}</span><strong>${v}</strong></div>` : '');
   const dis = processing ? '' : 'disabled';
   const dt = (id, k, val, now = false) => `<div class="fld" data-field="${k}"><label for="f-${id}">${bi('rp.ms.' + k)}</label><div class="row"><input class="inp" type="datetime-local" id="f-${id}" data-time="${k}" value="${esc(toLocalInput(val))}" ${dis}>${now && processing ? `<button type="button" class="btn tiny" data-now="${k}">${bi('mt.now')}</button>` : ''}</div><div class="ferr"></div></div>`;
@@ -356,7 +445,7 @@ export async function renderRepair(view, ctx) {
     return `<div class="fld" data-field="${k}"><label for="f-${k}">${bi(labelKey)}</label>${area ? `<textarea class="inp" id="f-${k}" data-text="${k}" rows="2" maxlength="1000" ${dis}>${esc(val)}</textarea>` : `<input class="inp" type="text" id="f-${k}" data-text="${k}" maxlength="500" value="${esc(val)}" ${dis}>`}
       ${other ? `<div class="muted small">${esc(other)} <span class="tag mt">${bi('tag.machine_translated')}</span></div>` : ''}<div class="ferr"></div></div>`;
   };
-  const causes = (await recs('LOOKUP')).filter((l) => l.group_key === 'CAUSE' && (l.active !== false || l.code === r.root_cause_code)).sort((a, b) => String(a.code).localeCompare(String(b.code)));
+  const causes = causeList(await recs('LOOKUP'), r.root_cause_code);
   const vendors = (await recs('VENDOR')).filter((x) => !x.archived_at && (x.active !== false || x.vendor_id === r.vendor_id)).sort((a, b) => String(a.vendor_code).localeCompare(String(b.vendor_code)));
   // Danh sách người (việc con): không chờ mạng mỗi lần vẽ lại; lấy khi mở hộp thoại, có sẵn thì dùng để hiện tên
   const users = processing && online && p.pick ? (pickCached() || []) : [];
@@ -373,10 +462,48 @@ export async function renderRepair(view, ctx) {
         <button type="button" class="btn tiny" data-tedit="1" ${d}>${ICON.edit}<span>${bi('btn.edit')}</span></button></div>` : ''}
       <div class="ferr small"></div></li>`;
   };
-  const timeline = [['reported_at', r.reported_at], ['assigned_at', r.assigned_at], ['repair_start_at', r.repair_start_at], ['repair_end_at', r.repair_end_at], ['restored_at', r.restored_at], ['approved_at', r.approved_at]];
+  const timeline = [['reported_at', r.reported_at], ...(off ? [] : [['assigned_at', r.assigned_at]]), ['repair_start_at', r.repair_start_at], ['repair_end_at', r.repair_end_at], ['restored_at', r.restored_at], ['approved_at', r.approved_at]];
+  const msKey = (k) => (off && k === 'approved_at' ? 'mt.tl.completed' : 'rp.ms.' + k);
+  // Các ô của khung Xử lý (hai bố cục: đầy đủ khi bắt duyệt; chế độ hồ sơ: ô chính + Thêm chi tiết)
+  const F = {
+    start: dt('rs', 'repair_start_at', r.repair_start_at), end: dt('re', 'repair_end_at', r.repair_end_at, true),
+    stop: dt('sa', 'stopped_at', r.stopped_at), restored: dt('ra', 'restored_at', r.restored_at, true),
+    downtime: `<div class="fld" data-field="downtime_note"><label for="f-downtime_note">${bi('mt.downtime_note')}</label><input class="inp" type="text" id="f-downtime_note" maxlength="500" value="${esc(r.downtime_note || '')}" ${dis}><div class="ferr"></div></div>`,
+    cause: `<div class="fld" data-field="root_cause_code"><label for="f-root_cause_code">${bi('rp.root_cause')}</label><select class="inp sel" id="f-root_cause_code" ${dis}><option value="">${bi('field.choose')}</option>${causes.map((c) => `<option value="${esc(c.code)}"${c.code === r.root_cause_code ? ' selected' : ''}>${esc(c.code)} · ${esc(nameText(c))}</option>`).join('')}</select>${!causes.length ? `<div class="hint">${p.lookup ? `<a href="#/admin/catalog?tab=lookups&amp;group=CAUSE">${bi('rp.no_causes')}</a>` : bi('rp.no_causes')}</div>` : ''}<div class="ferr"></div></div>`,
+    vendor: `<div class="fld" data-field="vendor_id"><label for="f-vendor_id">${bi('rp.vendor')}</label><select class="inp sel" id="f-vendor_id" ${dis}><option value="">${bi('field.choose')}</option>${vendors.map((x) => `<option value="${esc(x.vendor_id)}"${x.vendor_id === r.vendor_id ? ' selected' : ''}>${esc(x.vendor_code)} · ${esc(nameText(x))}</option>`).join('')}</select><div class="ferr"></div></div>`,
+    test: `<fieldset class="bi-pair" data-field="test_run_result"><legend>${bi('rp.test_run')}</legend>
+      <div class="segs">${['PASS', 'FAIL'].map((x) => `<button type="button" class="seg${r.test_run_result === x ? ' on s-' + x.toLowerCase() : ''}" data-test="${x}" ${dis}>${bi('check_result.' + x)}</button>`).join('')}</div><div class="ferr"></div></fieldset>`,
+    tasks: `<h4>${bi('rp.tasks')}</h4>
+    <ul class="list rp-tasks">${tasks.length ? tasks.map(taskRow).join('') : `<li class="muted">${bi('field.not_set')}</li>`}</ul>
+    ${processing ? `<div class="row"><button type="button" class="btn small" id="rp-task-add">${ICON.plus}<span>${bi('rp.task_add')}</span></button></div>` : ''}`
+  };
+  const fullHtml = `<div class="form-grid">${F.start}${F.end}${F.stop}${F.restored}${F.downtime}${txt('diagnosis', 'rp.diagnosis', true)}${F.cause}${txt('action', 'rp.action', true)}${F.vendor}${txt('outside_service', 'rp.outside_service')}</div>
+    ${F.test}${txt('test_run_note', 'rp.test_run_note')}${F.tasks}`;
+  const has = (k) => !!(r[k] || r[k + '_vi'] || r[k + '_zh']);
+  const down = !!r.stopped_at;
+  const moreOpen = view._moreOpen ?? (['diagnosis', 'root_cause_code', 'vendor_id', 'outside_service', 'test_run_note'].some(has) || tasks.length > 0);
+  const recHtml = `<div class="form-grid">${txt('action', 'rp.action', true)}${F.end}${down ? F.restored + F.downtime : ''}</div>
+    ${processing && !r.repair_end_at ? `<p class="muted small">${bi('rp.end_auto')}</p>` : ''}${F.test}
+    <details class="fold" id="rp-more" ${moreOpen || issues.some((x) => String(x.field).startsWith('tasks[')) ? 'open' : ''}><summary><span>${bi('form.more')}</span></summary>
+      <div class="form-grid">${F.start}${F.stop}${down ? '' : F.restored + F.downtime}${txt('diagnosis', 'rp.diagnosis', true)}${F.cause}${F.vendor}${txt('outside_service', 'rp.outside_service')}${txt('test_run_note', 'rp.test_run_note')}</div>${F.tasks}</details>`;
+  // Không bắt duyệt mà không (còn) điền được → hiện gọn; còn nút Bắt đầu sửa (máy chủ cũ) thì vẫn hiện các ô khóa như trước
+  // Mốc thời gian: không bắt duyệt thì nằm cuối trang như phiếu bảo trì (phần cần điền lên trước)
+  const msHtml = `<section class="card"><h3>${bi(off ? 'rp.milestones_off' : 'rp.milestones')}</h3><ul class="list timeline">
+    ${timeline.map(([k, t]) => {
+      // Máy không dừng: mốc Hoạt động lại không áp dụng (không tự điền mốc, C9) — ghi rõ thay vì "Chưa có"
+      if (!t && k === 'restored_at' && !r.stopped_at) return `<li class="na"><span class="dot"></span><span>${bi(msKey(k))}</span><strong><span class="muted">${bi('rp.ms.not_stopped')}</span></strong></li>`;
+      return `<li class="${t ? 'done' : 'todo'}"><span class="dot"></span><span>${bi(msKey(k))}</span><strong>${t ? esc(fmtDateTime(t)) : `<span class="muted">${bi('field.not_set')}</span>`}</strong></li>`;
+    }).join('')}
+    </ul>${r.stopped_at ? `<p class="muted small">${bi('rp.stopped_at')}: ${esc(fmtDateTime(r.stopped_at))}${r.restored_at ? '' : ` · ${bi('rp.machine_down')}`}</p>` : ''}</section>`;
+  const readOnly = off && !processing && !canStart && r.status !== 'PENDING_ACCEPTANCE';
+  // Hồ sơ đã xong: chỉ những ô có dữ liệu (thiết bị, nguyên nhân, đơn vị, chạy thử, dừng máy đã ở khung đầu; giờ ở Mốc thời gian)
+  const read = [['action', 'rp.action'], ['diagnosis', 'rp.diagnosis'], ['outside_service', 'rp.outside_service'], ['test_run_note', 'rp.test_run_note']].filter(([k]) => has(k));
+  const readHtml = `${read.map(([k, l]) => `<div class="read-row"><span class="muted small">${bi(l)}</span><div>${biName(r, k)}</div></div>`).join('')}
+    ${r.downtime_note ? `<div class="read-row"><span class="muted small">${bi('mt.downtime_note')}</span><div>${esc(r.downtime_note)}</div></div>` : ''}
+    ${tasks.length ? F.tasks : ''}${!read.length && !r.downtime_note && !tasks.length ? `<p class="muted">${bi('field.not_set')}</p>` : ''}`;
   // Ảnh/tài liệu: người được giao (hoặc C3/C4) khi phiếu còn mở; người báo thêm ảnh hiện trường khi còn Mới báo.
   // Dựng sẵn trước khi thay nội dung màn để lúc vẽ lại (chọn nguyên nhân, Bây giờ…) trang không ngắn lại → giữ chỗ đang xem
-  const docWork = p.upload && REPAIR_OPEN.has(r.status) && (lead || mineAssigned);
+  const docWork = p.upload && (REPAIR_OPEN.has(r.status) ? (lead || mineAssigned || (rec && canProc)) : (rec && p.process && r.status === 'COMPLETED'));
   const docReporter = p.report && r.status === 'REPORTED' && r.reported_by === u;
   const docsHtml = localNew ? `<p class="muted small">${bi('rp.local_new_note')}</p>` : await docsTabHtml('REPAIR', r, {
     canUpload: docWork || docReporter, photoOnly: !docWork && docReporter,
@@ -407,10 +534,10 @@ export async function renderRepair(view, ctx) {
       ${r.cancel_reason ? kv('mt.cancel_reason', esc(r.cancel_reason)) : ''}
     </div>
     <div class="row">
-      ${canStart ? `<button type="button" class="btn primary" id="rp-start">${ICON.check}<span>${bi('rp.start')}</span></button>` : ''}
+      ${canStart ? `<button type="button" class="btn ${rec ? 'small' : 'primary'}" id="rp-start">${ICON.check}<span>${bi('rp.start')}</span></button>` : ''}
       ${p.assign && ['REPORTED', 'ASSIGNED', 'IN_PROGRESS'].includes(r.status) && !localNew ? `<button type="button" class="btn small${r.status === 'REPORTED' && !canStart ? ' primary' : ''}" id="rp-assign" ${online ? '' : 'disabled'}>${bi('rp.assign')}</button>` : ''}
       ${canEditReport ? `<a class="btn small" href="#/repairs/${esc(r.repair_id)}/edit">${ICON.edit}<span>${bi('rp.edit')}</span></a>` : ''}
-      ${p.replace && processing && e ? `<button type="button" class="btn small" id="rp-replace">${bi('part.replace')}</button>` : ''}
+      ${p.replace && processing && r.status === 'IN_PROGRESS' && e ? `<button type="button" class="btn small" id="rp-replace">${bi('part.replace')}</button>` : ''}
       ${canCancel ? `<button type="button" class="btn small" id="rp-cancel" ${online ? '' : 'disabled'}>${bi('rp.cancel')}</button>` : ''}
       ${p.reopen && ['COMPLETED', 'CANCELLED'].includes(r.status) && !localNew ? `<button type="button" class="btn small" id="rp-reopen" ${online ? '' : 'disabled'}>${bi('rp.reopen')}</button>` : ''}
       ${localNew ? '' : await recordPdfBtn('REPAIR', r.repair_id)}
@@ -419,34 +546,11 @@ export async function renderRepair(view, ctx) {
     ${localNew ? `<p class="muted small">${bi('rp.local_new_note')}</p>` : ''}
     ${nextStepHtml(next, 'top')}
   </section>
-  <section class="card"><h3>${bi('rp.milestones')}</h3><ul class="list timeline">
-    ${timeline.map(([k, t]) => {
-      // Máy không dừng: mốc Hoạt động lại không áp dụng (không tự điền mốc, C9) — ghi rõ thay vì "Chưa có"
-      if (!t && k === 'restored_at' && !r.stopped_at) return `<li class="na"><span class="dot"></span><span>${bi('rp.ms.' + k)}</span><strong><span class="muted">${bi('rp.ms.not_stopped')}</span></strong></li>`;
-      return `<li class="${t ? 'done' : 'todo'}"><span class="dot"></span><span>${bi('rp.ms.' + k)}</span><strong>${t ? esc(fmtDateTime(t)) : `<span class="muted">${bi('field.not_set')}</span>`}</strong></li>`;
-    }).join('')}
-    </ul>${r.stopped_at ? `<p class="muted small">${bi('rp.stopped_at')}: ${esc(fmtDateTime(r.stopped_at))}${r.restored_at ? '' : ` · ${bi('rp.machine_down')}`}</p>` : ''}</section>
-  ${!localNew && (['IN_PROGRESS', 'PENDING_ACCEPTANCE', 'COMPLETED'].includes(r.status) || canProc) ? `<section class="card exec-card" id="rp-exec">
+  ${off ? '' : msHtml}
+  ${(localNew ? r.status === 'COMPLETED' : ['IN_PROGRESS', 'PENDING_ACCEPTANCE', 'COMPLETED'].includes(r.status) || canProc) ? `<section class="card exec-card" id="rp-exec">
     <h3>${bi('rp.processing')}</h3>
-    ${execLocked ? `<p class="muted small">${bi('rp.exec_locked')}</p>` : ''}
-    <div class="form-grid">
-      ${dt('rs', 'repair_start_at', r.repair_start_at)}
-      ${dt('re', 'repair_end_at', r.repair_end_at, true)}
-      ${dt('sa', 'stopped_at', r.stopped_at)}
-      ${dt('ra', 'restored_at', r.restored_at, true)}
-      <div class="fld" data-field="downtime_note"><label for="f-downtime_note">${bi('mt.downtime_note')}</label><input class="inp" type="text" id="f-downtime_note" maxlength="500" value="${esc(r.downtime_note || '')}" ${dis}><div class="ferr"></div></div>
-      ${txt('diagnosis', 'rp.diagnosis', true)}
-      <div class="fld" data-field="root_cause_code"><label for="f-root_cause_code">${bi('rp.root_cause')}</label><select class="inp sel" id="f-root_cause_code" ${dis}><option value="">${bi('field.choose')}</option>${causes.map((c) => `<option value="${esc(c.code)}"${c.code === r.root_cause_code ? ' selected' : ''}>${esc(c.code)} · ${esc(nameText(c))}</option>`).join('')}</select>${!causes.length ? `<div class="hint">${p.lookup ? `<a href="#/admin/catalog?tab=lookups&amp;group=CAUSE">${bi('rp.no_causes')}</a>` : bi('rp.no_causes')}</div>` : ''}<div class="ferr"></div></div>
-      ${txt('action', 'rp.action', true)}
-      <div class="fld" data-field="vendor_id"><label for="f-vendor_id">${bi('rp.vendor')}</label><select class="inp sel" id="f-vendor_id" ${dis}><option value="">${bi('field.choose')}</option>${vendors.map((x) => `<option value="${esc(x.vendor_id)}"${x.vendor_id === r.vendor_id ? ' selected' : ''}>${esc(x.vendor_code)} · ${esc(nameText(x))}</option>`).join('')}</select><div class="ferr"></div></div>
-      ${txt('outside_service', 'rp.outside_service')}
-    </div>
-    <fieldset class="bi-pair" data-field="test_run_result"><legend>${bi('rp.test_run')}</legend>
-      <div class="segs">${['PASS', 'FAIL'].map((x) => `<button type="button" class="seg${r.test_run_result === x ? ' on s-' + x.toLowerCase() : ''}" data-test="${x}" ${dis}>${bi('check_result.' + x)}</button>`).join('')}</div><div class="ferr"></div></fieldset>
-    ${txt('test_run_note', 'rp.test_run_note')}
-    <h4>${bi('rp.tasks')}</h4>
-    <ul class="list rp-tasks">${tasks.length ? tasks.map(taskRow).join('') : `<li class="muted">${bi('field.not_set')}</li>`}</ul>
-    ${processing ? `<div class="row"><button type="button" class="btn small" id="rp-task-add">${ICON.plus}<span>${bi('rp.task_add')}</span></button></div>` : ''}
+    ${execLocked && !readOnly ? `<p class="muted small">${bi('rp.exec_locked')}</p>` : ''}
+    ${readOnly ? readHtml : rec ? recHtml : fullHtml}
     ${processing ? `<div class="row form-actions">
       <button type="button" class="btn" id="rp-save" ${dirty ? '' : 'disabled'}>${bi('btn.save')}</button>
       <button type="button" class="btn primary" id="rp-submit" ${issues.length || ov.blocked || ov.rejected.length ? 'disabled' : ''}>${off ? ICON.check : ''}${bi(off ? 'rp.done' : 'btn.submit_acceptance')}</button>
@@ -456,7 +560,8 @@ export async function renderRepair(view, ctx) {
     ${!processing && !showAccept && !showFinishOld ? nextStepHtml(next, 'exec') : ''}
   </section>` : ''}
   <section class="card tab-body"><h3>${bi('rp.photos')}</h3>${queuedDocs.length ? `<p class="muted small">${bi('mt.photos_queued', { N: queuedDocs.length })}</p>${queuedPhotoThumbs(queuedDocs)}` : ''}<div id="rp-docs">${docsHtml}</div></section>
-  ${localNew ? '' : await workMatHtml('REPAIR', r)}`;
+  ${localNew ? '' : await workMatHtml('REPAIR', r)}
+  ${off ? msHtml : ''}`;
   const repaint = () => renderRepair(view, ctx);
   if (!localNew) wireDocsTab($('#rp-docs', view), 'REPAIR', r, repaint);
   if (!localNew) wireWorkMat(view, 'REPAIR', r, repaint);
@@ -487,6 +592,7 @@ export async function renderRepair(view, ctx) {
   const rc = $('#f-root_cause_code', view); if (rc) rc.addEventListener('change', async () => { await setField('root_cause_code', rc.value); afterEdit(rc); });
   const vd = $('#f-vendor_id', view); if (vd) vd.addEventListener('change', async () => { await setField('vendor_id', vd.value); afterEdit(vd); });
   $$('[data-test]', view).forEach((b) => b.addEventListener('click', async () => { await setField('test_run_result', r.test_run_result === b.dataset.test ? '' : b.dataset.test); repaint(); }));
+  const mo = $('#rp-more', view); if (mo) mo.addEventListener('toggle', () => { view._moreOpen = mo.open; });
   // Việc con
   const setTask = async (id, patch) => { draft.tasks[id] = { ...(draft.tasks[id] || {}), ...patch }; await saveDraft(); };
   const taskStatus = async (id, s) => {
@@ -520,7 +626,7 @@ export async function renderRepair(view, ctx) {
   on('rp-left', () => {
     const first = issues[0];
     const el = first && (view.querySelector(`[data-field="${CSS.escape(first.field)}"]`) || $('#rp-exec', view));
-    if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); }
+    if (el) { const fold = el.closest('details'); if (fold) fold.open = true; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); }
     toast(issues.slice(0, 4).map((x) => bi(x.key, x.vars)).join(' · '), 'err');
   });
   wireIssueList(view);
@@ -528,8 +634,12 @@ export async function renderRepair(view, ctx) {
   const sendProcess = async (payload) => writeOrQueue('repair.process', payload, {
     local: !online || r._local || await hasPending(r.repair_id), entity_type: 'REPAIR', entity_id: r.repair_id, expected_version: Number(base.record_version || 0), chain: true, merge: mergeExecPayload
   });
-  const processPayload = () => {
+  const notStarted = r.status !== 'IN_PROGRESS';
+  const processPayload = (finish = false) => {
     const pl = { repair_id: r.repair_id, ...draft.fields };
+    // Chế độ hồ sơ: không bấm Bắt đầu sửa thì giờ bắt đầu để trống (máy chủ không tự điền); bấm Xong mà chưa ghi giờ xong thì là bây giờ
+    if (rec && notStarted && !r.repair_start_at) pl.repair_start_at = '';
+    if (rec && finish && !r.repair_end_at) pl.repair_end_at = isoNowVN();
     const ts = Object.entries(draft.tasks).map(([id, t]) => {
       const o = { repair_task_id: id };
       for (const k of ['assignee_user_id', 'task_vi', 'task_zh', 'result_vi', 'result_zh', 'start_at', 'end_at', 'status', 'remove']) if (t[k] !== undefined) o[k] = t[k];
@@ -556,8 +666,8 @@ export async function renderRepair(view, ctx) {
     busy(btn, true);
     // Lưu thay đổi còn trên form trước; ghi trực tuyến xong thì gửi nghiệm thu theo phiên bản mới (không thì xung đột phiên bản)
     let ver = base.record_version, savedFirst = false;
-    if (dirty) {
-      const r1 = await sendProcess(processPayload());
+    if (dirty || (rec && (notStarted || !r.repair_end_at))) {
+      const r1 = await sendProcess(processPayload(true));
       if (!r1.ok) { busy(btn, false); await afterWrite(r1); return; }
       await clearFormDraft(draftKey);
       if (!r1.queued && r1.record_version) { ver = r1.record_version; savedFirst = true; }

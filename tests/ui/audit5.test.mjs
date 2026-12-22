@@ -63,7 +63,7 @@ function doneWo(env, c, eq, title, extra = {}) {
 /* ---------------- G1 ---------------- */
 
 test('G1 số đo, giới hạn nhỏ hiện đủ chữ số trên phiếu (0,00125 không thành 0,001); số tính ra gọn 3 số lẻ; Excel giữ đủ và vẫn là số', openWith(async ({ page, wo }) => {
-  await go(page, `#/maintenance/wo/${wo}`, '.cl-item, .cl-res, [data-res]');
+  await go(page, `#/maintenance/wo/${wo}`, '.cl-item, .cl-res, .cl-read, [data-res]');
   const t = await page.evaluate(() => document.querySelector('main').textContent);
   assert.ok(/0\.0005\s*–\s*0\.0015/.test(t), 'giới hạn: ' + (t.match(/.{30}Ω.{10}/) || [''])[0]);
   assert.equal(await page.evaluate(() => (document.querySelector('[data-mv]') || {}).value || document.querySelector('main').textContent.match(/0\.00125/)[0]), '0.00125', 'số đo');

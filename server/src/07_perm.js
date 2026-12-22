@@ -34,6 +34,8 @@ var ACTION_TABLE_ = [
   'maintenance.plan.edit|maintenance|C/E|N N N N N Y Y|net|2|W',
   'maintenance.checklist.edit|maintenance|E|N N N N N Y Y|net|2|W',
   'maintenance.wo.create|maintenance|C|N Y N N N Y Y|offline|2|W',
+  // d4.63: việc đã làm xong ghi một lần là thành hồ sơ (chỉ khi không bắt duyệt)
+  'maintenance.record|maintenance|C+E|N Y N N N Y Y|offline|2|W',
   'maintenance.assign|maintenance|E|N N N N N Y Y|net|2|W',
   'maintenance.execute|maintenance|E|N ASG N N N Y Y|offline|2|W',
   'maintenance.submit|maintenance|E|N ASG N N N Y Y|offline|2|W',
@@ -53,6 +55,7 @@ var ACTION_TABLE_ = [
   // 4.4.4 Sửa chữa
   'repair.view|repairs|V|Y Y Y Y Y Y Y|cache|2|R',
   'repair.report|repairs|C|N Y Y Y Y Y Y|offline|2|W',
+  'repair.record|repairs|C+E|N Y N N N Y Y|offline|2|W',
   'repair.editReport|repairs|E|N OWN OWN OWN OWN Y Y|offline|2|W',
   'repair.assign|repairs|E|N N N N N Y Y|net|2|W',
   'repair.process|repairs|E|N ASG N N N Y Y|offline|2|W',

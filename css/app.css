@@ -818,6 +818,15 @@ details.more summary { cursor: pointer; min-height: 40px; display: flex; align-i
   .bnav-item .soon .sep { display: none; }
 }
 @media (min-width: 900px) { details.more summary { display: none; } }
+/* d4.63: "Thêm chi tiết" (ô ít dùng, đóng sẵn cả iPhone và web) và dòng chỉ xem của hồ sơ đã xong */
+.fold { margin: 12px 0 4px; border-top: 1px solid var(--line); }
+.fold > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 10px; color: var(--navy); font-size: 0.875rem; font-weight: 600; list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: ""; width: 8px; height: 8px; border-right: 2px solid var(--graphite); border-bottom: 2px solid var(--graphite); transform: rotate(-45deg); flex: none; margin-left: 2px; }
+.fold[open] > summary::before { transform: rotate(45deg); }
+.rec-mode { margin: 0 0 14px; }
+.read-row { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.read-row:first-of-type { border-top: 0; }
 .tag, .badge.t-navy, .pill { flex: none; }
 .tag.env { white-space: nowrap; }
 @media (min-width: 900px) {

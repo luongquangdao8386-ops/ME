@@ -41,6 +41,8 @@ function workDocOk_(ctx, entityType, kind, entity) {
   if (!entity) return false;
   // d4.51: không bắt duyệt → KT thêm ảnh/tài liệu vào mọi phiếu còn mở (không cần được giao)
   var off = approvalOff_();
+  // d4.63: phiếu Hoàn thành là hồ sơ → người làm được phiếu vẫn thêm được ảnh, biên bản
+  if (off && entity.status === 'COMPLETED' && can_(ctx, entityType === 'REPAIR' ? 'repair.process' : 'maintenance.execute', null)) return true;
   if (entityType === 'WORK_ORDER') return (off || entity.assignee_user_id === ctx.user.user_id) && !!WO_OPEN_[entity.status];
   if (entityType === 'REPAIR') {
     if ((off || repairAssignees_(entity).indexOf(ctx.user.user_id) >= 0) && !!REPAIR_OPEN_[entity.status]) return true;

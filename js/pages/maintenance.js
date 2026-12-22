@@ -20,7 +20,7 @@ import { replaceDialog } from './partreplace.js';
 import { yearTab, wireYearTab, setYear } from './mtyear.js';
 import {
   myQueue, overlayWorkOrder, localCreations, withLocal, woSubmitIssues, outOfRange, statusBadge, prioBadges, eqText, uid, level, PRIORITIES, SEVERITIES,
-  hasPending, mergeExecPayload, workerPick, WO_OPEN, nextStepHtml, wireNextStep, issueListHtml, wireIssueList, woSelfPeople, pendingForMe
+  hasPending, mergeExecPayload, workerPick, WO_OPEN, nextStepHtml, wireNextStep, issueListHtml, wireIssueList, woSelfPeople, pendingForMe, recordMode, overallFromChecklist
 } from '../work.js';
 import { eqCompare } from '../eqsort.js';
 
@@ -566,29 +566,69 @@ export async function renderWoForm(view, ctx) {
   const users = lead && navigator.onLine ? await workerPick() : [];
   const draftKey = 'wo-new';
   const draft = (await loadFormDraft(draftKey)) || {};
+  // d4.63: "Đã làm xong" → lưu một lần là thành hồ sơ Hoàn thành (maintenance.record); việc có checklist thì lập phiếu rồi điền như trước
+  const rec1 = await recordMode('WO');
+  let done = rec1 && !!(draft.done ?? (query && query.get('done') === '1'));
+  let overall = draft.overall_result || '';
   const preEq = (query && query.get('equipment')) || draft.equipment_id || '';
   view.innerHTML = `<form class="card form-card" novalidate>
+    ${rec1 ? `<div class="segs rec-mode">${[['0', 'mt.mode.open'], ['1', 'mt.mode.done']].map(([k, l]) => `<button type="button" class="seg${(k === '1') === done ? ' on' : ''}" data-done="${k}" aria-pressed="${(k === '1') === done}">${bi(l)}</button>`).join('')}</div>` : ''}
     <div class="form-grid">
       ${selectInput('equipment_id', 'module.equipment', eqs.map((e) => [e.equipment_id, esc(eqText(e))]), preEq, { required: true })}
       ${bilingualInputs('title', draft, { labelKey: 'mt.title' })}
+    </div>
+    <div class="form-grid" id="wo-todo-box" ${done ? 'hidden' : ''}>
       ${dateInput('due_date', 'mt.due_date', draft.due_date || today(), { required: true })}
       ${selectInput('checklist_template_id', 'mt.checklist', cls.map((c) => [c.template_id, `${esc(nameText(c.head, 'template_name'))} · ${esc(biText('mt.revision'))} ${c.revision}`]), draft.checklist_template_id || '')}
       ${lead ? selectInput('priority', 'wk.col.priority', PRIORITIES.map((x) => [x, bi('priority.' + x)]), draft.priority || 'NORMAL', { empty: null }) : ''}
       ${lead && users.length ? selectInput('assignee_user_id', 'wk.col.assignee', users.map((u) => [u.user_id, esc(`${u.employee_code} · ${u.display_name}`)]), draft.assignee_user_id || '') : ''}
+      <p class="muted small">${bi(lead ? 'mt.wo_new_help_lead' : rec1 ? 'mt.wo_new_help_off' : 'mt.wo_new_help')}</p>
     </div>
-    <p class="muted small">${bi(lead ? 'mt.wo_new_help_lead' : 'mt.wo_new_help')}</p>
+    ${rec1 ? `<section id="wo-done-box" ${done ? '' : 'hidden'}><div class="form-grid">
+        <div class="fld" data-field="end_at"><label for="f-end_at">${bi('mt.done_at')} <span class="req">*</span></label>
+          <input class="inp" type="datetime-local" id="f-end_at" value="${esc(draft.end_at || toLocalInput(isoNowVN()))}"><div class="ferr"></div></div>
+        <fieldset class="bi-pair" data-field="overall_result"><legend>${bi('mt.overall_result')} <span class="req">*</span></legend>
+          <div class="segs">${['PASS', 'FAIL'].map((x) => `<button type="button" class="seg${overall === x ? ' on s-' + x.toLowerCase() : ''}" data-overall="${x}" aria-pressed="${overall === x}">${bi('overall_result.' + x)}</button>`).join('')}</div><div class="ferr"></div></fieldset>
+        <div class="fld" data-field="result"><label for="f-result">${bi('mt.result_note')}</label><textarea class="inp" id="f-result" rows="2" maxlength="1000">${esc(draft.result || '')}</textarea><div class="ferr"></div></div>
+      </div>
+      <details class="fold" ${draft.start_at || draft.labor_minutes || draft.doer ? 'open' : ''}><summary><span>${bi('form.more')}</span></summary><div class="form-grid">
+        <div class="fld" data-field="start_at"><label for="f-start_at">${bi('mt.start_at')}</label><input class="inp" type="datetime-local" id="f-start_at" value="${esc(draft.start_at || '')}"><div class="ferr"></div></div>
+        <div class="fld" data-field="labor_minutes"><label for="f-labor_minutes">${bi('mt.labor_minutes')}</label><input class="inp num" inputmode="numeric" id="f-labor_minutes" value="${esc(draft.labor_minutes || '')}"><div class="ferr"></div></div>
+        ${lead && users.length ? selectInput('doer', 'rp.doer', users.map((u) => [u.user_id, esc(`${u.employee_code} · ${u.display_name}`)]), draft.doer || '', { empty: 'rp.me' }) : ''}
+      </div></details>
+      <p class="muted small">${bi('mt.done_help')}</p></section>` : ''}
     ${!navigator.onLine ? `<p class="banner info">${bi('mt.offline_create')}</p>` : ''}
     <p class="form-err err" role="alert"></p>
-    <div class="row form-actions"><button type="button" class="btn" id="fm-cancel">${bi('btn.cancel')}</button><button type="submit" class="btn primary" id="fm-save">${bi('btn.save')}</button></div>
+    <div class="row form-actions"><button type="button" class="btn" id="fm-cancel">${bi('btn.cancel')}</button><button type="submit" class="btn primary" id="fm-save">${bi(done ? 'form.save_record' : 'btn.save')}</button></div>
   </form>`;
   const form = $('form', view);
   wireForm(form);
+  const val = (k) => { const el = $('#f-' + k, form); return el ? el.value.trim() : ''; };
   const collect = () => ({
     equipment_id: readField(form, 'equipment_id'), title_vi: readField(form, 'title_vi'), title_zh: readField(form, 'title_zh'), due_date: readField(form, 'due_date'),
     checklist_template_id: readField(form, 'checklist_template_id') || '', ...(lead ? { priority: readField(form, 'priority') } : {}),
     ...(lead && $('#f-assignee_user_id', form) ? { assignee_user_id: readField(form, 'assignee_user_id') || '' } : {})
   });
-  form.addEventListener('input', () => saveFormDraft(draftKey, collect()));
+  const saveDraft = () => saveFormDraft(draftKey, { ...collect(), ...(rec1 ? { done, overall_result: overall, end_at: val('end_at'), result: val('result'), start_at: val('start_at'), labor_minutes: val('labor_minutes'), doer: val('doer') } : {}) });
+  form.addEventListener('input', saveDraft);
+  if (rec1) form.addEventListener('input', (e) => { // đang gõ vào ô vừa bị báo thiếu → bỏ dòng báo của ô đó
+    const f = e.target.closest('.fld.bad'), err = f && $(':scope > .ferr', f);
+    if (err) { err.textContent = ''; f.classList.remove('bad'); }
+  });
+  $$('[data-done]', form).forEach((b) => b.addEventListener('click', () => {
+    done = b.dataset.done === '1';
+    $$('[data-done]', form).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+    $('#wo-todo-box', form).hidden = done; $('#wo-done-box', form).hidden = !done;
+    $('#fm-save', form).innerHTML = bi(done ? 'form.save_record' : 'btn.save');
+    saveDraft();
+  }));
+  $$('[data-overall]', form).forEach((b) => b.addEventListener('click', () => {
+    overall = b.dataset.overall;
+    $$('[data-overall]', form).forEach((x) => { x.className = 'seg' + (x === b ? ' on s-' + overall.toLowerCase() : ''); x.setAttribute('aria-pressed', String(x === b)); });
+    const fs = $('[data-field="overall_result"]', form);
+    fs.classList.remove('bad'); $(':scope > .ferr', fs).textContent = '';
+    saveDraft();
+  }));
   $('#fm-cancel', form).addEventListener('click', () => back('/maintenance'));
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -596,14 +636,24 @@ export async function renderWoForm(view, ctx) {
     const errs = [];
     if (!v.equipment_id) errs.push({ field: 'equipment_id', key: 'field.required' });
     if (!v.title_vi && !v.title_zh) errs.push({ field: 'title', key: 'field.required' });
-    if (!v.due_date) errs.push({ field: 'due_date', key: v.due_date === null ? 'field.invalid_date' : 'field.required' });
-    if (errs.length) { showErrors(form, errs); return; }
     const p = { work_order_id: uuid() };
-    Object.entries(v).forEach(([k, x]) => { if (x !== '' && x !== null && x !== undefined) p[k] = x; });
+    if (done) {
+      const end = fromLocalInput(val('end_at')), start = fromLocalInput(val('start_at')), lm = parseNumberInput(val('labor_minutes'), { integer: true });
+      if (!end) errs.push({ field: 'end_at', key: 'field.required' });
+      else if (Date.parse(end) > Date.now() + 5 * 60000 || (start && Date.parse(start) > Date.parse(end))) errs.push({ field: 'end_at', key: 'mt.issue.time_order' });
+      if (!overall) errs.push({ field: 'overall_result', key: 'mt.issue.overall' });
+      if (lm.error) errs.push({ field: 'labor_minutes', key: 'field.invalid' });
+      Object.assign(p, { equipment_id: v.equipment_id, end_at: end, overall_result: overall }, val('result') ? oneLang('result', val('result')) : {});
+      for (const [k, x] of Object.entries({ title_vi: v.title_vi, title_zh: v.title_zh, start_at: start, labor_minutes: lm.value, assignee_user_id: val('doer') })) if (x !== '' && x !== null && x !== undefined) p[k] = x;
+    } else {
+      if (!v.due_date) errs.push({ field: 'due_date', key: v.due_date === null ? 'field.invalid_date' : 'field.required' });
+      Object.entries(v).forEach(([k, x]) => { if (x !== '' && x !== null && x !== undefined) p[k] = x; });
+      if (!navigator.onLine) delete p.assignee_user_id; // giao việc cần mạng
+    }
+    if (errs.length) { showErrors(form, errs); return; }
     const btn = $('#fm-save', form);
-    if (!navigator.onLine) delete p.assignee_user_id; // giao việc cần mạng
     busy(btn, true);
-    const res = await writeOrQueue('maintenance.wo.create', p, { entity_type: 'WORK_ORDER', entity_id: p.work_order_id, chain: true });
+    const res = await writeOrQueue(done ? 'maintenance.record' : 'maintenance.wo.create', p, { entity_type: 'WORK_ORDER', entity_id: p.work_order_id, chain: true });
     busy(btn, false);
     if (res.queued) {
       await clearFormDraft(draftKey);
@@ -614,7 +664,7 @@ export async function renderWoForm(view, ctx) {
     if (!res.ok) { if (res.code === 'VALIDATION_ERROR') { showErrors(form, res.errors); return; } await handleWriteError(res); return; }
     await clearFormDraft(draftKey);
     await afterCommit();
-    toast(bi('form.saved'), 'ok');
+    toast(done ? bi('form.record_saved', { C: (res.data && res.data.display_code) || '' }) : bi('form.saved'), 'ok');
     navigate(`/maintenance/wo/${p.work_order_id}`, { replace: true, from: view });
   });
 }
@@ -656,19 +706,26 @@ export async function renderWorkOrder(view, ctx) {
   const off = approvalOff();
   const canExec = p.execute && (lead || mineAssigned || off) && !localNew;
   const executing = (off ? ['DRAFT', 'ASSIGNED', 'IN_PROGRESS'] : ['ASSIGNED', 'IN_PROGRESS']).includes(w.status) && canExec;
-  const started = w.status === 'IN_PROGRESS';
-  const canStart = executing && !started;
+  const running = w.status === 'IN_PROGRESS';
+  const canStart = executing && !running;
+  // d4.63 chế độ hồ sơ: checklist và khung Thực hiện mở sẵn, không phải bấm Bắt đầu làm; ô ít dùng trong "Thêm chi tiết"; phiếu xong chỉ hiện ô có dữ liệu
+  const rec = await recordMode('WO');
+  const started = running || (rec && canStart);
   // Phiếu cũ còn Chờ nghiệm thu từ lúc bắt duyệt: người làm (KT) bấm Hoàn thành để đóng
   const showFinishOld = off && w.status === 'PENDING_ACCEPTANCE' && !w._local_submit && p.submit && (lead || mineAssigned || w.submitted_by === u) && !localNew;
   const online = navigator.onLine;
   const usageData = await workMatData('WO', w);
-  const chk = woSubmitIssues(w, results, usageData.usage);
+  // Đủ checklist thì Kết quả chung tự ra (chọn lại được); không có checklist thì người làm chọn
+  const autoOverall = rec && executing && !w.overall_result ? overallFromChecklist(results) : '';
+  if (autoOverall) w.overall_result = autoOverall;
+  const chk = woSubmitIssues(w, results, usageData.usage, rec);
   const notSelf = !woSelfPeople(w, results0).includes(u);
   const showAccept = w.status === 'PENDING_ACCEPTANCE' && !w._local_submit && p.accept && notSelf;
   // Bước tiếp theo: ai bấm gì; phiếu Nháp/Đã giao việc thì checklist và khung Thực hiện còn khóa tới khi bấm Bắt đầu làm
   const who = w.assignee_name || biText('field.not_set');
   const doer = mineAssigned || !w.assignee_user_id || off;
   const next = localNew ? null
+    : rec && executing ? { key: results.length ? 'mt.next.record_cl' : 'mt.next.record', target: 'wo-submit', at: 'exec' }
     : off && ['DRAFT', 'ASSIGNED'].includes(w.status) ? (canStart ? { key: 'mt.next.start', target: 'wo-start', at: 'top' } : { key: 'mt.next.wait_start_any', wait: true })
       : off && w.status === 'IN_PROGRESS' ? (executing ? { key: 'mt.next.do_complete', target: 'wo-submit', at: 'exec' } : { key: 'mt.next.wait_complete', vars: { NAME: who }, wait: true })
         : off && w.status === 'PENDING_ACCEPTANCE' ? (w._local_submit ? { key: 'mt.next.wait_sync_done', wait: true } : showFinishOld ? { key: 'mt.next.finish_old', target: 'wo-finish', at: 'exec' } : showAccept ? { key: 'mt.next.accept', target: 'wo-accept', at: 'exec' } : { key: 'mt.next.wait_complete', vars: { NAME: who }, wait: true })
@@ -678,8 +735,10 @@ export async function renderWorkOrder(view, ctx) {
                 : w.status === 'PENDING_ACCEPTANCE' ? (w._local_submit ? { key: 'mt.next.wait_sync', wait: true } : showAccept ? { key: 'mt.next.accept', target: 'wo-accept', at: 'exec' } : { key: p.accept ? 'mt.self_no_accept' : 'mt.wait_accept', wait: true })
                   : null;
   const submitKey = off ? 'btn.complete' : 'btn.submit_acceptance';
-  const execLocked = ['DRAFT', 'ASSIGNED'].includes(w.status);
-  const lockNote = execLocked ? `<p class="muted small">${bi('mt.exec_locked')}</p>` : '';
+  const execLocked = ['DRAFT', 'ASSIGNED'].includes(w.status) && !(executing && started);
+  // Hồ sơ đã xong (hoặc người chỉ xem) khi không bắt duyệt: hiện gọn, không hiện ô khóa
+  const readOnly = off && !executing && w.status !== 'PENDING_ACCEPTANCE';
+  const lockNote = execLocked && !readOnly ? `<p class="muted small">${bi('mt.exec_locked')}</p>` : '';
   const queuedDocs = ops.filter((o) => o.action === 'doc.upload' && o.parent_id === w.work_order_id && o.state !== 'REJECTED').length;
   const isHours = plan && plan.interval_type === 'OPERATING_HOURS';
   const kv = (k, v) => (v ? `<div class="kv"><span>${bi(k)}</span><strong>${v}</strong></div>` : '');
@@ -700,10 +759,40 @@ export async function renderWorkOrder(view, ctx) {
       ${(r.note_vi && r.note_zh && r.i18n_meta && r.i18n_meta.note && r.i18n_meta.note.state === 'MACHINE') ? `<div class="muted small">${esc(r.i18n_meta.note.src === 'vi' ? r.note_zh : r.note_vi)} <span class="tag mt">${bi('tag.machine_translated')}</span></div>` : ''}
       <div class="ferr small"></div></div>`;
   };
+  // Các ô của khung Thực hiện (hai bố cục như phiếu sửa chữa)
+  const F = {
+    start: `<div class="fld" data-field="start_at"><label for="f-start_at">${bi('mt.start_at')}</label><input class="inp" type="datetime-local" id="f-start_at" value="${esc(toLocalInput(w.start_at))}" ${executing && started ? '' : 'disabled'}><div class="ferr"></div></div>`,
+    end: `<div class="fld" data-field="end_at"><label for="f-end_at">${bi('mt.end_at')}</label><div class="row"><input class="inp" type="datetime-local" id="f-end_at" value="${esc(toLocalInput(w.end_at))}" ${executing && started ? '' : 'disabled'}>${executing && started ? `<button type="button" class="btn tiny" id="wo-end-now">${bi('mt.now')}</button>` : ''}</div><div class="ferr"></div></div>`,
+    ds: `<div class="fld" data-field="downtime_start_at"><label for="f-downtime_start_at">${bi('mt.downtime_start')}</label><input class="inp" type="datetime-local" id="f-downtime_start_at" value="${esc(toLocalInput(w.downtime_start_at))}" ${executing && started ? '' : 'disabled'}><div class="ferr"></div></div>`,
+    de: `<div class="fld" data-field="downtime_end_at"><label for="f-downtime_end_at">${bi('mt.downtime_end')}</label><input class="inp" type="datetime-local" id="f-downtime_end_at" value="${esc(toLocalInput(w.downtime_end_at))}" ${executing && started ? '' : 'disabled'}><div class="ferr"></div></div>`,
+    dn: `<div class="fld" data-field="downtime_note"><label for="f-downtime_note">${bi('mt.downtime_note')}</label><input class="inp" type="text" id="f-downtime_note" maxlength="500" value="${esc(w.downtime_note || '')}" ${executing && started ? '' : 'disabled'}><div class="ferr"></div></div>`,
+    labor: `<div class="fld" data-field="labor_minutes"><label for="f-labor_minutes">${bi('mt.labor_minutes')}</label><input class="inp num" inputmode="numeric" id="f-labor_minutes" value="${esc(w.labor_minutes ?? '')}" ${executing && started ? '' : 'disabled'}><div class="ferr"></div></div>`,
+    hours: `${isHours || (w.operating_hours !== '' && w.operating_hours !== null && w.operating_hours !== undefined) ? `<div class="fld" data-field="operating_hours"><label for="f-operating_hours">${bi('mt.hours_at_work')}</label><input class="inp num" inputmode="decimal" id="f-operating_hours" value="${esc(w.operating_hours ?? '')}" ${executing && started ? '' : 'disabled'}><div class="ferr"></div></div>` : ''}`,
+    overall: `<fieldset class="bi-pair" data-field="overall_result"><legend>${bi('mt.overall_result')}</legend>
+      <div class="segs">${['PASS', 'FAIL'].map((v) => `<button type="button" class="seg${w.overall_result === v ? ' on s-' + v.toLowerCase() : ''}" data-overall="${v}" ${executing && started && !(v === 'PASS' && chk.anyFail) ? '' : 'disabled'}>${bi('overall_result.' + v)}</button>`).join('')}</div>
+      ${chk.anyFail ? `<p class="muted small">${bi('mt.fail_forces_overall')}</p>` : ''}<div class="ferr"></div></fieldset>`,
+    note: `<div class="fld" data-field="result"><label for="f-result">${bi('mt.result_note')}</label><input class="inp" type="text" id="f-result" maxlength="1000" value="${esc(w.result_vi || w.result_zh || '')}" ${executing && started ? '' : 'disabled'}></div>`
+  };
+  const fullHtml = `<div class="form-grid">${F.start}${F.end}${F.ds}${F.de}${F.dn}${F.labor}${F.hours}</div>${F.overall}${F.note}`;
+  const moreOpen = view._moreOpen ?? !!(w.downtime_start_at || w.downtime_end_at || w.downtime_note || (w.labor_minutes !== '' && w.labor_minutes !== null && w.labor_minutes !== undefined));
+  const recHtml = `${F.overall}${autoOverall ? `<p class="muted small">${bi('mt.overall_auto')}</p>` : ''}${F.note}
+    <div class="form-grid">${F.end}${F.hours}</div>${executing && !w.end_at ? `<p class="muted small">${bi('mt.end_auto')}</p>` : ''}
+    <details class="fold" id="wo-more" ${moreOpen || chk.issues.some((x) => /^downtime/.test(x.field)) ? 'open' : ''}><summary><span>${bi('form.more')}</span></summary>
+      <div class="form-grid">${F.start}${F.labor}${F.ds}${F.de}${F.dn}</div></details>`;
+  // Hiện gọn: chỉ ô có dữ liệu, checklist thành danh sách
+  const filled = (v) => v !== '' && v !== null && v !== undefined;
+  const readHtml = [
+    ['mt.start_at', w.start_at && esc(fmtDateTime(w.start_at))], ['mt.end_at', w.end_at && esc(fmtDateTime(w.end_at))],
+    ['mt.downtime_start', w.downtime_start_at && esc(fmtDateTime(w.downtime_start_at))], ['mt.downtime_end', w.downtime_end_at && esc(fmtDateTime(w.downtime_end_at))],
+    ['mt.downtime_note', esc(w.downtime_note || '')], ['mt.labor_minutes', filled(w.labor_minutes) ? esc(fmtNumber(w.labor_minutes)) : ''],
+    ['mt.hours_at_work', filled(w.operating_hours) ? esc(fmtNumber(w.operating_hours)) : ''], ['mt.result_note', w.result_vi || w.result_zh ? biName(w, 'result') : '']
+  ].filter(([, v]) => v).map(([k, v]) => `<div class="read-row"><span class="muted small">${bi(k)}</span><div>${v}</div></div>`).join('') || `<p class="muted">${bi('field.not_set')}</p>`;
+  const resultRow = (r) => `<div class="read-row cl-read" data-field="results[${esc(r.result_id)}]"><div><span class="cl-no">${esc(r.step_no)}</span> ${biName(r, 'label')}</div>
+      <div>${badge('check_result.' + (r.result_status || 'PENDING'))}${filled(r.measured_value) ? ` <strong>${esc(fmtNumber(r.measured_value))} ${esc(r.unit || '')}</strong>` : ''}${r.result_type === 'NUMBER' ? ` <span class="muted small">(${bi('mt.allowed_range')}: ${rangeText(r)})</span>` : ''}${r.note_vi || r.note_zh ? ` <span class="small">${biName(r, 'note')}</span>` : ''}</div></div>`;
   // Ảnh trước/sau: người được giao (hoặc C3/C4) khi phiếu còn mở. Dựng sẵn trước khi thay nội dung màn để lúc vẽ lại
   // (đổi ô, lưu) trang không ngắn lại giữa chừng → giữ nguyên chỗ đang xem
   const docsHtml = localNew ? `<p class="muted small">${bi('mt.local_new_note')}</p>` : await docsTabHtml('WORK_ORDER', w, {
-    canUpload: (await can('doc.upload')) && (lead || mineAssigned || off) && WO_OPEN.has(w.status),
+    canUpload: (await can('doc.upload')) && (WO_OPEN.has(w.status) ? (lead || mineAssigned || off) : (rec && p.execute && w.status === 'COMPLETED')),
     photoButtons: ['mt.photo_before', 'mt.photo_after'].map(photoButton)
   });
   // Đổi ô liên tiếp → nhiều lần vẽ chạy cùng lúc: chỉ lần bắt đầu sau cùng (nháp mới nhất) được ghi lên màn, lần cũ xong
@@ -728,9 +817,9 @@ export async function renderWorkOrder(view, ctx) {
       ${w.cancel_reason ? kv('mt.cancel_reason', esc(w.cancel_reason)) : ''}
     </div>
     <div class="row">
-      ${canStart && (w.status === 'ASSIGNED' || off) ? `<button type="button" class="btn primary" id="wo-start">${ICON.check}<span>${bi('mt.start')}</span></button>` : ''}
+      ${canStart && (w.status === 'ASSIGNED' || off) ? `<button type="button" class="btn ${rec ? 'small' : 'primary'}" id="wo-start">${ICON.check}<span>${bi('mt.start')}</span></button>` : ''}
       ${p.assign && ['DRAFT', 'ASSIGNED', 'IN_PROGRESS'].includes(w.status) && !localNew ? `<button type="button" class="btn small" id="wo-assign" ${online ? '' : 'disabled'}>${bi('mt.assign')}</button>` : ''}
-      ${p.replace && executing && started && e ? `<button type="button" class="btn small" id="wo-replace">${bi('part.replace')}</button>` : ''}
+      ${p.replace && executing && running && e ? `<button type="button" class="btn small" id="wo-replace">${bi('part.replace')}</button>` : ''}
       ${p.cancel && !localNew && ((lead && WO_OPEN.has(w.status)) || (!lead && w.status === 'DRAFT' && w.created_by === u)) ? `<button type="button" class="btn small" id="wo-cancel" ${online ? '' : 'disabled'}>${bi('mt.cancel')}</button>` : ''}
       ${localNew ? '' : await recordPdfBtn('WORK_ORDER', w.work_order_id)}
     </div>
@@ -738,23 +827,11 @@ export async function renderWorkOrder(view, ctx) {
     ${localNew ? `<p class="muted small">${bi('mt.local_new_note')}</p>` : ''}
     ${nextStepHtml(next, 'top')}
   </section>
-  ${results.length ? `<section class="card" id="wo-checklist"><h3>${bi('mt.checklist')}</h3>${lockNote}${results.map(resultCard).join('')}</section>` : ''}
+  ${results.length ? `<section class="card" id="wo-checklist"><h3>${bi('mt.checklist')}</h3>${lockNote}${readOnly ? results.map(resultRow).join('') : results.map(resultCard).join('')}</section>` : ''}
   <section class="card exec-card" id="wo-exec">
     <h3>${bi('mt.execution')}</h3>
     ${lockNote}
-    <div class="form-grid">
-      <div class="fld" data-field="start_at"><label for="f-start_at">${bi('mt.start_at')}</label><input class="inp" type="datetime-local" id="f-start_at" value="${esc(toLocalInput(w.start_at))}" ${executing && started ? '' : 'disabled'}><div class="ferr"></div></div>
-      <div class="fld" data-field="end_at"><label for="f-end_at">${bi('mt.end_at')}</label><div class="row"><input class="inp" type="datetime-local" id="f-end_at" value="${esc(toLocalInput(w.end_at))}" ${executing && started ? '' : 'disabled'}>${executing && started ? `<button type="button" class="btn tiny" id="wo-end-now">${bi('mt.now')}</button>` : ''}</div><div class="ferr"></div></div>
-      <div class="fld" data-field="downtime_start_at"><label for="f-downtime_start_at">${bi('mt.downtime_start')}</label><input class="inp" type="datetime-local" id="f-downtime_start_at" value="${esc(toLocalInput(w.downtime_start_at))}" ${executing && started ? '' : 'disabled'}><div class="ferr"></div></div>
-      <div class="fld" data-field="downtime_end_at"><label for="f-downtime_end_at">${bi('mt.downtime_end')}</label><input class="inp" type="datetime-local" id="f-downtime_end_at" value="${esc(toLocalInput(w.downtime_end_at))}" ${executing && started ? '' : 'disabled'}><div class="ferr"></div></div>
-      <div class="fld" data-field="downtime_note"><label for="f-downtime_note">${bi('mt.downtime_note')}</label><input class="inp" type="text" id="f-downtime_note" maxlength="500" value="${esc(w.downtime_note || '')}" ${executing && started ? '' : 'disabled'}><div class="ferr"></div></div>
-      <div class="fld" data-field="labor_minutes"><label for="f-labor_minutes">${bi('mt.labor_minutes')}</label><input class="inp num" inputmode="numeric" id="f-labor_minutes" value="${esc(w.labor_minutes ?? '')}" ${executing && started ? '' : 'disabled'}><div class="ferr"></div></div>
-      ${isHours || (w.operating_hours !== '' && w.operating_hours !== null && w.operating_hours !== undefined) ? `<div class="fld" data-field="operating_hours"><label for="f-operating_hours">${bi('mt.hours_at_work')}</label><input class="inp num" inputmode="decimal" id="f-operating_hours" value="${esc(w.operating_hours ?? '')}" ${executing && started ? '' : 'disabled'}><div class="ferr"></div></div>` : ''}
-    </div>
-    <fieldset class="bi-pair" data-field="overall_result"><legend>${bi('mt.overall_result')}</legend>
-      <div class="segs">${['PASS', 'FAIL'].map((v) => `<button type="button" class="seg${w.overall_result === v ? ' on s-' + v.toLowerCase() : ''}" data-overall="${v}" ${executing && started && !(v === 'PASS' && chk.anyFail) ? '' : 'disabled'}>${bi('overall_result.' + v)}</button>`).join('')}</div>
-      ${chk.anyFail ? `<p class="muted small">${bi('mt.fail_forces_overall')}</p>` : ''}<div class="ferr"></div></fieldset>
-    <div class="fld" data-field="result"><label for="f-result">${bi('mt.result_note')}</label><input class="inp" type="text" id="f-result" maxlength="1000" value="${esc(w.result_vi || w.result_zh || '')}" ${executing && started ? '' : 'disabled'}></div>
+    ${readOnly ? readHtml : rec ? recHtml : fullHtml}
     ${executing && started ? `<div class="row form-actions">
       <button type="button" class="btn" id="wo-save" ${dirty ? '' : 'disabled'}>${bi('btn.save')}</button>
       <button type="button" class="btn primary" id="wo-submit" ${chk.issues.length || ov.blocked || ov.rejected.length ? 'disabled' : ''}>${off ? ICON.check : ''}${bi(submitKey)}</button>
@@ -767,7 +844,7 @@ export async function renderWorkOrder(view, ctx) {
   <section class="card tab-body"><h3>${bi('mt.photos')}</h3>${queuedDocs ? `<p class="muted small">${bi('mt.photos_queued', { N: queuedDocs })}</p>` : ''}<div id="wo-docs">${docsHtml}</div></section>
   ${localNew ? '' : await workMatHtml('WO', w)}
   <section class="card"><h3>${bi('mt.timeline')}</h3><ul class="list timeline">
-    ${(off ? [['mt.tl.created', w.created_at], ['mt.tl.assigned', w.assigned_at], ['mt.start_at', w.start_at], ['mt.end_at', w.end_at], ['mt.tl.completed', w.approved_at]]
+    ${(off ? [['mt.tl.created', w.created_at], ['mt.start_at', w.start_at], ['mt.end_at', w.end_at], ['mt.tl.completed', w.approved_at]]
     : [['mt.tl.created', w.created_at], ['mt.tl.assigned', w.assigned_at], ['mt.start_at', w.start_at], ['mt.end_at', w.end_at], ['mt.tl.submitted', w.submitted_at], ['mt.tl.accepted', w.approved_at]])
       .map(([k, t]) => `<li class="${t ? 'done' : 'todo'}"><span class="dot"></span><span>${bi(k)}</span><strong>${t ? esc(fmtDateTime(t)) : `<span class="muted">${bi('field.not_set')}</span>`}</strong></li>`).join('')}</ul></section>`;
   const repaint = () => renderWorkOrder(view, ctx);
@@ -789,12 +866,17 @@ export async function renderWorkOrder(view, ctx) {
     a.dataset.leave = '1';
     a.addEventListener('blur', () => { delete a.dataset.leave; setTimeout(() => afterEdit(), 0); }, { once: true });
   };
+  /** Chế độ hồ sơ: sửa mục Không đạt cuối cùng thành Đạt → bỏ Kết quả chung Không đạt đã tự chọn (để tự ra lại theo checklist) */
+  const clearAutoFail = async (id) => {
+    if (!rec || w.overall_result !== 'FAIL' || !results.some((x) => x.result_id === id && x.result_status === 'FAIL')) return;
+    if (!results.some((x) => x.result_id !== id && x.result_status === 'FAIL')) await setField('overall_result', '');
+  };
   $$('[data-res]', view).forEach((b) => b.addEventListener('click', async () => {
     const id = b.dataset.res, v = b.dataset.v;
     const r = results.find((x) => x.result_id === id);
     await setRes(id, 'result_status', r.result_status === v && v !== 'PENDING' ? 'PENDING' : v);
     // Có mục Không đạt → Kết quả chung chỉ được Không đạt (C7)
-    if (v === 'FAIL') await setField('overall_result', 'FAIL');
+    if (v === 'FAIL') await setField('overall_result', 'FAIL'); else await clearAutoFail(id);
     repaint();
   }));
   // Đang gõ số đo (iPhone: bàn phím số không có nút Xong, ô chỉ "change" khi chạm ra ngoài): báo ngay ngoài giới hạn,
@@ -855,19 +937,21 @@ export async function renderWorkOrder(view, ctx) {
     if (!el) return false;
     const box = el.closest('[data-field]'), err = box && $('.ferr', box);
     if (err) err.textContent = biText('field.invalid');
+    const fold = el.closest('details'); if (fold) fold.open = true;
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     toast(bi('field.invalid'), 'err');
     return true;
   };
   const rn = $('#f-result', view); if (rn) rn.addEventListener('change', async () => { const l = oneLang('result', rn.value); await setField('result_vi', l.result_vi || ''); await setField('result_zh', l.result_zh || ''); afterEdit(rn); });
   $$('[data-overall]', view).forEach((b) => b.addEventListener('click', async () => { await setField('overall_result', b.dataset.overall); repaint(); }));
+  const mo = $('#wo-more', view); if (mo) mo.addEventListener('toggle', () => { view._moreOpen = mo.open; });
   on('wo-end-now', async () => { await setField('end_at', isoNowVN()); repaint(); });
   // Nút "Bây giờ" trong danh sách mục còn thiếu
   $$('[data-now]', view).forEach((b) => b.addEventListener('click', async () => { await setField(b.dataset.now, isoNowVN()); repaint(); }));
   on('wo-left', () => {
     const first = chk.issues[0];
     const el = first && (view.querySelector(`[data-field="${CSS.escape(first.field)}"]`) || $('#wo-exec', view));
-    if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); }
+    if (el) { const fold = el.closest('details'); if (fold) fold.open = true; el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); }
     toast(chk.issues.slice(0, 4).map((x) => bi(x.key, x.vars)).join(' · '), 'err');
   });
   wireIssueList(view);
@@ -876,8 +960,12 @@ export async function renderWorkOrder(view, ctx) {
   const sendExec = async (payload) => writeOrQueue('maintenance.execute', payload, {
     local: !online || w._local || await hasPending(w.work_order_id), entity_type: 'WORK_ORDER', entity_id: w.work_order_id, expected_version: Number(base.record_version || 0), chain: true, merge: mergeExecPayload
   });
-  const execPayload = () => {
+  const execPayload = (finish = false) => {
     const pl = { work_order_id: w.work_order_id, ...draft.fields };
+    // Chế độ hồ sơ: không bấm Bắt đầu làm thì giờ bắt đầu để trống (máy chủ không tự điền); Hoàn thành mà chưa ghi giờ xong thì là bây giờ
+    if (rec && !running && !w.start_at) pl.start_at = '';
+    if (rec && finish && !w.end_at) pl.end_at = isoNowVN();
+    if (finish && autoOverall) pl.overall_result = autoOverall;
     const rs = Object.entries(draft.results).map(([id, v]) => ({ result_id: id, ...v }));
     if (rs.length) pl.results = rs;
     return pl;
@@ -912,8 +1000,8 @@ export async function renderWorkOrder(view, ctx) {
     // Lưu thay đổi còn trên form trước, rồi gửi nghiệm thu (gửi tuần tự, 5.1.1 mục 2); ghi trực tuyến xong thì gửi theo
     // phiên bản mới (không thì xung đột phiên bản)
     let ver = base.record_version, savedFirst = false;
-    if (dirty) {
-      const r1 = await sendExec(execPayload());
+    if (dirty || (rec && (!running || !w.end_at || autoOverall))) {
+      const r1 = await sendExec(execPayload(true));
       if (!r1.ok && !r1.queued) { busy(btn, false); await afterWrite(r1); return; }
       await clearFormDraft(draftKey);
       if (!r1.queued && r1.record_version) { ver = r1.record_version; savedFirst = true; }

@@ -61,6 +61,7 @@ test('C1 chỉ ghi giờ hoạt động lại mà chưa ghi giờ dừng máy: n
   await go(page, '#/maintenance/wo/' + id, '#wo-submit');
   assert.equal(await page.isDisabled('#wo-submit'), false);
   const now = await page.inputValue('#f-end_at');
+  await page.click('#wo-more > summary'); // d4.63: ô ít dùng nằm trong Thêm chi tiết
   await page.fill('#f-downtime_end_at', now);
   await page.locator('#f-downtime_end_at').blur();
   await page.waitForSelector('#wo-save:not([disabled])');
@@ -108,6 +109,7 @@ test('C2b phiếu sửa: như trên', openWith(async ({ env, page, id }) => {
 
 test('C3 số phút công gõ sai: báo ngay ở ô, không cho Lưu / Hoàn thành kèm số cũ', openWith(async ({ env, page, id }) => {
   await go(page, '#/maintenance/wo/' + id, '#wo-submit');
+  await page.click('#wo-more > summary'); // d4.63: ô ít dùng nằm trong Thêm chi tiết
   await page.fill('#f-labor_minutes', '30p');
   await page.locator('#f-labor_minutes').blur();
   await until(() => page.locator('[data-field="labor_minutes"] .ferr').evaluate((e) => !!e.textContent.trim()), 'dòng báo dưới ô');
