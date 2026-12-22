@@ -12,7 +12,7 @@ Rà lần lượt 7 phiên trong cùng một cuộc trò chuyện, xong phiên n
 | --- | --- | --- | --- | --- |
 | Mốc | Chạy toàn bộ test trên d4.55 | Xong | d4.55 | 268/268 máy chủ, 158/159 giao diện |
 | 1 | Lưu dữ liệu, đồng bộ, mất mạng, ghi trùng | Xong | d4.56 | 37 test mới, danh sách ở "Lỗi đã sửa" |
-| 2 | Thiết bị, khu vực, cửa đọc cho Checksheet và ISO | Đang làm | | |
+| 2 | Thiết bị, khu vực, cửa đọc cho Checksheet và ISO | Xong | d4.57 | 26 test mới, danh sách ở "Lỗi đã sửa" |
 | 3 | Bảo trì, lịch bảo dưỡng theo năm, sửa chữa | Chưa | | |
 | 4 | Kho vật tư, hợp đồng, kiểm định, lộ điện, nhắc hạn, Excel | Chưa | | |
 | 5 | Báo cáo, hồ sơ tháng, bản in | Chưa | | |
@@ -51,8 +51,25 @@ App:
 - Bộ nhớ máy lỗi làm mất danh sách trên máy; tải lại toàn bộ bị đứt thì mất dữ liệu cũ; hai lượt đồng bộ chồng nhau giữ bản cũ mãi.
 - Mở bằng PIN lúc máy chủ chậm thì không tự nối lại; mục chờ không tự gửi khi app đang mở; đổi quyền xong màn không vẽ lại; qua nửa đêm app giữ "hôm qua".
 
+### Phiên 2 — d4.57 (test: `tests/server/audit2.test.mjs`, `tests/ui/audit2.test.mjs`)
+Máy chủ:
+- Ghép phiếu với ngày kế hoạch (cửa đọc `feed.maintenance`, Kế hoạch năm, lịch tháng): ngày không có phiếu lấy mất phiếu của ngày khác cùng tháng; phiếu hủy che phiếu làm lại cùng ngày. Dạng dữ liệu gửi Checksheet/ISO không đổi.
+- Sửa hồ sơ mà ô mã để trống (app, Excel) thì cấp mã mới → tem đã in thành sai. Nay giữ mã.
+- Thiết bị đã lưu trữ vẫn sửa được; đặt "Ngừng sử dụng" mà không lưu trữ thì phiếu vẫn sinh. Nay chặn, báo rõ.
+- Thiết bị đã lưu trữ: không ngừng được yêu cầu kiểm định và kế hoạch của nó nên nhắc hạn mãi; tủ, phụ tải, loại kiểm định, người làm, khóa thông số, đơn vị đã ngừng thì sửa phần khác cũng bị báo lỗi.
+
+App:
+- Sửa hồ sơ có khu vực / nhà cung cấp / loại / người phụ trách đã ngừng dùng: ô hiện trống, bấm Lưu là mất.
+- Bản nháp sửa dở từ trước đưa giá trị cũ đè lên thay đổi của người khác.
+- Ô số làm tròn 3 số lẻ rồi lưu luôn số đã tròn (0,0125 thành 0,013).
+- Thông số: mất đơn vị ngoài danh sách của app, mất giá trị chữ của thông số riêng.
+- "Gồm thiết bị ngừng sử dụng" chỉ đọc 200 dòng đầu; in quá 240 tem thì báo lỗi; tem báo cáo đã lưu mời in mà không in được.
+- Mất mạng: quét tem vật tư, hợp đồng, tủ, lộ, báo cáo không mở được dù dữ liệu có trên máy.
+- Thêm nhiều thiết bị: mất phản hồi rồi sửa tiếp và Lưu lại thì phần sửa mất, có dòng mới hoặc mã nhập tay thì kẹt; nháp ngày hỏng khi mở trên màn khác bề rộng.
+
 ## Chờ anh quyết
-(chưa có)
+1. **Dùng lại thiết bị đã lưu trữ:** ảnh cũ vẫn ở chế độ riêng tư (chỉ tải xuống được, không hiện thẳng). Có muốn tự mở chia sẻ lại khi bấm Dùng lại không?
+2. **Lưu trữ thiết bị:** yêu cầu kiểm định của máy đó vẫn nhắc hạn cho tới khi mở yêu cầu và bấm ngừng. Có muốn app tự ngừng nhắc cùng lúc không?
 
 ## Ghi chú cho phiên sau
 - Phiên 3: thao tác phụ (`usage.record`, `part.replace`, `doc.upload`) có tăng phiên bản phiếu làm hàng chờ tự xung đột không; `plangroup.js` vẽ lại làm mất chữ đang nhập (test hỏng khi máy chậm).
