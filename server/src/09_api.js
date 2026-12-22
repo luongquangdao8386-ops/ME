@@ -349,6 +349,13 @@ function loginWithBootstrap_(req, data) {
   return out;
 }
 
+/** Lỗi không liên quan tới việc thao tác đã ghi hay chưa: trả luôn */
+var NO_REPLAY_CODES_ = { SERVER_BUSY: 1, SYSTEM_MAINTENANCE: 1, SYSTEM_NOT_READY: 1, OPERATION_ID_REUSED: 1, RECOVERY_REQUIRED: 1, REAUTH_REQUIRED: 1, AUTH_REQUIRED: 1 };
+
+function replayAfterError_(ctx) {
+  try { return opPrev_(ctx); } catch (e) { return null; }
+}
+
 function dispatchInner_(req, viaPush) {
   if (typeof req.action !== 'string' || typeof req.payload !== 'object' || req.payload === null || Array.isArray(req.payload)) {
     throw validationError_([fieldError_('action', 'REQUIRED')]);
@@ -387,7 +394,15 @@ function dispatchInner_(req, viaPush) {
   // 8. Hỏi lại PIN — sau khi đã biết người dùng có quyền (không hỏi PIN người không có quyền)
   if (def.net === 'pin' && !verifyReauth_(ctx, req.reauth_token) && !(PIN_WAIVERS_[req.action] && PIN_WAIVERS_[req.action](ctx))) throw apiError_('REAUTH_REQUIRED');
   ctx.viaPush = !!viaPush;
-  var out = HANDLERS_[req.action](ctx);
+  var out;
+  try {
+    out = HANDLERS_[req.action](ctx);
+  } catch (e) {
+    // Gửi lại một thao tác đã lưu (điện thoại không nhận được phản hồi lần trước): bước kiểm trước khi ghi thấy dữ liệu đã đổi bởi chính nó
+    // nên báo xung đột / hết quyền — trả kết quả đã lưu thay vì báo lỗi (d4.56)
+    out = def.write && e && e.apiCode && !NO_REPLAY_CODES_[e.apiCode] ? replayAfterError_(ctx) : null;
+    if (!out) throw e;
+  }
   if (DUE_ACTIONS_[req.action] && (DUE_ACTIONS_[req.action] !== 'OFF' || approvalOff_()) && out && out.ok) afterDueChange_();
   if (out && out.__envelope) return out.__envelope; // sync.push: phản hồi giống action gốc
   var env = out && out.state === 'COMMITTED' && out.ok ? envelope_(req, out)

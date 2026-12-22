@@ -291,7 +291,7 @@ function contractArchive_(ctx) {
       };
     }
   });
-  if (res.ok && res.code === 'OK') revokeEntityPhotos_(ctx, 'CONTRACT', p.contract_id);
+  if (res.ok) revokeEntityPhotos_(ctx, 'CONTRACT', p.contract_id);
   return res;
 }
 

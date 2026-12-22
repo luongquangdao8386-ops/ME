@@ -68,7 +68,7 @@ function refreshAlerts_() {
     alerts.forEach(function (a) { if (a.alert_state !== 'RESOLVED') openByKey[a.entity_type + '|' + a.entity_id + '|' + a.due_revision] = a; });
     var st = readState_();
     var rev = Number(stateGet_(st, 'sync_revision', 0)) + 1;
-    var changed = 0, inserts = [], keep = {};
+    var upd = [], inserts = [], keep = {};
     desired.forEach(function (d) {
       var dr = daysRemaining_(d.due_date, today);
       var stage = stageFor_(dr);
@@ -78,8 +78,7 @@ function refreshAlerts_() {
       var a = openByKey[key];
       if (a) {
         if (a.days_remaining !== dr || a.stage !== stage || a.due_date !== d.due_date || a.owner_user_id !== d.owner_user_id) {
-          writeCells_('Alerts', a.__row, { days_remaining: dr, stage: stage, due_date: d.due_date, owner_user_id: d.owner_user_id, refreshed_at: nowIso, sync_revision: rev });
-          changed++;
+          upd.push([a.__row, { days_remaining: dr, stage: stage, due_date: d.due_date, owner_user_id: d.owner_user_id, refreshed_at: nowIso, sync_revision: rev }]);
         }
       } else {
         inserts.push({
@@ -93,18 +92,20 @@ function refreshAlerts_() {
     alerts.forEach(function (a) {
       if (a.alert_state === 'RESOLVED') return;
       if (keep[a.entity_type + '|' + a.entity_id + '|' + a.due_revision]) return;
-      writeCells_('Alerts', a.__row, { alert_state: 'RESOLVED', resolved_at: nowIso, refreshed_at: nowIso, sync_revision: rev });
+      upd.push([a.__row, { alert_state: 'RESOLVED', resolved_at: nowIso, refreshed_at: nowIso, sync_revision: rev }]);
       resolvedIds[a.alert_id] = true;
-      changed++;
     });
-    if (inserts.length) { insertRows_('Alerts', inserts); changed += inserts.length; }
-    if (Object.keys(resolvedIds).length) {
-      readRows_('NotificationLogs').forEach(function (n) {
-        if (n.status === 'QUEUED' && resolvedIds[n.alert_id]) writeCells_('NotificationLogs', n.__row, { status: 'SKIPPED', error_code: 'RESOLVED' });
-      });
-    }
-    if (changed) stateWrite_(st, { sync_revision: ['INT', rev], 'table_rev.Alerts': ['INT', rev] }, SYSTEM_USER);
-    return changed;
+    if (!upd.length && !inserts.length) return 0;
+    commitRows_(st, { sync_revision: ['INT', rev], 'table_rev.Alerts': ['INT', rev] }, SYSTEM_USER, function () {
+      upd.forEach(function (u) { writeCells_('Alerts', u[0], u[1]); });
+      if (inserts.length) insertRows_('Alerts', inserts);
+      if (Object.keys(resolvedIds).length) {
+        readRows_('NotificationLogs').forEach(function (n) {
+          if (n.status === 'QUEUED' && resolvedIds[n.alert_id]) writeCells_('NotificationLogs', n.__row, { status: 'SKIPPED', error_code: 'RESOLVED' });
+        });
+      }
+    });
+    return upd.length + inserts.length;
   });
 }
 
@@ -218,6 +219,11 @@ function writeSetting_(key, value, by) {
   else { var r = settingRow_(def); r.value = v; r.updated_by = by; insertRows_('Settings', [r]); }
   cache_().remove('cfg:settings');
   DB_.settings = null;
+}
+
+/** Ô cấu hình đang là giá trị này (đọc thẳng bảng); không đọc được thì coi như đúng — dùng để quyết định có bỏ tệp hay không */
+function settingIs_(key, value) {
+  try { var row = findOne_('Settings', 'setting_key', key); return !!row && String(row.value) === String(value); } catch (e) { return true; }
 }
 
 /** notify.settings.edit {gmail_enabled, email_hour, test_send} — C4, PIN. Mốc A7 cố định, không sửa */

@@ -154,7 +154,7 @@ function materialArchive_(ctx) {
       };
     }
   });
-  if (res.ok && res.code === 'OK') revokeEntityPhotos_(ctx, 'MATERIAL', p.material_id);
+  if (res.ok) revokeEntityPhotos_(ctx, 'MATERIAL', p.material_id);
   return res;
 }
 

@@ -98,8 +98,8 @@ function annualPlanSave_(ctx) {
   if (!isUuidV4_(p.annual_plan_id)) throw validationError_([fieldError_('annual_plan_id', 'ID_INVALID')]);
   var year = Number(p.year);
   if (!(year >= 2000 && year <= 2100 && Math.floor(year) === year)) throw validationError_([fieldError_('year', 'INVALID_VALUE')]);
-  var ex = findOne_('Operations', 'operation_id', ctx.req.operation_id);
-  if (ex) return withWriteLock_(function () { return existingOpResponse_(ctx, ex, payloadHash_(ctx)); });
+  var prev = opPrev_(ctx);
+  if (prev) return prev;
   var cur0 = findOne_('AnnualPlans', 'annual_plan_id', p.annual_plan_id);
   if (cur0 && Number(cur0.year) !== year) throw validationError_([fieldError_('year', 'INVALID_VALUE')]);
   if (!cur0 && Number(ctx.req.expected_version || 0) !== 0) throw validationError_([fieldError_('expected_version', 'INVALID_VALUE')]);
@@ -170,7 +170,7 @@ function annualPlanSave_(ctx) {
       }
     });
   } catch (e) {
-    trashQuietly_(file);
+    trashUnlessWritten_(ctx, [file]);
     throw e;
   }
   if (res.code === 'DUPLICATE_OPERATION') trashQuietly_(file);

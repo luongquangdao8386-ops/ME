@@ -528,8 +528,7 @@ function seedReportDefinitions_() {
     var st = readState_();
     var rev = Number(stateGet_(st, 'sync_revision', 0)) + 1;
     add.forEach(function (r) { r.sync_revision = rev; });
-    insertRows_('ReportDefinitions', add);
-    stateWrite_(st, { sync_revision: ['INT', rev], 'table_rev.ReportDefinitions': ['INT', rev] }, SYSTEM_USER);
+    commitRows_(st, { sync_revision: ['INT', rev], 'table_rev.ReportDefinitions': ['INT', rev] }, SYSTEM_USER, function () { insertRows_('ReportDefinitions', add); });
   }
   return add.length;
 }
@@ -652,8 +651,8 @@ function reportSave_(ctx) {
   var p = ctx.req.payload || {};
   if (!isUuidV4_(p.report_run_id)) throw validationError_([fieldError_('report_run_id', 'ID_INVALID')]);
   if (Number(ctx.req.expected_version || 0) !== 0) throw validationError_([fieldError_('expected_version', 'INVALID_VALUE')]);
-  var ex = findOne_('Operations', 'operation_id', ctx.req.operation_id);
-  if (ex) return withWriteLock_(function () { return existingOpResponse_(ctx, ex, payloadHash_(ctx)); });
+  var prev = opPrev_(ctx);
+  if (prev) return prev;
   if (findRowNums_('ReportRuns', 'report_run_id', p.report_run_id).length) throw validationError_([fieldError_('report_run_id', 'ID_EXISTS')]);
   var def = reportDefOrThrow_(p);
   var snap = reportCompute_(ctx, def, p.filters || {});
@@ -700,7 +699,7 @@ function reportSave_(ctx) {
       }
     });
   } catch (e) {
-    trashQuietly_(file);
+    trashUnlessWritten_(ctx, [file]);
     throw e;
   }
   if (res.code === 'DUPLICATE_OPERATION') trashQuietly_(file);

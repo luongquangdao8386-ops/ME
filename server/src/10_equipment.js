@@ -213,11 +213,12 @@ function revokeEntityPhotos_(ctx, entityType, entityId) {
       if (!cur) return;
       var st = readState_();
       var rev = Number(stateGet_(st, 'sync_revision', 0)) + 1;
-      writeCells_('Documents', cur.__row, {
-        drive_sharing_state: ok ? 'REVOKED' : 'FAILED', sharing_updated_at: isoVN_(now_()),
-        sharing_error_code: ok ? '' : (err || 'NOT_PRIVATE'), sync_revision: rev
+      commitRows_(st, { sync_revision: ['INT', rev], 'table_rev.Documents': ['INT', rev] }, ctx.user.user_id, function () {
+        writeCells_('Documents', cur.__row, {
+          drive_sharing_state: ok ? 'REVOKED' : 'FAILED', sharing_updated_at: isoVN_(now_()),
+          sharing_error_code: ok ? '' : (err || 'NOT_PRIVATE'), sync_revision: rev
+        });
       });
-      stateWrite_(st, { sync_revision: ['INT', rev], 'table_rev.Documents': ['INT', rev] }, ctx.user.user_id);
     });
   });
 }
@@ -251,7 +252,8 @@ function equipmentArchive_(ctx) {
       };
     }
   });
-  if (res.ok && res.code === 'OK') revokeEntityPhotos_(ctx, 'EQUIPMENT', p.equipment_id);
+  // Kể cả khi gửi lại (lần trước đứt trước bước này): chỉ đụng ảnh còn chia sẻ nên chạy lại không hại
+  if (res.ok) revokeEntityPhotos_(ctx, 'EQUIPMENT', p.equipment_id);
   return res;
 }
 

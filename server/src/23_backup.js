@@ -212,10 +212,10 @@ function recoverOperations_() {
   var n = 0;
   readRows_('Operations').forEach(function (op) {
     if (op.state !== 'PREPARED') return;
-    var intent = op.intent_json;
-    if (intent && intent.writes) {
-      applyWrites_(intent.writes, true);
-      writeCells_('Operations', op.__row, { state: 'COMMITTED', result_code: 'OK', committed_at: isoVN_(now_()), result_json: opResultStr_(intent.result) });
+    var intent = opIntent_(op);
+    if (intent.writes || (intent.no_writes && opProgress_(op, intent) === 'ALL')) {
+      if (intent.writes) applyWrites_(intent.writes, true);
+      writeCells_('Operations', op.__row, { state: 'COMMITTED', result_code: 'OK', committed_at: isoVN_(now_()), progress_json: '', result_json: opResultStr_(intent.result) });
     } else {
       writeCells_('Operations', op.__row, { state: 'FAILED', result_code: 'RECOVERY_REQUIRED' });
     }

@@ -101,8 +101,8 @@ function docUpload_(ctx, opts) {
   if (!opts.action && p.kind === 'DRAWING' && (p.entity_type === 'PANEL' || p.entity_type === 'CIRCUIT')) throw validationError_([fieldError_('kind', 'INVALID_VALUE')]);
 
   // Đã có thao tác này → không tạo thêm file
-  var ex = findOne_('Operations', 'operation_id', ctx.req.operation_id);
-  if (ex) return withWriteLock_(function () { return existingOpResponse_(ctx, ex, payloadHash_(ctx)); });
+  var prev = opPrev_(ctx);
+  if (prev) return prev;
   if (findRowNums_('Documents', 'document_id', p.document_id).length) throw validationError_([fieldError_('document_id', 'ID_EXISTS')]);
 
   var bytes = b64d_(p.content_b64);
@@ -160,7 +160,7 @@ function docUpload_(ctx, opts) {
       }
     });
   } catch (e) {
-    trashQuietly_(file); trashQuietly_(thumb);
+    trashUnlessWritten_(ctx, [file, thumb]);
     throw e;
   }
   if (res.code === 'DUPLICATE_OPERATION') { trashQuietly_(file); trashQuietly_(thumb); }
@@ -241,8 +241,8 @@ function docSetPrivate_(ctx) {
   var auth = authorize_(ctx, 'doc.setPrivate', { module: module });
   if (auth.conds.length && d0.created_by !== ctx.user.user_id) throw apiError_('FORBIDDEN');
   // Gửi lại cùng mã thao tác (sau khi đã REVOKED) → trả kết quả cũ trước khi kiểm điều kiện
-  var ex = findOne_('Operations', 'operation_id', ctx.req.operation_id);
-  if (ex) return withWriteLock_(function () { return existingOpResponse_(ctx, ex, payloadHash_(ctx)); });
+  var prev = opPrev_(ctx);
+  if (prev) return prev;
   if (d0.access_scope !== 'LINK_VIEW' || d0.drive_sharing_state === 'REVOKED') throw validationError_([fieldError_('document_id', 'INVALID_VALUE')]);
   var ok = true, errCode = '';
   try {
@@ -337,8 +337,8 @@ function docArchive_(ctx) {
   var auth = authorize_(ctx, 'doc.archive', { module: module });
   if (auth.conds.length && d0.created_by !== ctx.user.user_id) throw apiError_('FORBIDDEN');
   if (d0.access_scope === 'COST_VIEW' && !canViewCost_(ctx, module)) throw apiError_('FORBIDDEN');
-  var ex = findOne_('Operations', 'operation_id', ctx.req.operation_id);
-  if (ex) return withWriteLock_(function () { return existingOpResponse_(ctx, ex, payloadHash_(ctx)); });
+  var prev = opPrev_(ctx);
+  if (prev) return prev;
   if (!d0.active || d0.archived_at) throw validationError_([fieldError_('document_id', 'INVALID_VALUE')]);
   var share = null;
   if (d0.access_scope === 'LINK_VIEW' && d0.drive_sharing_state === 'LINK_SHARED') {

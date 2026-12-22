@@ -8,6 +8,8 @@
 //  ME_SYNC_PARITY=<tệp.jsonl> (rà soát lượt 6) mỗi phiên (token) là một "máy": lần đầu tải bootstrap, sau mỗi request ghi áp sync.changes như app
 //                             (perm_version / server_version / released_dot đổi → tải lại), rồi so với một lần bootstrap mới của cùng phiên.
 //                             Lệch = bản ghi hiện/ẩn sai trên máy (thiếu TOMBSTONE, thiếu UPSERT, dữ liệu cũ).
+//  ME_RESEND=<tệp.jsonl>      (d4.56) mỗi thao tác ghi thành công: gửi lại nguyên văn (mất phản hồi) phải ra DUPLICATE_OPERATION và không đổi bảng nào;
+//                             rồi cho Google lỗi ở từng lượt ghi ô (tối đa ME_RESEND_CUTS chỗ, mặc định 6), gửi lại, so bảng với lần ghi không lỗi
 // Cách chạy: tools/review/README.md
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -17,8 +19,8 @@ const WEIRD = [undefined, null, '', 'abc', -1, 1e15, 2.5, [], {}, true, LONG, '2
 const SKIP_MUT = /^(auth|pin|session|sync|poc|system\.reset|archive|backup\.run)/;
 
 export function reviewHooks(env, st) {
-  const AUD = process.env.ME_SYNC_AUDIT, MUT = process.env.ME_MUT, CNT = process.env.ME_MUT_COUNT, PAR = process.env.ME_SYNC_PARITY;
-  if (!AUD && !MUT && !PAR) return null;
+  const AUD = process.env.ME_SYNC_AUDIT, MUT = process.env.ME_MUT, CNT = process.env.ME_MUT_COUNT, PAR = process.env.ME_SYNC_PARITY, RES = process.env.ME_RESEND;
+  if (!AUD && !MUT && !PAR && !RES) return null;
   const { g, logs, ssApp, drive, props, cache, mail, lockState } = st;
   const file = (process.argv[1] || '').split('/').pop();
 
@@ -193,9 +195,60 @@ export function reviewHooks(env, st) {
     devices.set(req.token, dev);
   };
 
+  /* ---------- gửi lại, đứt giữa lượt ghi ---------- */
+  const CUTS = Number(process.env.ME_RESEND_CUTS || 6);
+  const VOL = { AuthAttempts: 1, Sessions: 1, AuditLogs: 1, Operations: 1, SystemState: 1 };
+  const VOLCOL = /^(sync_revision|created_at|updated_at|refreshed_at|i18n_meta|.*_at|qr_key|drive_file_id|thumb_drive_file_id|pin_hash|salt|size_bytes)$/;
+  const tables = () => {
+    try { g.dbReset_(); } catch (e) { return {}; }
+    const out = {};
+    for (const name of Object.keys(g.SHEETS)) {
+      if (VOL[name]) continue;
+      let rows; try { if (!g.book_(g.sheetSchema_(name).book).getSheetByName(name)) continue; rows = g.readRows_(name); } catch (e) { continue; }
+      const key = g.sheetSchema_(name).key;
+      out[name] = rows.map((r) => { const o = {}; Object.keys(r).forEach((k) => { if (k === '__row' || k === key || VOLCOL.test(k)) return; const v = r[k]; o[k] = typeof v === 'string' && /^[0-9a-f]{8}-/.test(v) ? '#' : v; }); return JSON.stringify(o); }).sort();
+    }
+    return out;
+  };
+  const rawRows = () => { const o = {}; for (const [id, b] of ssApp._books) b._sheets.forEach((sh) => { if (!VOL[sh._name]) o[id + sh._name] = JSON.stringify(sh._rows); }); return o; };
+  const send = (req) => { try { return JSON.parse(g.doPost({ postData: { contents: JSON.stringify(req) } }).getContent()); } catch (e) { return { code: 'THROW', e: String(e) }; } };
+  const diffT = (a, b) => Object.keys(a).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k])).map((k) => { const x = a[k] || [], y = b[k] || []; return { t: k, want: x.length, got: y.length, miss: x.filter((r) => !y.includes(r)).slice(0, 1), extra: y.filter((r) => !x.includes(r)).slice(0, 1) }; });
+  const resend = (req) => {
+    const S0 = snap();
+    const names = ['insertRows_', 'writeCells_', 'writeRow_', 'writeRowsBulk_', 'deleteWhere_'];
+    const real = {}; names.forEach((n) => { real[n] = g[n]; });
+    let n = 0, cut = 0, armed = false;
+    names.forEach((nm) => { if (real[nm]) g[nm] = (...a) => { if (armed) { n++; if (cut && n === cut) { cut = 0; throw new Error('Service Spreadsheets failed'); } } return real[nm](...a); }; });
+    const log = (o) => fs.appendFileSync(RES, JSON.stringify({ file, action: req.action, sub: req.payload.op && req.payload.op.action, ...o }) + '\n');
+    try {
+      armed = true;
+      const r1 = send(req); armed = false;
+      const total = n;
+      if (!(r1.ok && r1.state === 'COMMITTED' && r1.code === 'OK')) return;
+      fs.appendFileSync(RES + '.n', '1');
+      const want = tables(), w0 = rawRows();
+      const r2 = send(req);
+      const w1 = rawRows();
+      const moved = Object.keys(w1).filter((k) => w1[k] !== w0[k]).map((k) => k.slice(-30));
+      if (r2.code !== 'DUPLICATE_OPERATION' || moved.length) log({ kind: 'dup', code: r2.code, err: (r2.errors || []).map((x) => x.field + ':' + x.code).join(), moved });
+      else if (r1.record_version !== r2.record_version) log({ kind: 'dup_version', a: r1.record_version, b: r2.record_version });
+      const picks = new Set(); for (let i = 0; i < CUTS; i++) picks.add(1 + Math.floor(Math.random() * total));
+      for (const k of picks) {
+        restore(S0); n = 0; cut = k; armed = true;
+        const a = send(req); armed = false; cut = 0;
+        const b = a.ok ? a : send(req);
+        fs.appendFileSync(RES + '.n', '2');
+        if (!b.ok) { log({ kind: 'cut', at: k + '/' + total, first: a.code, code: b.code, err: (b.errors || []).map((x) => x.field + ':' + x.code).join() }); continue; }
+        const d = diffT(want, tables());
+        if (d.length) log({ kind: 'cut_diff', at: k + '/' + total, first: a.code, code: b.code, d: d.slice(0, 3) });
+      }
+    } finally { names.forEach((nm) => { g[nm] = real[nm]; }); restore(S0); }
+  };
+
   return {
     before(req) {
       if (!req || typeof req !== 'object') return;
+      if (RES && req.operation_id && req.payload && typeof req.payload === 'object' && !/^(system\.reset|import\.|archive|poc)/.test(req.action || '')) resend(req);
       if (MUT) mutate(req);
       if (AUD) { const now = takeSync(); diffSync(snapSync, now, 'between:' + lastAction + '->' + req.action); snapSync = now; }
     },

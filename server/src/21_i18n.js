@@ -108,20 +108,20 @@ function fillPendingField_(sheet, r, f, actorId, opId) {
     var upd = { i18n_meta: meta };
     if (sheetSchema_(sheet).cols.indexOf('sync_revision') >= 0) upd.sync_revision = rev;
     upd[f + '_' + tgt] = tr.text;
-    writeCells_(sheet, rn, upd);
     var su = { sync_revision: ['INT', rev] };
     su['table_rev.' + sheet] = ['INT', rev];
-    stateWrite_(st, su, actorId);
+    commitRows_(st, su, actorId, function () { writeCells_(sheet, rn, upd); });
     writeAudit_({ user_id: actorId, action: 'i18n.machineTranslate', entity_type: sheet, entity_id: r[key], before_json: null, after_json: { field: f, state: tr.state }, operation_id: opId || '', auth_basis: actorId === SYSTEM_USER ? 'SYSTEM' : 'ROLE_LEVEL' });
     return true;
   });
 }
 
-/** Mỗi 3 giờ: sinh phiếu bảo trì tới hạn (Đợt 2), dịch bù trường PENDING (2.3); dịch bù không tăng record_version */
+/** Mỗi 3 giờ: ghi nốt thao tác đứt giữa chừng, sinh phiếu bảo trì tới hạn (Đợt 2), dịch bù trường PENDING (2.3); dịch bù không tăng record_version */
 function runBackgroundJobs() {
   if (prop_('MAINTENANCE_MODE') === 'true') return;
   var t0 = Date.now();
   var gen = 0;
+  try { dbReset_(); resumeStaleOps_(); } catch (e) { console.warn('resumeStaleOps_ ' + (e && e.message)); }
   try { dbReset_(); gen = generateDueWorkOrders_(); } catch (e) { console.warn('generateDueWorkOrders_ ' + (e && e.message)); }
   if (gen) log_('runBackgroundJobs: sinh ' + gen + ' phiếu bảo trì.');
   // d4.21: mẫu báo cáo tích hợp mới (vd nhật ký dịch vụ nhà thầu) tự có sau khi dán Code.gs, không bắt chạy lại migrateSchema

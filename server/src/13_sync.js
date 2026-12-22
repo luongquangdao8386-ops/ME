@@ -1,5 +1,8 @@
 /* 13_sync: sync.bootstrap, sync.changes, sync.push, sync.getOperationStatus (phụ lục 1.5 mục 3.15) */
 
+/** Đọc bảng lâu hơn hạn của trang thì vẫn gửi bản ghi thêm từng này nữa rồi mới ngắt (không thì trang rỗng lặp mãi, d4.56) */
+var SYNC_PAGE_MIN_MS_ = 4000;
+
 var SYNC_ENTITIES_ = [
   { type: 'LOCATION', sheet: 'Locations', action: 'catalog.view', module: 'catalog' },
   { type: 'VENDOR', sheet: 'Vendors', action: 'catalog.view', module: 'catalog' },
@@ -123,8 +126,9 @@ function syncBootstrap_(ctx) {
     var list = records[ent.type] = records[ent.type] || [];
     // Rà soát d4.42: bảng quá lớn để đệm (vd 50 000 kết quả checklist) bị đọc lại cả bảng mỗi trang → trang cho bảng đó tới 2 000 dòng
     var lim = tc.big(ent.sheet) ? Math.max(pageSize, 2000) : pageSize;
+    var n0 = count, t1 = Date.now();
     for (var i = off; i < rows.length; i++) {
-      if (count >= lim || Date.now() - t0 > budget) { next = ei + ':' + i + ':' + rows[i][key]; break; }
+      if (count >= lim || (count > n0 && Date.now() - t0 > budget && Date.now() - t1 > SYNC_PAGE_MIN_MS_)) { next = ei + ':' + i + ':' + rows[i][key]; break; }
       if (rows[i].archived_at) continue;
       var o = syncProject_(ctx, ent, rows[i], qm, costCache);
       if (o) { list.push(o); count++; }
@@ -175,7 +179,9 @@ function syncChanges_(ctx) {
     var key = sheetSchema_(ent.sheet).key;
     var rows = tc.rows(ent.sheet);
     rows.forEach(function (r) {
-      if (!(Number(r.sync_revision || 0) > cursor)) return;
+      // Mốc dòng lớn hơn mốc chung: thao tác khác đang ghi dở (ghi dòng trước, nâng mốc sau) → lần sau lấy trọn
+      var rr = Number(r.sync_revision || 0);
+      if (!(rr > cursor) || rr > head) return;
       var o = r.archived_at ? null : syncProject_(ctx, ent, r, qm || {}, costCache);
       changes.push({
         entity_type: ent.type, entity_id: r[key], op: o ? 'UPSERT' : 'TOMBSTONE',
@@ -235,9 +241,10 @@ function syncOpStatus_(ctx) {
   if (!isUuidV4_(id)) throw validationError_([fieldError_('operation_id', 'ID_INVALID')]);
   var ex = findOne_('Operations', 'operation_id', id);
   if (!ex || ex.user_id !== ctx.user.user_id) return { operation_id: id, state: 'NOT_FOUND' };
+  // Còn PREPARED: result_json có thể đang giữ một khúc của ý định (08_ops), chưa phải kết quả
+  var res = ex.state === 'COMMITTED' ? ex.result_json || null : null;
   return {
     operation_id: id, state: ex.state, result_code: ex.result_code, action: ex.action,
-    committed_at: ex.committed_at, result: ex.result_json || null,
-    record_version: ex.result_json ? ex.result_json.record_version : null
+    committed_at: ex.committed_at, result: res, record_version: res ? res.record_version : null
   };
 }

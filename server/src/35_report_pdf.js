@@ -82,7 +82,8 @@ function reportLogoSet_(ctx) {
       audit({ rev: rev, bytes: bytes.length, mime_type: p.mime_type });
     });
   } catch (e) {
-    trashQuietly_(file);
+    // Lỗi sau khi cấu hình đã trỏ sang tệp mới: giữ tệp, không thì ảnh đang dùng nằm trong thùng rác (d4.56)
+    if (!settingIs_('report_logo_file_id', file.getId())) trashQuietly_(file);
     throw e;
   }
   if (oldId && oldId !== file.getId()) { try { trashQuietly_(DriveApp.getFileById(oldId)); } catch (e2) { /* bỏ qua */ } }

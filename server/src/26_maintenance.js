@@ -304,8 +304,7 @@ function generateDueWorkOrders_() {
     });
     su.sync_revision = ['INT', rev];
     Object.keys(touched).forEach(function (s) { su['table_rev.' + s] = ['INT', rev]; });
-    applyWrites_(writes, false);
-    stateWrite_(st, su, SYSTEM_USER);
+    commitRows_(st, su, SYSTEM_USER, function () { applyWrites_(writes, false); });
     made.forEach(function (wo) {
       writeAudit_({ user_id: SYSTEM_USER, action: 'maintenance.wo.create', entity_type: 'WORK_ORDER', entity_id: wo.work_order_id, before_json: null, after_json: { work_order_code: wo.work_order_code, plan_id: wo.plan_id, due_date: wo.due_date, source: 'PLAN' }, auth_basis: 'SYSTEM' });
     });
