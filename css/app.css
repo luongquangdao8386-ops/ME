@@ -48,42 +48,38 @@ code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.92em;
 .spinner { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--navy); animation: spin 0.9s linear infinite; }
 .spinner.tiny { width: 14px; height: 14px; border-width: 2px; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.boot-screen { position: relative; min-height: 100vh; min-height: 100dvh; overflow: hidden; background: #fff; display: flex; flex-direction: column; justify-content: flex-end; }
-.boot-photo { position: absolute; left: 0; right: 0; top: 0; height: 62vh; background: url("../assets/bg/factory.jpg") center 40% / cover no-repeat; transform-origin: 60% 40%; animation: boot-zoom 24s ease-out forwards; }
-.boot-photo::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(255,255,255,0) 55%, rgba(255,255,255,0.8) 85%, #fff 100%); }
+.boot-screen { position: relative; min-height: 100vh; min-height: 100dvh; overflow: hidden; background: #fff; display: flex; flex-direction: column; }
+.boot-photo { position: relative; flex: none; height: 62vh; background: url("../assets/bg/factory.jpg") center 40% / cover no-repeat; transform-origin: 60% 40%; animation: boot-zoom 24s ease-out forwards; }
+.boot-photo::after { content: ""; position: absolute; inset: 0 0 -1px; background: linear-gradient(180deg, rgba(255,255,255,0) 55%, rgba(255,255,255,0.8) 85%, #fff 100%); }
 @keyframes boot-zoom { from { transform: scale(1); } to { transform: scale(1.1); } }
+/* d4.67 (người dùng: ô ở giữa che hình): thẻ gọn nằm dưới hình; máy tính là thanh mỏng ở đáy, cùng chỗ với thanh đăng nhập */
 .boot-card {
-  position: relative; z-index: 1; margin: 0 16px calc(var(--safe-bottom) + 28px); padding: 20px 18px 18px;
-  background: rgba(255,255,255,0.96); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 10px 30px rgba(23,50,79,0.14);
+  position: relative; z-index: 1; margin: 6px 12px calc(var(--safe-bottom) + 12px); padding: 10px 12px 14px; overflow: hidden;
+  display: flex; flex-direction: column; gap: 8px; color: var(--navy);
+  background: rgba(255,255,255,0.96); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 6px 20px rgba(23,50,79,0.14);
   animation: boot-rise 0.45s ease-out both;
 }
 @keyframes boot-rise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
-.boot-hello { margin: 0; font-size: 0.875rem; color: var(--graphite); }
-.boot-name { margin: 2px 0 14px; font-size: 1.25rem; color: var(--navy); line-height: 1.25; }
-.boot-code { font-size: 0.9375rem; color: var(--graphite); font-weight: 600; }
-.boot-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.boot-steps li { display: flex; align-items: center; gap: 10px; font-size: 0.9375rem; color: var(--muted); transition: color 0.3s; }
-.boot-steps .st-ico { position: relative; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--line); display: inline-flex; align-items: center; justify-content: center; flex: none; transition: background 0.3s, border-color 0.3s; }
-.boot-steps .st-ico svg { width: 15px; height: 15px; stroke-width: 2.6; opacity: 0; color: #fff; transition: opacity 0.3s; }
-.boot-steps li.active { color: var(--navy); font-weight: 700; }
-.boot-steps li.active .st-ico { border-color: var(--line); border-top-color: var(--navy); animation: spin 0.9s linear infinite; }
-.boot-steps li.done { color: var(--text); }
-.boot-steps li.done .st-ico { background: var(--green); border-color: var(--green); }
-.boot-steps li.done .st-ico svg { opacity: 1; }
-.boot-bar { height: 6px; margin: 16px 0 6px; border-radius: 3px; background: #EDF1F5; overflow: hidden; }
-.boot-bar span { display: block; height: 100%; width: 0; border-radius: 3px; background: linear-gradient(90deg, var(--navy-2), var(--navy)); transition: width 0.25s linear; }
-.boot-meta { display: flex; justify-content: space-between; gap: 8px; margin: 0; min-height: 20px; font-size: 0.8125rem; color: var(--graphite); }
-.boot-hint { color: var(--amber); font-weight: 600; }
-.boot-secs { margin-left: auto; font-variant-numeric: tabular-nums; }
-.boot-pin-box { margin-top: 14px; padding-top: 4px; border-top: 1px solid var(--line); }
-.boot-pin { margin-top: 12px; border-color: var(--navy); }
+.boot-who { margin: 0; font-size: 1rem; line-height: 1.4; }
+.boot-hello, .boot-code { font-size: 0.875rem; color: var(--graphite); }
+.boot-now { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+/* Ba bước chồng một chỗ, chỉ hiện bước đang chạy: thẻ không đổi bề rộng khi sang bước */
+.boot-steps { list-style: none; margin: 0; padding: 0; display: grid; }
+.boot-steps li { grid-area: 1 / 1; visibility: hidden; display: flex; align-items: center; gap: 8px; font-size: 0.9375rem; font-weight: 700; line-height: 1.4; }
+.boot-steps li.active { visibility: visible; }
+.boot-hint { margin: 2px 0 0; font-size: 0.8125rem; line-height: 1.35; color: var(--amber); font-weight: 600; }
+.boot-secs { flex: none; font-size: 0.8125rem; color: var(--graphite); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.boot-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: #E3E9EF; }
+.boot-bar span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--navy-2), var(--navy)); transition: width 0.25s linear; }
+.btn.block.boot-pin { margin-top: 0; min-height: 44px; font-size: 1rem; border-color: var(--navy); }
 .boot-pin svg { width: 20px; height: 20px; }
-.boot-pin-note { margin: 6px 0 0; text-align: center; font-size: 0.8125rem; color: var(--graphite); }
 @media (min-width: 900px) {
-  .boot-screen { justify-content: center; align-items: center; }
-  .boot-photo { height: 100%; }
-  .boot-photo::after { background: linear-gradient(180deg, rgba(23,50,79,0) 50%, rgba(23,50,79,0.25) 100%); }
-  .boot-card { width: 420px; margin: 0; padding: 26px 26px 22px; }
+  .boot-photo { position: absolute; inset: 0; height: auto; }
+  .boot-photo::after { content: none; }
+  .boot-card { position: absolute; left: 0; right: 0; bottom: 12px; width: fit-content; max-width: calc(100vw - 20px); margin: 0 auto; padding: 8px 8px 12px 16px; border-radius: 12px; flex-direction: row; align-items: center; gap: 22px; }
+  .boot-now { min-height: 44px; }
+  .boot-secs { min-width: 5.5rem; text-align: right; }
+  .boot-pin { white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .boot-photo, .boot-card { animation: none; }
@@ -179,17 +175,20 @@ label { display: block; font-size: 0.875rem; color: var(--graphite); margin: 14p
 .lc-sub .check input { width: 18px; height: 18px; margin: 0 2px; flex: none; }
 .lc-sub .link { margin: 0; font-size: 0.8125rem; white-space: nowrap; }
 /* Có video nền: hình ở khung riêng dưới logo, mép mờ dần vào nền trang; ảnh tĩnh cảnh đầu là nền của khung */
-html.bg-video .login-screen { background: linear-gradient(180deg, #0B103A 0, #0C1140 30%, #221F4C 60%, #14153A 100%); }
+html.bg-video .login-screen, html.bg-video .boot-screen { background: linear-gradient(180deg, #0B103A 0, #0C1140 30%, #221F4C 60%, #14153A 100%); }
 html.bg-video .login-hero { height: auto; min-height: 0; max-height: none; background: none; padding: calc(var(--safe-top) + 10px) 0 0; display: flex; flex-direction: column; align-items: flex-start; }
 html.bg-video .login-hero::after { content: none; }
 html.bg-video .login-hero .brand { margin-left: 12px; }
-html.bg-video .login-media {
-  display: block; order: 2; position: relative; width: 100%; height: clamp(230px, 44vh, 400px); margin-top: -8px; overflow: hidden;
+html.bg-video .login-media { display: block; order: 2; margin-top: -8px; }
+/* Màn chờ mở app dùng đúng khung hình của màn đăng nhập (chừa chỗ logo ở trên), không phóng to dần, không phủ mờ */
+html.bg-video .boot-photo { margin-top: calc(var(--safe-top) + 46px); animation: none; }
+html.bg-video .boot-photo::after { content: none; }
+html.bg-video .login-media, html.bg-video .boot-photo {
+  position: relative; width: 100%; height: clamp(230px, 44vh, 400px); overflow: hidden;
   background: var(--bg-poster) 45% center / cover no-repeat;
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 94%, transparent 100%); mask-image: linear-gradient(180deg, transparent 0, #000 14%, #000 94%, transparent 100%);
 }
-html.bg-video .login-card { border-color: transparent; box-shadow: 0 6px 20px rgba(0,0,0,0.25); }
-html.bg-video .boot-photo { background-image: var(--bg-poster); background-color: #0C1140; }
+html.bg-video .login-card, html.bg-video .boot-card { border-color: transparent; box-shadow: 0 6px 20px rgba(0,0,0,0.25); }
 .foot { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
 .server-url { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px; font-size: 0.875rem; }
 .server-url summary { cursor: pointer; color: var(--graphite); min-height: 32px; }
@@ -213,7 +212,7 @@ html.bg-video .boot-photo { background-image: var(--bg-poster); background-color
   .login-hero .brand-sub { font-size: 15px; }
   html.bg-video .login-hero .brand { margin-left: 0; }
   /* Neo đáy hình: thanh đăng nhập luôn nằm trên phần mặt đường, cửa sổ thấp thì cắt bớt trời */
-  html.bg-video .login-media { position: absolute; inset: 0; height: auto; margin: 0; background-position: 30% 100%; -webkit-mask-image: none; mask-image: none; }
+  html.bg-video .login-media, html.bg-video .boot-photo { position: absolute; inset: 0; height: auto; margin: 0; background-position: 30% 100%; -webkit-mask-image: none; mask-image: none; }
   .login-video { object-position: 30% 100%; }
   .login-card { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 20px); margin: 0; padding: 7px 14px 7px 7px; border-radius: 12px; }
   .lc-row { grid-template-columns: minmax(8.75rem, 10.5rem) minmax(9.5rem, 11rem) auto auto; align-items: center; }

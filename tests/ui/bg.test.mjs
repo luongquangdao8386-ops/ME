@@ -195,11 +195,17 @@ test('web 1440: trang Ảnh nền không tràn; ảnh riêng trang chủ hiện 
 // Video tự sinh (ffmpeg testsrc 320×180, 2 giây) — repo công khai, không đưa video thật của công ty vào đây
 const VIDEO = { name: 'nen.mp4', mimeType: 'video/mp4', buffer: fs.readFileSync(path.join(ROOT, 'tests/ui/login-video-sample.mp4')) };
 const playing = (page) => page.waitForFunction(() => { const v = document.querySelector('.login-media video.on'); return v && !v.paused && v.currentTime > 0; }, null, { timeout: 15000 });
+/** Màn chờ mở app: video đang chạy và thẻ đã trượt lên xong */
+async function bootPlaying(page) {
+  await page.waitForFunction(() => { const v = document.querySelector('.boot-photo video.on'); return v && !v.paused && v.currentTime > 0; }, null, { timeout: 3000 });
+  await page.waitForFunction(() => document.querySelector('.boot-card').getAnimations().every((a) => a.playState === 'finished'));
+}
 const boxOf = (page, sel) => page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.x, top: r.top, bottom: r.bottom, right: r.right, h: r.height }; }, sel);
 
-test('iPhone: Quản trị → Ảnh nền → Chọn video → Dùng video này → PIN; màn đăng nhập chạy video, thẻ gọn không che hình; mở lại vẫn có; máy thứ hai nhận; Bỏ video về ảnh', async () => {
+test('iPhone: Quản trị → Ảnh nền → Chọn video → Dùng video này → PIN; màn đăng nhập và màn chờ chạy video, thẻ gọn không che hình; mở lại vẫn có; máy thứ hai nhận; Bỏ video về ảnh', async () => {
   const env = server();
-  const app = await openApp({ env, ...IPHONE });
+  const delays = {};
+  const app = await openApp({ env, ...IPHONE, delays });
   let app2 = null;
   try {
     const { page } = app;
@@ -247,6 +253,20 @@ test('iPhone: Quản trị → Ảnh nền → Chọn video → Dùng video này
     assert.equal(await page.evaluate(() => document.querySelector('.login-media video').muted), true);
     assert.equal(await bgOf(page, '.login-hero'), 'none', 'ảnh riêng không đè lên video');
     await layout(page);
+    // Màn chờ mở app trên iPhone: cùng khung hình với màn đăng nhập, thẻ gọn nằm dưới hình
+    const lm = await boxOf(page, '.login-media');
+    await login(page, 'QT', '583922');
+    delays['sync.changes'] = 3500;
+    await page.reload();
+    await bootPlaying(page);
+    const bp = await boxOf(page, '.boot-photo'), bc = await boxOf(page, '.boot-card');
+    assert.ok(Math.abs(bp.top - lm.top) <= 1 && Math.abs(bp.h - lm.h) <= 1, `khung hình màn chờ ${bp.top}/${bp.h}, màn đăng nhập ${lm.top}/${lm.h}`);
+    assert.ok(bc.top >= bp.bottom && bc.h < 150, `thẻ màn chờ từ ${bc.top} (hình tới ${bp.bottom}), cao ${bc.h}`);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    await page.screenshot({ path: path.join(SHOTS, 'd467-boot-video-iphone.png') });
+    delays['sync.changes'] = 0;
+    await page.waitForSelector('.boot-card', { state: 'detached', timeout: 20000 });
+    await logout(page);
     // Mở lại trang: lớp bg-video có trước khi vẽ, không tải ảnh mặc định, video lấy từ bộ nhớ máy
     const loaded = [];
     page.on('request', (rq) => { if (/assets\/bg\//.test(rq.url())) loaded.push(rq.url()); });
@@ -274,7 +294,17 @@ test('iPhone: Quản trị → Ảnh nền → Chọn video → Dùng video này
     assert.equal(await p2.locator('.login-media video').count(), 0);
     // Bỏ video → về ảnh riêng của màn đăng nhập, ở cả hai máy
     await login(page, 'QT', '583922');
+    // Máy quản trị đang tắt hiệu ứng chuyển động: khung video nói rõ vì sao chỉ thấy ảnh tĩnh
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     await go(page, '#/admin/backgrounds');
+    await page.waitForSelector('#bg-video-still');
+    assert.match(await page.textContent('#bg-video-still'), /chỉ hiện ảnh tĩnh/);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await go(page, '#/account');
+    await page.waitForSelector('#ac-logout');
+    await go(page, '#/admin/backgrounds');
+    await page.waitForSelector('[data-reset="LOGIN_VIDEO"]');
+    assert.equal(await page.locator('#bg-video-still').count(), 0);
     await page.click('[data-reset="LOGIN_VIDEO"]');
     assert.match(await page.textContent('.modal'), /Bỏ video nền\?/);
     await modalPrimary(page);
@@ -294,7 +324,7 @@ test('iPhone: Quản trị → Ảnh nền → Chọn video → Dùng video này
   }
 });
 
-test('web: video phủ cả màn, đăng nhập là một thanh mỏng ở đáy; màn chờ hiện cảnh đầu của video; máy chủ cũ vẫn đổi được ảnh', async () => {
+test('web: video phủ cả màn đăng nhập và màn chờ, thẻ là một thanh mỏng ở đáy; máy chủ cũ vẫn đổi được ảnh', async () => {
   const env = server();
   const delays = {};
   const app = await openApp({ env, ...WEB, delays });
@@ -309,13 +339,19 @@ test('web: video phủ cả màn, đăng nhập là một thanh mỏng ở đáy
     await answerPin(page, '583922');
     await page.waitForSelector('.bg-card[data-slot="LOGIN_VIDEO"] .badge:has-text("Đang dùng")');
     assert.ok(await noOverflow(page));
-    // Màn chờ lúc mở app: cảnh đầu của video, không phải ảnh mặc định
+    // Màn chờ lúc mở app (người dùng còn đăng nhập thấy màn này hằng ngày): video chạy, thẻ là thanh mỏng ở đáy, không che giữa hình
     await go(page, '#/');
     await page.waitForSelector('.grid9');
-    delays['sync.changes'] = 1500;
+    delays['sync.changes'] = 3500;
     await page.reload();
-    await page.waitForSelector('.boot-photo');
-    await page.waitForFunction(() => /^url\("blob:/.test(getComputedStyle(document.querySelector('.boot-photo')).backgroundImage));
+    await bootPlaying(page);
+    assert.match(await bgOf(page, '.boot-photo'), /^url\("blob:/, 'ảnh cảnh đầu nằm sau video');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.boot-photo')).animationName), 'none', 'không phóng to làm nhòe hình');
+    const bp = await boxOf(page, '.boot-photo'), bc = await boxOf(page, '.boot-card');
+    assert.ok(bp.h >= 899 && bp.right >= 1439, 'video phủ màn chờ');
+    assert.ok(bc.h <= 72 && bc.top > 900 * 0.88, `thanh màn chờ cao ${bc.h}, từ ${bc.top}`);
+    assert.ok(Math.abs((bc.x + bc.right) / 2 - 720) < 2, 'nằm giữa theo chiều ngang');
+    await page.screenshot({ path: path.join(SHOTS, 'd467-boot-video-web.png') });
     delays['sync.changes'] = 0;
     await page.waitForSelector('.grid9', { timeout: 20000 });
     // Máy chủ trước d4.65: thẻ video ghi rõ bản đang chạy và bước còn thiếu, hai thẻ ảnh vẫn dùng được

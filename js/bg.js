@@ -4,7 +4,7 @@
 // NS theo trang (/ME/ → me, /ME-thu/ → me_thu), không đụng bộ nhớ của app ISO. Cài đặt bg_login_rev / bg_home_rev đổi (bootstrap, hoặc
 // bg_revs trong sync.changes) → tải ảnh mới một lần (syncBg sau mỗi lần đồng bộ). Máy chưa đăng nhập lần nào chỉ có ảnh mặc định.
 // Ô LOGIN_VIDEO (d4.65): video nền màn đăng nhập (MP4 không tiếng) + ảnh tĩnh cảnh đầu. Máy có video → lớp bg-video trên <html>, ảnh tĩnh ở
-// biến --bg-poster (màn chờ, lúc video chưa chạy, máy không tự phát được); không có video → màn đăng nhập dùng ảnh của ô LOGIN như trước.
+// biến --bg-poster (lúc video chưa chạy, máy không tự phát được); video chạy ở cả màn đăng nhập lẫn màn chờ mở app (d4.67); không có video → màn đăng nhập dùng ảnh của ô LOGIN như trước.
 import { NS, ls, api, session, b64ToBytes } from './core.js';
 
 /** Các ô ảnh; ô video tách riêng vì cách chọn tệp và xem trước khác */
@@ -131,16 +131,18 @@ export function videoEl(url, cls) {
   v.src = url;
   return v;
 }
+/** Máy đặt Giảm chuyển động (iPhone) / tắt Hiệu ứng hoạt họa (Windows): chỉ hiện ảnh tĩnh */
+export const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** Phát, bỏ qua lỗi trình duyệt chặn tự phát (Chế độ nguồn điện thấp): khi đó còn ảnh tĩnh */
 export function playQuiet(v) { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
 
 /**
- * Gắn video nền vào khung `host` của màn đăng nhập; tự gắn khi video tới sau (đang đọc bộ nhớ máy) và tự gỡ khi rời màn.
+ * Gắn video nền vào khung `host` của màn đăng nhập / màn chờ mở app; tự gắn khi video tới sau (đang đọc bộ nhớ máy) và tự gỡ khi rời màn.
  * Video chỉ hiện (lớp on) khi đã chạy thật; lỗi, bị chặn tự phát hoặc máy đặt Giảm chuyển động → giữ ảnh tĩnh.
  */
-export function mountLoginVideo(host) {
+export function mountBgVideo(host) {
   let v = null;
-  const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const still = reducedMotion();
   const drop = () => { if (v) { v.pause(); v.removeAttribute('src'); v.remove(); v = null; } };
   const off = () => { window.removeEventListener(VIDEO_EVENT, attach); document.removeEventListener('visibilitychange', onVis); drop(); };
   function attach() {

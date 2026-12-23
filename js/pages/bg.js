@@ -10,10 +10,12 @@ import { can } from '../data.js';
 import { writeWithPin, busy } from '../form.js';
 import { processPhoto, drawScaled, canvasToBlob } from '../media.js';
 import { handleWriteError } from './equipment.js';
-import { BG_SLOTS, BG_VIDEO, BG_DEFAULT, rememberBg, bgUrl, bgCustom, bgVideoUrl, videoEl, playQuiet } from '../bg.js';
+import { BG_SLOTS, BG_VIDEO, BG_DEFAULT, rememberBg, bgUrl, bgCustom, bgVideoUrl, videoEl, playQuiet, reducedMotion } from '../bg.js';
 
 /** Giới hạn của máy chủ (BG_VIDEO_MAX_BYTES_ trong 43_bg.js) */
 const VIDEO_MAX_MB = 3;
+/** Ảnh cảnh đầu phủ cả màn máy tính: giữ nét hơn ảnh hồ sơ (cạnh dài 1600 px, chất lượng 0,8 thì mờ so với video) */
+const POSTER_EDGE = 1920, POSTER_QUALITY = 0.92;
 
 /** Khung xem trước giống phần ảnh trên iPhone: đăng nhập (ảnh cao, lấy giữa hơi lên trên), trang chủ (ảnh ngang) */
 const preview = (slot, url) => `<div class="bg-prev ${slot.toLowerCase()}" style="background-image:url('${esc(url)}')">${brandHtml()}</div>`;
@@ -34,15 +36,14 @@ function videoEvent(v, name, start) {
 
 /** Mở thử video trên máy này và lấy cảnh đầu làm ảnh tĩnh JPEG; không giải mã được thì báo lỗi */
 async function firstFrame(url) {
-  const st = session.settings || {};
   const v = videoEl(url, '');
   try {
     await videoEvent(v, 'loadeddata', () => playQuiet(v)); // iPhone chỉ nạp hình khi có lệnh phát
     v.pause();
     await videoEvent(v, 'seeked', () => { v.currentTime = 0; });
     if (!v.videoWidth) throw new Error('VIDEO');
-    const cv = drawScaled(v, v.videoWidth, v.videoHeight, st.photo_max_edge_px || 1600);
-    const poster = await canvasToBlob(cv, 'image/jpeg', st.photo_jpeg_quality || 0.8);
+    const cv = drawScaled(v, v.videoWidth, v.videoHeight, POSTER_EDGE);
+    const poster = await canvasToBlob(cv, 'image/jpeg', POSTER_QUALITY);
     cv.width = cv.height = 0;
     return { poster, w: v.videoWidth, h: v.videoHeight, sec: Math.round(v.duration) || 0 };
   } finally { v.pause(); v.removeAttribute('src'); }
@@ -58,6 +59,7 @@ const slotUnknown = (r) => !r.ok && (r.errors || []).some((e) => e.field === 'sl
 const videoCard = (supported, on, ver) => `<section class="card bg-card" data-slot="${BG_VIDEO}"><div class="card-head"><h3>${bi('bg.slot.LOGIN_VIDEO')}</h3>
     ${supported ? `<span class="badge ${on ? 't-green' : 't-grey'}">${bi(on ? 'bg.video_on' : 'bg.video_off')}</span>` : ''}</div>
   ${supported ? `<p class="muted small">${bi('bg.where.LOGIN_VIDEO', { X: VIDEO_MAX_MB })}</p>
+  ${reducedMotion() ? `<p class="banner warn" id="bg-video-still">${bi('bg.video_still')}</p>` : ''}
   ${on ? videoPreview(bgVideoUrl(), bgUrl(BG_VIDEO)) : ''}
   <div class="row"><label class="btn file${on ? '' : ' primary'}">${ICON.upload}<span>${bi(on ? 'bg.video_replace' : 'bg.video_upload')}</span><input type="file" class="bg-video-file" accept="video/mp4,.mp4" hidden></label>
     ${on ? `<button type="button" class="btn" data-reset="${BG_VIDEO}">${ICON.trash}<span>${bi('bg.video_remove')}</span></button>` : ''}</div>`
