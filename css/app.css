@@ -259,12 +259,14 @@ main { padding: 10px 12px 24px; max-width: 1100px; margin: 0 auto; }
 .label-page.large { grid-template-columns: repeat(2, 105mm); grid-auto-rows: 74mm; }
 .label { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1mm; padding: 1.5mm 2.5mm; overflow: hidden; outline: 0.2mm dashed #ccd; }
 .label-qr { flex: none; }
+.small .label { gap: 0; padding-top: 1mm; padding-bottom: 1mm; }
 .small .label-qr svg { width: 24mm; height: 24mm; display: block; stroke: none; }
 .large .label-qr svg { width: 48mm; height: 48mm; display: block; stroke: none; }
 .label-qr svg path { stroke: none; }
 .label-text { min-width: 0; max-width: 100%; line-height: 1.15; color: #000; text-align: center; }
-.label-name { font-size: 7pt; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.large .label-name { font-size: 10pt; white-space: normal; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
+/* Cỡ chữ và chỗ xuống dòng do js/labels.js tính để tên không rộng hơn mã QR (d4.64) */
+.label-name span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.label-name.vi { font-weight: 700; }
 .label-loc { font-size: 7pt; font-weight: 700; margin-top: 0.3mm; }
 .large .label-loc { font-size: 9pt; }
 .label-mt { font-size: 6pt; color: #5B6B7C; margin-top: 0.4mm; }
