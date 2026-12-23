@@ -57,7 +57,7 @@ test('ảnh nền: Quản trị + PIN; kiểm tệp; lưu / lấy / thay / dùng
   const st = ok(c1.call('sync.bootstrap', {})).data.settings;
   assert.equal(st.bg_login_rev, rev1);
   assert.ok(!('bg_login_file_id' in st), 'ID tệp Drive không gửi xuống app');
-  assert.deepEqual(ok(c1.call('sync.changes', { cursor: '0', limit: 10 })).data.bg_revs, { LOGIN: rev1, HOME: '' });
+  assert.deepEqual(ok(c1.call('sync.changes', { cursor: '0', limit: 10 })).data.bg_revs, { LOGIN: rev1, HOME: '', LOGIN_VIDEO: '' });
   // Cùng ảnh: không tạo tệp mới
   const n = env.drive._files.size;
   assert.equal(ok(qt.write('bg.set', { slot: 'LOGIN', content_b64: jpg, mime_type: 'image/jpeg' }, { reauth_token: qt.reauth() })).data.rev, rev1);
@@ -107,19 +107,87 @@ test('máy chủ cũ (Settings chưa có dòng bg_*): dán Code.gs mới, chưa 
   const g = env.g;
   g.dbReset_();
   const rows = g.readRows_('Settings').filter((r) => /^bg_/.test(r.setting_key)).map((r) => r.__row).sort((a, b) => b - a);
-  assert.equal(rows.length, 4);
+  assert.equal(rows.length, 7);
   rows.forEach((n) => g.sh_('Settings').deleteRow(n));
   g.cache_().remove('cfg:settings');
   g.dbReset_();
   assert.equal(env.rows('Settings').filter((r) => /^bg_/.test(r.setting_key)).length, 0);
   // Chưa có dòng: cài đặt lấy mặc định '' (ảnh mặc định)
   assert.equal(ok(c1.call('sync.bootstrap', {})).data.settings.bg_login_rev, '');
-  assert.deepEqual(ok(c1.call('sync.changes', { cursor: '0', limit: 10 })).data.bg_revs, { LOGIN: '', HOME: '' });
+  assert.deepEqual(ok(c1.call('sync.changes', { cursor: '0', limit: 10 })).data.bg_revs, { LOGIN: '', HOME: '', LOGIN_VIDEO: '' });
   const r = ok(c.write('bg.set', { slot: 'HOME', content_b64: fakeJpegB64(4000), mime_type: 'image/jpeg' }, { reauth_token: c.reauth() }));
   assert.equal(ok(c1.call('sync.bootstrap', {})).data.settings.bg_home_rev, r.data.rev);
   env.logs.length = 0;
   g.migrateSchema();
   assert.ok(env.logs.some((l) => /migrateSchema xong\. Thêm: không có\./.test(l)), env.logs.join('\n'));
-  assert.equal(env.rows('Settings').filter((x) => /^bg_/.test(x.setting_key)).length, 4);
+  assert.equal(env.rows('Settings').filter((x) => /^bg_/.test(x.setting_key)).length, 7);
   assert.equal(setting(env, 'bg_home_rev'), r.data.rev, 'migrateSchema không ghi đè ảnh đã đặt');
+});
+
+/** Tệp giả có đầu MP4 (hộp ftyp) đủ cho phần kiểm loại của máy chủ */
+function fakeMp4B64(n, fill = 7) {
+  const b = Buffer.alloc(n, fill);
+  Buffer.from([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6F, 0x6D]).copy(b, 0);
+  return b.toString('base64');
+}
+
+test('d4.65 video nền màn đăng nhập: MP4 + ảnh tĩnh, giữ riêng tư; kiểm tệp; thay / bỏ; tệp cũ vào thùng rác; không đụng ảnh màn đăng nhập', () => {
+  const { env, c, qt, c3, c1 } = setup();
+  const V = 'LOGIN_VIDEO', mp4 = fakeMp4B64(60000), po = fakeJpegB64(4000);
+  const put = (cl, p) => cl.write('bg.set', { slot: V, content_b64: mp4, mime_type: 'video/mp4', poster_b64: po, ...p }, { reauth_token: cl.reauth() });
+  const health = () => ok(c.call('system.status', {})).data.checks.find((x) => x.key === 'bg');
+  assert.deepEqual(ok(c1.call('bg.get', { slot: V })).data, { slot: V, rev: '' });
+  // Quyền, PIN
+  assert.equal(put(c3, {}).code, 'FORBIDDEN');
+  assert.equal(qt.write('bg.set', { slot: V, content_b64: mp4, mime_type: 'video/mp4', poster_b64: po }).code, 'REAUTH_REQUIRED');
+  // Kiểm tệp
+  assert.deepEqual(fields(put(qt, { mime_type: 'video/quicktime' })), ['mime_type:FILE_TYPE']);
+  assert.deepEqual(fields(put(qt, { content_b64: po })), ['mime_type:FILE_TYPE'], 'nội dung không phải MP4');
+  assert.deepEqual(fields(put(qt, { poster_b64: '' })), ['poster_b64:REQUIRED']);
+  assert.deepEqual(fields(put(qt, { poster_b64: mp4 })), ['poster_b64:FILE_TYPE']);
+  assert.deepEqual(fields(put(qt, { content_b64: fakeMp4B64(3 * 1048576 + 10) })), ['content_b64:FILE_TOO_LARGE']);
+  // Ô ảnh không nhận video
+  assert.deepEqual(fields(qt.write('bg.set', { slot: 'LOGIN', content_b64: mp4, mime_type: 'video/mp4' }, { reauth_token: qt.reauth() })), ['mime_type:FILE_TYPE']);
+  assert.equal(setting(env, 'bg_login_video_rev'), '', 'lỗi thì chưa ghi gì');
+  // Đang có ảnh riêng màn đăng nhập, thêm video: hai thứ độc lập
+  const imgRev = ok(qt.write('bg.set', { slot: 'LOGIN', content_b64: fakeJpegB64(5000), mime_type: 'image/jpeg' }, { reauth_token: qt.reauth() })).data.rev;
+  const rev1 = ok(put(qt, {})).data.rev;
+  assert.match(rev1, /^[A-Za-z0-9_-]{16}$/);
+  const vid = setting(env, 'bg_login_video_file_id'), pid = setting(env, 'bg_login_video_poster_id');
+  for (const [id, name] of [[vid, 'bg_login_video.mp4'], [pid, 'bg_login_video_poster.jpg']]) {
+    const f = env.drive._files.get(id);
+    assert.ok(f && !f.trashed);
+    assert.equal(f.name, name);
+    assert.equal(f.access, 'PRIVATE', 'video riêng tư, không chia sẻ link');
+  }
+  assert.deepEqual(ok(c1.call('bg.get', { slot: V })).data, { slot: V, rev: rev1, mime_type: 'video/mp4', content_b64: mp4, poster_b64: po });
+  const st = ok(c1.call('sync.bootstrap', {})).data.settings;
+  assert.equal(st.bg_login_video_rev, rev1);
+  assert.ok(!('bg_login_video_file_id' in st) && !('bg_login_video_poster_id' in st), 'ID tệp Drive không gửi xuống app');
+  assert.deepEqual(ok(c1.call('sync.changes', { cursor: '0', limit: 10 })).data.bg_revs, { LOGIN: imgRev, HOME: '', LOGIN_VIDEO: rev1 });
+  assert.equal(health().value, 'Đăng nhập: ảnh riêng · Trang chủ: ảnh mặc định · Video đăng nhập: có');
+  // Cùng video: không tạo tệp mới
+  const n = env.drive._files.size;
+  assert.equal(ok(put(qt, {})).data.rev, rev1);
+  assert.equal(env.drive._files.size, n);
+  // Thay video khác: cả video lẫn ảnh tĩnh cũ vào thùng rác
+  const rev2 = ok(put(c, { content_b64: fakeMp4B64(50000, 3) })).data.rev;
+  assert.notEqual(rev2, rev1);
+  assert.equal(env.drive._files.get(vid).trashed, true);
+  assert.equal(env.drive._files.get(pid).trashed, true);
+  // Cấu hình không sửa tay
+  assert.deepEqual(fields(c.write('settings.edit', { changes: { bg_login_video_rev: 'abc' } }, { reauth_token: c.reauth() })), ['bg_login_video_rev:INVALID_VALUE']);
+  // Bỏ video: ảnh riêng màn đăng nhập còn nguyên
+  const vid2 = setting(env, 'bg_login_video_file_id'), pid2 = setting(env, 'bg_login_video_poster_id');
+  assert.deepEqual(ok(c.write('bg.set', { slot: V, remove: true }, { reauth_token: c.reauth() })).data, { slot: V, rev: '' });
+  assert.equal(env.drive._files.get(vid2).trashed && env.drive._files.get(pid2).trashed, true);
+  assert.deepEqual([setting(env, 'bg_login_video_file_id'), setting(env, 'bg_login_video_poster_id'), setting(env, 'bg_login_video_rev')], ['', '', '']);
+  assert.equal(ok(c1.call('bg.get', { slot: 'LOGIN' })).data.rev, imgRev);
+  // Tệp video trên Drive bị xóa tay: app về ảnh nền, Trạng thái hệ thống cảnh báo
+  ok(put(c, {}));
+  env.drive._files.get(setting(env, 'bg_login_video_file_id')).trashed = true;
+  assert.deepEqual(ok(c1.call('bg.get', { slot: V })).data, { slot: V, rev: '' });
+  assert.equal(health().status, 'WARN');
+  assert.match(health().value, /Video đăng nhập: có — tệp trên Drive đã mất/);
+  assert.equal(env.rows('AuditLogs').filter((l) => l.action === 'bg.set' && l.entity_id === 'bg_login_video').length, 4);
 });

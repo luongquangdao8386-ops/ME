@@ -127,7 +127,8 @@ function auditAuth_(ctx) {
 
 /** Khóa không sửa trong app: mốc A7 cố định, kho làm sau, khóa của đợt sau */
 var SETTINGS_READONLY_ = { email_stages: 1, overdue_repeat_days: 1, lead_days: 1, warehouse_connected: 1, report_logo_file_id: 1, report_logo_rev: 1,
-  bg_login_file_id: 1, bg_login_rev: 1, bg_home_file_id: 1, bg_home_rev: 1 };
+  bg_login_file_id: 1, bg_login_rev: 1, bg_home_file_id: 1, bg_home_rev: 1,
+  bg_login_video_file_id: 1, bg_login_video_poster_id: 1, bg_login_video_rev: 1 };
 var SETTINGS_BOUNDS_ = {
   session_days: [1, 90], session_warn_days: [0, 30], change_pin_session_minutes: [5, 60], reauth_window_minutes: [1, 30], temp_pin_hours: [1, 168],
   max_sessions_per_user: [1, 50], login_fail_limit: [3, 20], login_fail_window_minutes: [1, 120], login_lock_minutes: [1, 1440],
@@ -390,8 +391,8 @@ function healthRows_() {
   add('iso_feed', true, prop_('FEED_KEY_ISO') ? 'ON' : 'OFF', prop_('FEED_KEY_ISO') ? '' : 'Chưa nối app ISO (chạy adminCreateFeedKeyIso khi cần)');
   // d4.36: ảnh nền màn đăng nhập / trang chủ (Quản trị → Ảnh nền)
   // Tệp ảnh trên Drive bị xóa tay → app tự về ảnh mặc định; dòng này báo để Quản trị chọn lại
-  var bgL = bgHealthText_('LOGIN'), bgH = bgHealthText_('HOME'), bgLost = /mất/.test(bgL + bgH);
-  add('bg', !bgLost, 'Đăng nhập: ' + bgL + ' · Trang chủ: ' + bgH, bgLost ? 'Chọn lại ảnh ở Tài khoản → Quản trị → Ảnh nền đăng nhập, trang chủ' : '');
+  var bgL = bgHealthText_('LOGIN'), bgH = bgHealthText_('HOME'), bgV = bgHealthText_('LOGIN_VIDEO'), bgLost = /mất/.test(bgL + bgH + bgV);
+  add('bg', !bgLost, 'Đăng nhập: ' + bgL + ' · Trang chủ: ' + bgH + (bgRev_('LOGIN_VIDEO') ? ' · Video đăng nhập: ' + bgV : ''), bgLost ? 'Chọn lại ảnh / video ở Tài khoản → Quản trị → Ảnh nền đăng nhập, trang chủ' : '');
   // d4.47 (Tách điện nước – Phiên 3): tài khoản còn vai trò Đọc điện nước (đã gỡ) — không còn quyền gì theo vai trò đó, Quản trị chọn vai trò khác
   var retired = retiredSubroleUsers_();
   add('retired_subrole', !retired.length, retired.length, retired.length ? retired.slice(0, 20).join(', ') + ' — Tài khoản → Quản trị → Người dùng và PIN tạm → Đổi cấp/vai trò' : '');

@@ -1,6 +1,7 @@
 // Giao diện dùng chung và các màn đăng nhập (CM-01/WEB-CM-01), đổi PIN, mở khóa ngoại tuyến
 import { bi, biText, esc, L, execUrl, EXEC_FIXED, isValidExecUrl, ls, resMsg, session, fmtDateTime, deviceInfo, NS } from './core.js';
 import { login, changePin, offlineUnlock, getVerifier, pinWeakReason, isSharedDevice, isIosSafariTab } from './auth.js';
+import { mountLoginVideo } from './bg.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -342,27 +343,29 @@ export function renderBoot(root, { name = '', code = '', pin = false, onPin } = 
 
 /* ---------------- Màn đăng nhập ---------------- */
 export function renderLogin(root, { onLoggedIn, onMustChange, reason } = {}) {
-  const wide = window.matchMedia('(min-width: 900px)').matches;
   const el = h(`<div class="login-screen">
-    <div class="login-hero">${brandHtml()}</div>
+    <div class="login-hero"><div class="login-media" aria-hidden="true"></div>${brandHtml()}</div>
     <form class="login-card" novalidate>
-      <h1>${bi('login')}${ls.get('env') === 'THU' ? ` <span class="tag env">${bi('env_test')}</span>` : ''}</h1>
+      <h1><span class="vh">${bi('login')}</span>${ls.get('env') === 'THU' ? `<span class="tag env">${bi('env_test')}</span>` : ''}</h1>
       ${reason ? `<p class="banner warn">${reason}</p>` : ''}
       ${isIosSafariTab() ? `<p class="banner info">${bi('safari_tab')}</p>` : ''}
-      <label for="emp">${bi('employee_code')}</label>
-      <div class="field"><span class="field-icon">${ICON.user}</span>
-        <input id="emp" type="text" autocomplete="username" autocapitalize="characters" spellcheck="false" maxlength="40" required></div>
-      ${pinField('pin', bi('pin6'))}
-      <label class="check"><input type="checkbox" id="shared" ${isSharedDevice() ? 'checked' : ''}><span>${bi('shared_device')}</span></label>
-      <button type="submit" class="btn primary block" id="login-btn">${bi('login')}</button>
-      <p class="login-status" id="login-status" aria-live="polite" hidden></p>
-      <button type="button" class="link" id="forgot">${bi('forgot_pin')}</button>
-      <p class="muted center" id="forgot-help" hidden>${bi('forgot_pin_help')}</p>
       <p class="err" id="login-err" role="alert"></p>
-      ${wide ? `<p class="muted center foot">${bi('same_account')}</p>` : ''}
+      <p class="muted" id="forgot-help" hidden>${bi('forgot_pin_help')}</p>
+      <p class="login-status" id="login-status" aria-live="polite" hidden></p>
+      <div class="lc-row">
+        <div class="lc-f"><label for="emp">${bi('employee_code')}</label>
+          <div class="field"><input id="emp" type="text" autocomplete="username" autocapitalize="characters" spellcheck="false" maxlength="40" required></div></div>
+        <div class="lc-f lc-pin">${pinField('pin', bi('pin6'))}</div>
+        <button type="submit" class="btn primary" id="login-btn"><span>${bi('login')}</span></button>
+        <div class="lc-sub">
+          <label class="check"><input type="checkbox" id="shared" ${isSharedDevice() ? 'checked' : ''}><span>${bi('shared_device')}</span></label>
+          <button type="button" class="link" id="forgot">${bi('forgot_pin')}</button>
+        </div>
+      </div>
       ${serverUrlBlock()}
     </form></div>`);
   root.replaceChildren(el);
+  mountLoginVideo($('.login-media', el)); // video nền do Quản trị tải lên (js/bg.js); không có thì khung này trống, còn ảnh nền
   wireEyes(el);
   const last = ls.get('last_employee_code');
   if (last) $('#emp', el).value = last;

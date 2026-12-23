@@ -190,3 +190,154 @@ test('web 1440: trang Ảnh nền không tràn; ảnh riêng trang chủ hiện 
     await app.close();
   }
 });
+
+/* ---------- d4.65: video nền màn đăng nhập ---------- */
+// Video tự sinh (ffmpeg testsrc 320×180, 2 giây) — repo công khai, không đưa video thật của công ty vào đây
+const VIDEO = { name: 'nen.mp4', mimeType: 'video/mp4', buffer: fs.readFileSync(path.join(ROOT, 'tests/ui/login-video-sample.mp4')) };
+const playing = (page) => page.waitForFunction(() => { const v = document.querySelector('.login-media video.on'); return v && !v.paused && v.currentTime > 0; }, null, { timeout: 15000 });
+const boxOf = (page, sel) => page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.x, top: r.top, bottom: r.bottom, right: r.right, h: r.height }; }, sel);
+
+test('iPhone: Quản trị → Ảnh nền → Chọn video → Dùng video này → PIN; màn đăng nhập chạy video, thẻ gọn không che hình; mở lại vẫn có; máy thứ hai nhận; Bỏ video về ảnh', async () => {
+  const env = server();
+  const app = await openApp({ env, ...IPHONE });
+  let app2 = null;
+  try {
+    const { page } = app;
+    await page.waitForSelector('.login-hero');
+    assert.equal(await page.locator('.login-media video').count(), 0, 'chưa có video: chỉ ảnh nền');
+    assert.ok((await boxOf(page, '.login-card')).h < 200, 'thẻ đăng nhập gọn cả khi không có video');
+    await login(page, 'QT', '583922');
+    await go(page, '#/admin/backgrounds');
+    const card = '.bg-card[data-slot="LOGIN_VIDEO"]';
+    await page.waitForSelector(card);
+    assert.match(await page.textContent(card), /Video nền màn đăng nhập.*登录页背景视频[\s\S]*Chưa có/);
+    // Tệp sai: không phải MP4, quá 3 MB, MP4 hỏng → báo rõ, không mở hộp xem trước
+    const pick = (f) => page.setInputFiles('.bg-video-file', f);
+    const toastText = (re) => page.waitForFunction((x) => new RegExp(x).test(document.querySelector('#toast').textContent), re.source, { timeout: 10000 });
+    await pick({ name: 'IMG_1.MOV', mimeType: 'video/quicktime', buffer: VIDEO.buffer });
+    await toastText(/Chỉ nhận video MP4/);
+    await pick({ ...VIDEO, buffer: Buffer.concat([VIDEO.buffer, Buffer.alloc(3 * 1048576)]) });
+    await toastText(/Video 3\.0 MB, tối đa 3 MB/);
+    await pick({ ...VIDEO, buffer: Buffer.alloc(5000, 1) });
+    await toastText(/Không mở được video này/);
+    assert.equal(await page.locator('.modal .bg-prev').count(), 0);
+    // Ảnh riêng màn đăng nhập đặt trước: video vẫn được ưu tiên
+    await pickPhoto(page, 'LOGIN', PHOTO_A);
+    await answerPin(page, '583922');
+    await page.waitForSelector('.bg-card[data-slot="LOGIN"] .badge:has-text("Ảnh riêng")');
+    await pick(VIDEO);
+    await page.waitForSelector('.modal .bg-prev.video video');
+    assert.match(await page.textContent('.modal'), /Video 320×180 px, 2 giây, 0\.0 MB/);
+    await modalPrimary(page);
+    await page.waitForSelector(`${card} .badge:has-text("Đang dùng")`);
+    await page.waitForSelector(`${card} .bg-prev.video video`);
+    assert.ok(await noOverflow(page));
+    await page.screenshot({ path: path.join(SHOTS, 'd465-bg-video-admin-iphone.png'), fullPage: true });
+    // Màn đăng nhập: video chạy, không tiếng; thẻ gọn nằm dưới hình
+    const layout = async (p) => {
+      const m = await boxOf(p, '.login-media'), c = await boxOf(p, '.login-card');
+      assert.ok(m.h >= 230, 'khung hình ' + m.h);
+      assert.ok(c.top >= m.bottom, `thẻ (${c.top}) không che hình (${m.bottom})`);
+      assert.ok(c.h < 200, 'thẻ cao ' + c.h);
+      assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      assert.ok(parseFloat(await p.evaluate(() => getComputedStyle(document.querySelector('#emp')).fontSize)) >= 16, 'iPhone không tự phóng to');
+    };
+    await logout(page);
+    await playing(page);
+    assert.equal(await page.evaluate(() => document.querySelector('.login-media video').muted), true);
+    assert.equal(await bgOf(page, '.login-hero'), 'none', 'ảnh riêng không đè lên video');
+    await layout(page);
+    // Mở lại trang: lớp bg-video có trước khi vẽ, không tải ảnh mặc định, video lấy từ bộ nhớ máy
+    const loaded = [];
+    page.on('request', (rq) => { if (/assets\/bg\//.test(rq.url())) loaded.push(rq.url()); });
+    const gets = app.calls.filter((a) => a === 'bg.get').length;
+    await page.reload();
+    assert.equal(await page.evaluate(() => document.documentElement.classList.contains('bg-video')), true);
+    await playing(page);
+    assert.match(await bgOf(page, '.login-media'), /^url\("blob:/, 'ảnh tĩnh cảnh đầu nằm sau video');
+    assert.deepEqual(loaded.filter((u) => /factory\.jpg/.test(u)), []);
+    assert.equal(app.calls.filter((a) => a === 'bg.get').length, gets, 'không tải lại từ máy chủ');
+    await page.screenshot({ path: path.join(SHOTS, 'd465-login-video-iphone.png') });
+    // Máy thứ hai: đăng nhập một lần rồi có video
+    app2 = await openApp({ env, ...IPHONE });
+    const p2 = app2.page;
+    await p2.waitForSelector('.login-hero');
+    assert.equal(await p2.locator('.login-media video').count(), 0);
+    await login(p2, 'TBP', '583923');
+    await p2.waitForFunction(() => document.documentElement.classList.contains('bg-video'), null, { timeout: 15000 });
+    await logout(p2);
+    await playing(p2);
+    // Máy đặt Giảm chuyển động: chỉ ảnh tĩnh
+    await p2.emulateMedia({ reducedMotion: 'reduce' });
+    await p2.reload();
+    await p2.waitForFunction(() => /^url\("blob:/.test(getComputedStyle(document.querySelector('.login-media') || document.body).backgroundImage));
+    assert.equal(await p2.locator('.login-media video').count(), 0);
+    // Bỏ video → về ảnh riêng của màn đăng nhập, ở cả hai máy
+    await login(page, 'QT', '583922');
+    await go(page, '#/admin/backgrounds');
+    await page.click('[data-reset="LOGIN_VIDEO"]');
+    assert.match(await page.textContent('.modal'), /Bỏ video nền\?/);
+    await modalPrimary(page);
+    await answerPin(page, '583922');
+    await page.waitForSelector(`${card} .badge:has-text("Chưa có")`);
+    await logout(page);
+    assert.equal(await page.locator('.login-media video').count(), 0);
+    assert.match(await bgOf(page, '.login-hero'), /^url\("blob:/);
+    await login(p2, 'TBP', '583923');
+    await p2.waitForFunction(() => !document.documentElement.classList.contains('bg-video'), null, { timeout: 15000 });
+    assert.equal(await p2.evaluate(async () => !!(await (await caches.open('me-bg')).match('bg-login_video.img'))), false, 'video đã xóa khỏi máy');
+    assert.deepEqual(app.consoleErrors, []);
+    assert.deepEqual(app2.consoleErrors, []);
+  } finally {
+    await app.close();
+    if (app2) await app2.close();
+  }
+});
+
+test('web: video phủ cả màn, đăng nhập là một thanh mỏng ở đáy; màn chờ hiện cảnh đầu của video; máy chủ cũ vẫn đổi được ảnh', async () => {
+  const env = server();
+  const delays = {};
+  const app = await openApp({ env, ...WEB, delays });
+  try {
+    const { page } = app;
+    await login(page, 'QT', '583922');
+    await go(page, '#/admin/backgrounds');
+    await page.waitForSelector('.bg-video-file', { state: 'attached' });
+    await page.setInputFiles('.bg-video-file', VIDEO);
+    await page.waitForSelector('.modal .bg-prev.video');
+    await modalPrimary(page);
+    await answerPin(page, '583922');
+    await page.waitForSelector('.bg-card[data-slot="LOGIN_VIDEO"] .badge:has-text("Đang dùng")');
+    assert.ok(await noOverflow(page));
+    // Màn chờ lúc mở app: cảnh đầu của video, không phải ảnh mặc định
+    await go(page, '#/');
+    await page.waitForSelector('.grid9');
+    delays['sync.changes'] = 1500;
+    await page.reload();
+    await page.waitForSelector('.boot-photo');
+    await page.waitForFunction(() => /^url\("blob:/.test(getComputedStyle(document.querySelector('.boot-photo')).backgroundImage));
+    delays['sync.changes'] = 0;
+    await page.waitForSelector('.grid9', { timeout: 20000 });
+    // Máy chủ trước d4.65 (không gửi bg_login_video_rev): thẻ video báo cần nâng máy chủ, hai thẻ ảnh vẫn dùng được
+    await page.evaluate(async () => { const { session } = await import('./js/core.js'); window.__rev = session.settings.bg_login_video_rev; delete session.settings.bg_login_video_rev; });
+    await go(page, '#/admin/backgrounds');
+    await page.waitForSelector('.bg-card[data-slot="LOGIN_VIDEO"]');
+    assert.match(await page.textContent('.bg-card[data-slot="LOGIN_VIDEO"]'), /Máy chủ chưa lên bản có video nền/);
+    assert.equal(await page.locator('.bg-file').count(), 2);
+    assert.equal(await page.locator('.bg-video-file').count(), 0);
+    await logout(page);
+    await playing(page);
+    for (const [w, h] of [[1920, 950], [1440, 900], [1366, 650], [1024, 768], [900, 700]]) {
+      await page.setViewportSize({ width: w, height: h });
+      const m = await boxOf(page, '.login-media'), c = await boxOf(page, '.login-card');
+      assert.ok(m.h >= h - 1 && m.right >= w - 1, `video phủ màn ${w}×${h}`);
+      assert.ok(c.h <= 90 && c.top > h * 0.8, `thanh đăng nhập ${w}×${h}: cao ${c.h}, từ ${c.top}`);
+      assert.ok(c.x >= 0 && c.right <= w, 'không tràn ngang');
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.screenshot({ path: path.join(SHOTS, 'd465-login-video-web.png') });
+    assert.deepEqual(app.consoleErrors, []);
+  } finally {
+    await app.close();
+  }
+});

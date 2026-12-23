@@ -5,7 +5,7 @@
  * ===================================================================== */
 
 var APP_ID = 'ME';
-var SERVER_VERSION = '1.0.0-d4.64';
+var SERVER_VERSION = '1.0.0-d4.65';
 var API_CONTRACT_VERSION = '1.0';
 var SCHEMA_VERSION = '1.5.9';  // 1.5.0 = Đợt 1; 1.5.2 = thêm 10 sheet Đợt 2; 1.5.3 = thêm 10 sheet Đợt 3; 1.5.4 = thêm ResetRuns, ResetFiles (Đợt 4);
                                // 1.5.5 = kế hoạch năm: MaintenancePlans.plan_group_id + sheet AnnualPlans ("đợt" 5, d4.18);
@@ -124,7 +124,11 @@ var SETTINGS_DEFAULTS = [
   ['bg_login_file_id', 'STRING', '', false, 1, 'Tệp ảnh nền màn đăng nhập (Drive)', '登录页背景图片文件（云端硬盘）'],
   ['bg_login_rev', 'STRING', '', true, 1, 'Phiên bản ảnh nền màn đăng nhập (trống = ảnh mặc định)', '登录页背景图片版本（空=默认图片）'],
   ['bg_home_file_id', 'STRING', '', false, 1, 'Tệp ảnh nền trang chủ (Drive)', '首页背景图片文件（云端硬盘）'],
-  ['bg_home_rev', 'STRING', '', true, 1, 'Phiên bản ảnh nền trang chủ (trống = ảnh mặc định)', '首页背景图片版本（空=默认图片）']
+  ['bg_home_rev', 'STRING', '', true, 1, 'Phiên bản ảnh nền trang chủ (trống = ảnh mặc định)', '首页背景图片版本（空=默认图片）'],
+  // d4.65: video nền màn đăng nhập + ảnh tĩnh cảnh đầu (cùng màn Quản trị → Ảnh nền)
+  ['bg_login_video_file_id', 'STRING', '', false, 1, 'Tệp video nền màn đăng nhập (Drive)', '登录页背景视频文件（云端硬盘）'],
+  ['bg_login_video_poster_id', 'STRING', '', false, 1, 'Ảnh tĩnh cảnh đầu của video nền (Drive)', '背景视频首帧图片（云端硬盘）'],
+  ['bg_login_video_rev', 'STRING', '', true, 1, 'Phiên bản video nền màn đăng nhập (trống = không có video)', '登录页背景视频版本（空=无视频）']
 ];
 
 /** Khóa SystemState ban đầu (3.14). Bộ đếm `code_seq.*`, `table_rev.*` thêm khi dùng. */

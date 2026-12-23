@@ -36,7 +36,7 @@ for (const [name, viewport, mobile] of [['iphone', { width: 390, height: 844 }, 
       assert.ok(await noHorizontalOverflow(page));
       await page.screenshot({ path: path.join(SHOTS, `login-${name}.png`) });
       // Chạm vào biểu tượng trong khung ô → con trỏ vào ô (bàn phím iPhone)
-      await page.click('.field-icon');
+      await page.click('.lc-f .field');
       assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'emp');
       // Đăng nhập lần đầu bằng PIN tạm → đổi PIN → bàn thử PoC
       await page.click('#forgot');

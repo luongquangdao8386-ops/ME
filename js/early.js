@@ -1,5 +1,6 @@
 // Chạy trước khi vẽ trang (script thường trong <head>): máy đã có ảnh nền riêng (Quản trị → Ảnh nền, js/bg.js) thì gắn lớp bg-login /
-// bg-home ngay, để màn chờ và màn đăng nhập không chớp ảnh mặc định trong lúc js/bg.js lấy ảnh riêng từ Cache Storage của máy.
+// bg-home / bg-video (d4.65: có video nền màn đăng nhập) ngay, để màn chờ và màn đăng nhập không chớp ảnh mặc định trong lúc js/bg.js lấy
+// ảnh riêng từ Cache Storage của máy.
 // Tiền tố bộ nhớ theo thư mục trang như storageNs (js/core.js): /ME/ → me (khóa me.bg), /ME-thu/ → me_thu (khóa me_thu.bg).
 (function () {
   try {
@@ -9,5 +10,6 @@
     var f = JSON.parse(localStorage.getItem(ns + '.bg') || '{}') || {};
     if (f.login && f.login.on) document.documentElement.classList.add('bg-login');
     if (f.home && f.home.on) document.documentElement.classList.add('bg-home');
+    if (f.login_video && f.login_video.on) document.documentElement.classList.add('bg-video');
   } catch (e) { /* không có localStorage: dùng ảnh mặc định */ }
 })();
