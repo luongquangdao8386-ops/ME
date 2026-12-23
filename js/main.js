@@ -321,6 +321,8 @@ async function start() {
   const onPage = (n) => bootUi.page(n);
   if (cur0 === null || cur0 === undefined) { const b = await bootstrap({ onPage }); if (!b.ok) toast(esc(resMsg(b)), 'err'); } else await pullChanges({ first: { ...r, since: cursor0 }, onPage });
   bootUi.step(3);
+  await bgReady; // video giữ trên máy đã gắn vào màn chờ (nếu có) rồi mới biết có phải chờ hết lượt không
+  await bootUi.videoLap();
   await goApp(false); // enterApp tự gửi nháp của người này ở nền
 }
 

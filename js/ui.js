@@ -288,7 +288,7 @@ const BOOT_STEPS = ['auth.step_connect', 'auth.step_data', 'auth.step_open'];
 /**
  * Hình nền (video nền nếu có, js/bg.js) + thẻ gọn: lời chào, bước đang chạy (kết nối máy chủ → cập nhật dữ liệu → mở trang chủ), số giây chờ,
  * vạch tiến độ ở đáy thẻ. d4.67: thẻ không che hình — iPhone nằm dưới hình, máy tính là thanh mỏng ở đáy như màn đăng nhập.
- * pin: hiện nút Mở bằng PIN (máy có verifier). Trả {step(n), page(n), slow(), hidePin()}
+ * pin: hiện nút Mở bằng PIN (máy có verifier). Trả {step(n), page(n), slow(), hidePin(), videoLap()}
  */
 export function renderBoot(root, { name = '', code = '', pin = false, onPin } = {}) {
   const el = h(`<div class="boot-screen">
@@ -300,10 +300,11 @@ export function renderBoot(root, { name = '', code = '', pin = false, onPin } = 
         <p class="boot-hint" hidden>${bi('auth.server_slow')}</p></div><span class="boot-secs"></span></div>
       ${pin ? `<div class="boot-pin-box"><button type="button" class="btn block boot-pin" id="open-pin" aria-describedby="boot-pin-note">${ICON.lock}<span>${bi('auth.open_with_pin')}</span></button>
         <span class="vh" id="boot-pin-note">${bi('auth.pin_skip_wait')}</span></div>` : ''}
+      <button type="button" class="btn block boot-pin" id="boot-enter" hidden>${bi('auth.enter_now')}</button>
       <div class="boot-bar" aria-hidden="true"><span></span></div>
     </div></div>`);
   root.replaceChildren(el);
-  mountBgVideo($('.boot-photo', el));
+  const vid = mountBgVideo($('.boot-photo', el));
   const pinBtn = $('#open-pin', el);
   if (pinBtn) pinBtn.addEventListener('click', () => onPin && onPin());
   const bar = $('.boot-bar span', el), secs = $('.boot-secs', el);
@@ -338,7 +339,17 @@ export function renderBoot(root, { name = '', code = '', pin = false, onPin } = 
       if (li && n > 1) li.innerHTML = bi('auth.loading_page', { N: n });
     },
     slow() { $('.boot-hint', el).hidden = false; },
-    hidePin() { const b = $('.boot-pin-box', el); if (b) b.hidden = true; }
+    hidePin() { const b = $('.boot-pin-box', el); if (b) b.hidden = true; },
+    /**
+     * Đã sẵn sàng vào app: chờ video nền chạy hết ít nhất một lượt (người dùng 23/12/2026: vào nhanh quá, video chưa hết). Lượt đầu đã hết
+     * trong lúc tải thì vào ngay. Nút Vào ngay (chỗ nút Mở bằng PIN) cho người đang vội, vd quét tem ở máy.
+     */
+    async videoLap() {
+      if (vid.lapDone()) return;
+      const b = $('#boot-enter', el);
+      b.hidden = false;
+      await Promise.race([vid.lap(), new Promise((r) => b.addEventListener('click', r, { once: true }))]);
+    }
   };
   ctl.step(1);
   return ctl;

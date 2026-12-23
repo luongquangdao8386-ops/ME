@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openApp, SHOTS } from './harness.mjs';
-import { freshServer, ownerClient, addUser } from '../helpers.mjs';
+import { freshServer, ownerClient, addUser, OWNER_PIN } from '../helpers.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const IPHONE = { viewport: { width: 390, height: 844 }, mobile: true };
@@ -353,6 +353,13 @@ test('web: video phủ cả màn đăng nhập và màn chờ, thẻ là một t
     assert.ok(Math.abs((bc.x + bc.right) / 2 - 720) < 2, 'nằm giữa theo chiều ngang');
     await page.screenshot({ path: path.join(SHOTS, 'd467-boot-video-web.png') });
     delays['sync.changes'] = 0;
+    // Dữ liệu đã xong mà video chưa hết lượt: nút Vào ngay thế chỗ nút Mở bằng PIN, thanh vẫn mỏng, không đổi bề rộng
+    await page.waitForSelector('.boot-card', { state: 'detached', timeout: 20000 });
+    await page.reload();
+    await page.waitForSelector('#boot-enter:not([hidden])');
+    const be = await boxOf(page, '.boot-card');
+    assert.ok(be.h <= 72, `thanh cao ${be.h} khi có nút Vào ngay`);
+    assert.ok(Math.abs((be.right - be.x) - (bc.right - bc.x)) <= 12, `bề rộng ${be.right - be.x}, trước đó ${bc.right - bc.x}`);
     await page.waitForSelector('.grid9', { timeout: 20000 });
     // Máy chủ trước d4.65: thẻ video ghi rõ bản đang chạy và bước còn thiếu, hai thẻ ảnh vẫn dùng được
     const g = env.g, ver = g.SERVER_VERSION;
@@ -382,6 +389,77 @@ test('web: video phủ cả màn đăng nhập và màn chờ, thẻ là một t
     }
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.screenshot({ path: path.join(SHOTS, 'd465-login-video-web.png') });
+    assert.deepEqual(app.consoleErrors, []);
+  } finally {
+    await app.close();
+  }
+});
+
+/* ---------- d4.68: màn chờ giữ lại cho video chạy hết ít nhất một lượt (video thử dài 2 giây) ---------- */
+test('màn chờ có video: máy chủ nhanh vẫn chờ hết một lượt; máy chủ chậm thì video lặp, xong là vào; Vào ngay; tắt chuyển động hoặc video bị chặn thì không giữ lại', async () => {
+  const env = freshServer();
+  const c = ownerClient(env);
+  const ok = c.write('bg.set', { slot: 'LOGIN_VIDEO', content_b64: VIDEO.buffer.toString('base64'), mime_type: 'video/mp4', poster_b64: PHOTO_A.buffer.toString('base64') },
+    { reauth_token: c.call('auth.reauth', { pin: OWNER_PIN }).data.reauth_token });
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  addUser(env, 'TBP', 3, '583923');
+  env.g.dbReset_();
+  const delays = {};
+  const app = await openApp({ env, ...IPHONE, delays });
+  try {
+    const { page } = app;
+    // Đo trong trang: lúc video bắt đầu chạy, số lần quay về đầu, lúc trang chủ hiện
+    await page.addInitScript(() => {
+      const m = window.__m = { play: 0, laps: 0, home: 0, boot: 0 };
+      let last = 0;
+      document.addEventListener('playing', (e) => { if (e.target.closest('.boot-photo') && !m.play) m.play = performance.now(); }, true);
+      document.addEventListener('timeupdate', (e) => { if (!e.target.closest('.boot-photo')) return; const t = e.target.currentTime; if (t < last - 0.5) m.laps++; last = t; }, true);
+      new MutationObserver(() => {
+        if (!m.boot && document.querySelector('.boot-card')) m.boot = performance.now();
+        if (!m.home && document.querySelector('.grid9')) m.home = performance.now();
+      }).observe(document, { childList: true, subtree: true });
+    });
+    await login(page, 'TBP', '583923');
+    await page.waitForFunction(() => document.documentElement.classList.contains('bg-video'), null, { timeout: 15000 });
+    const reopen = async () => { await page.reload(); await page.waitForFunction(() => window.__m.home > 0, null, { timeout: 20000 }); return page.evaluate(() => window.__m); };
+    // 1. Máy chủ nhanh: đợi hết lượt đầu (2 giây) rồi vào ngay, không đợi lượt thứ hai
+    let m = await reopen();
+    assert.ok(m.play > 0, 'video có chạy');
+    assert.ok(m.home - m.play >= 1900, `vào sau khi video chạy ${Math.round(m.home - m.play)} ms`);
+    assert.ok(m.home - m.play < 3600, `không đợi thêm lượt nữa: ${Math.round(m.home - m.play)} ms`);
+    // 2. Máy chủ chậm hơn một lượt: video lặp lại, có dữ liệu là vào luôn
+    delays['sync.changes'] = 3000;
+    m = await reopen();
+    assert.ok(m.laps >= 1, 'video đã lặp lại');
+    assert.ok(m.home - m.boot >= 2900 && m.home - m.boot < 4300, `xong là vào, không đợi hết lượt đang chạy: ${Math.round(m.home - m.boot)} ms`);
+    delays['sync.changes'] = 0;
+    // 3. Vào ngay: bỏ qua phần còn lại; nút nằm ở chỗ nút Mở bằng PIN, đủ to để bấm
+    await page.reload();
+    await page.waitForSelector('#boot-enter:not([hidden])');
+    assert.equal(await page.textContent('#boot-enter'), 'Vào ngay · 直接进入');
+    assert.equal(await page.isVisible('#open-pin'), false);
+    assert.ok((await boxOf(page, '#boot-enter')).h >= 44);
+    assert.ok((await boxOf(page, '.boot-card')).h < 150, 'thẻ vẫn gọn');
+    await page.screenshot({ path: path.join(SHOTS, 'd468-boot-enter-iphone.png') });
+    await page.click('#boot-enter');
+    await page.waitForSelector('.grid9', { timeout: 5000 });
+    m = await page.evaluate(() => window.__m);
+    assert.equal(m.laps, 0, 'vào khi video chưa hết lượt');
+    // 4. Máy tắt hiệu ứng chuyển động: chỉ có ảnh tĩnh nên không giữ lại
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    m = await reopen();
+    assert.equal(m.play, 0);
+    assert.ok(m.home - m.boot < 1900, `không giữ lại: ${Math.round(m.home - m.boot)} ms`);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    // 5. iPhone chặn tự phát (Chế độ nguồn điện thấp): không kẹt ở màn chờ
+    await page.addInitScript(() => { HTMLMediaElement.prototype.play = function () { return Promise.reject(new DOMException('blocked', 'NotAllowedError')); }; });
+    m = await reopen();
+    assert.equal(m.play, 0);
+    assert.ok(m.home - m.boot < 1900, `không giữ lại: ${Math.round(m.home - m.boot)} ms`);
+    // 6. Video không bao giờ chạy mà trình duyệt cũng không báo gì: chờ tối đa khoảng 2,5 giây
+    await page.addInitScript(() => { HTMLMediaElement.prototype.play = function () { return new Promise(() => {}); }; });
+    m = await reopen();
+    assert.ok(m.home - m.boot < 4500, `vẫn vào được: ${Math.round(m.home - m.boot)} ms`);
     assert.deepEqual(app.consoleErrors, []);
   } finally {
     await app.close();

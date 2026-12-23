@@ -134,14 +134,25 @@ export function videoEl(url, cls) {
 /** Máy đặt Giảm chuyển động (iPhone) / tắt Hiệu ứng hoạt họa (Windows): chỉ hiện ảnh tĩnh */
 export const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** Phát, bỏ qua lỗi trình duyệt chặn tự phát (Chế độ nguồn điện thấp): khi đó còn ảnh tĩnh */
-export function playQuiet(v) { const p = v.play(); if (p && p.catch) p.catch(() => {}); }
+export function playQuiet(v, onBlocked) { const p = v.play(); if (p && p.catch) p.catch((e) => { if (onBlocked && e && e.name === 'NotAllowedError') onBlocked(); }); }
+
+/** Màn chờ giữ lại cho video chạy hết một lượt: video dài thì tối đa 20 giây; 2,5 giây mà video không chạy được thì thôi chờ */
+const LAP_MAX_SEC = 20, LAP_START_MS = 2500;
 
 /**
  * Gắn video nền vào khung `host` của màn đăng nhập / màn chờ mở app; tự gắn khi video tới sau (đang đọc bộ nhớ máy) và tự gỡ khi rời màn.
  * Video chỉ hiện (lớp on) khi đã chạy thật; lỗi, bị chặn tự phát hoặc máy đặt Giảm chuyển động → giữ ảnh tĩnh.
+ * Trả { lapDone(), lap() }: lapDone = không phải chờ nữa (video đã chạy hết một lượt, hoặc không có video / không chạy được / đang ẩn trang);
+ * lap = chờ tới lúc đó. Video lặp liền mạch nên nhận ra hết lượt khi thời điểm phát nhảy lùi về đầu.
  */
 export function mountBgVideo(host) {
-  let v = null;
+  let v = null, lapped = false, blocked = false, playedAt = 0, last = 0;
+  const lapDone = () => lapped || blocked || !v || !host.isConnected || document.hidden
+    || (playedAt > 0 && performance.now() - playedAt > Math.min(v.duration || 0, LAP_MAX_SEC) * 1000 + LAP_START_MS);
+  const lap = async () => {
+    const from = performance.now();
+    while (!lapDone() && (playedAt || performance.now() - from < LAP_START_MS)) await new Promise((r) => setTimeout(r, 100));
+  };
   const still = reducedMotion();
   const drop = () => { if (v) { v.pause(); v.removeAttribute('src'); v.remove(); v = null; } };
   const off = () => { window.removeEventListener(VIDEO_EVENT, attach); document.removeEventListener('visibilitychange', onVis); drop(); };
@@ -150,10 +161,16 @@ export function mountBgVideo(host) {
     drop();
     if (!videoUrl || still) return;
     v = videoEl(videoUrl, 'login-video');
-    v.addEventListener('playing', (e) => e.target.classList.add('on'));
-    v.addEventListener('error', (e) => e.target.remove());
+    blocked = false; playedAt = 0; last = 0;
+    // Sự kiện đến muộn của thẻ video đã gỡ (video vừa đổi) thì bỏ qua
+    const on = (name, fn) => v.addEventListener(name, (e) => { if (e.target === v) fn(); });
+    const onTime = () => { const t = v.currentTime; if (t < last - 0.5) lapped = true; last = t; };
+    on('playing', () => { v.classList.add('on'); playedAt = playedAt || performance.now(); });
+    on('error', () => { blocked = true; v.remove(); });
+    on('timeupdate', onTime);
+    on('seeked', onTime);
     host.append(v);
-    playQuiet(v);
+    playQuiet(v, () => { blocked = true; });
   }
   function onVis() {
     if (!host.isConnected) { off(); return; }
@@ -162,7 +179,7 @@ export function mountBgVideo(host) {
   window.addEventListener(VIDEO_EVENT, attach);
   document.addEventListener('visibilitychange', onVis);
   attach();
-  return off;
+  return { lapDone, lap };
 }
 /** Ô đang dùng ảnh riêng */
 export function bgCustom(slot) { return !!urls[slot]; }
