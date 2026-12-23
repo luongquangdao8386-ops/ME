@@ -318,13 +318,23 @@ test('web: video phủ cả màn, đăng nhập là một thanh mỏng ở đáy
     await page.waitForFunction(() => /^url\("blob:/.test(getComputedStyle(document.querySelector('.boot-photo')).backgroundImage));
     delays['sync.changes'] = 0;
     await page.waitForSelector('.grid9', { timeout: 20000 });
-    // Máy chủ trước d4.65 (không gửi bg_login_video_rev): thẻ video báo cần nâng máy chủ, hai thẻ ảnh vẫn dùng được
-    await page.evaluate(async () => { const { session } = await import('./js/core.js'); window.__rev = session.settings.bg_login_video_rev; delete session.settings.bg_login_video_rev; });
+    // Máy chủ trước d4.65: thẻ video ghi rõ bản đang chạy và bước còn thiếu, hai thẻ ảnh vẫn dùng được
+    const g = env.g, ver = g.SERVER_VERSION;
+    const dropKey = () => page.evaluate(async () => { const { session } = await import('./js/core.js'); delete session.settings.bg_login_video_rev; });
+    delete g.BG_SLOTS_.LOGIN_VIDEO;
+    g.SERVER_VERSION = '1.0.0-d4.64';
     await go(page, '#/admin/backgrounds');
-    await page.waitForSelector('.bg-card[data-slot="LOGIN_VIDEO"]');
-    assert.match(await page.textContent('.bg-card[data-slot="LOGIN_VIDEO"]'), /Máy chủ chưa lên bản có video nền/);
+    await page.waitForSelector('#bg-video-retry');
+    assert.match(await page.textContent('.bg-card[data-slot="LOGIN_VIDEO"]'), /Máy chủ đang chạy bản 1\.0\.0-d4\.64.*[\s\S]*Phiên bản mới/);
     assert.equal(await page.locator('.bg-file').count(), 2);
     assert.equal(await page.locator('.bg-video-file').count(), 0);
+    // Máy chủ vừa lên bản mới, cài đặt trên máy còn cũ (chưa có bg_login_video_rev): bấm Thử lại là có ngay, không phải tải lại app
+    g.BG_SLOTS_.LOGIN_VIDEO = 'bg_login_video';
+    g.SERVER_VERSION = ver;
+    await dropKey();
+    await page.click('#bg-video-retry');
+    await page.waitForSelector('.bg-card[data-slot="LOGIN_VIDEO"] .badge:has-text("Đang dùng")');
+    assert.equal(await page.locator('.bg-video-file').count(), 1);
     await logout(page);
     await playing(page);
     for (const [w, h] of [[1920, 950], [1440, 900], [1366, 650], [1024, 768], [900, 700]]) {

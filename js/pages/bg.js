@@ -48,14 +48,21 @@ async function firstFrame(url) {
   } finally { v.pause(); v.removeAttribute('src'); }
 }
 
-/** Thẻ Video nền màn đăng nhập; on = đang có video */
-const videoCard = (supported, on) => `<section class="card bg-card" data-slot="${BG_VIDEO}"><div class="card-head"><h3>${bi('bg.slot.LOGIN_VIDEO')}</h3>
+/**
+ * Máy chủ trước d4.65 trả lỗi trường slot cho ô video. Hỏi thẳng máy chủ, không xem cài đặt đang giữ trên máy: ngay sau khi máy chủ lên bản
+ * mới, cài đặt đó còn cũ tới lần đồng bộ sau (người dùng đã lên d4.65 vẫn bị báo "chưa lên bản", 23/12/2026).
+ */
+const slotUnknown = (r) => !r.ok && (r.errors || []).some((e) => e.field === 'slot');
+
+/** Thẻ Video nền màn đăng nhập; on = đang có video; ver = bản máy chủ đang chạy (khi chưa có ô video) */
+const videoCard = (supported, on, ver) => `<section class="card bg-card" data-slot="${BG_VIDEO}"><div class="card-head"><h3>${bi('bg.slot.LOGIN_VIDEO')}</h3>
     ${supported ? `<span class="badge ${on ? 't-green' : 't-grey'}">${bi(on ? 'bg.video_on' : 'bg.video_off')}</span>` : ''}</div>
   ${supported ? `<p class="muted small">${bi('bg.where.LOGIN_VIDEO', { X: VIDEO_MAX_MB })}</p>
   ${on ? videoPreview(bgVideoUrl(), bgUrl(BG_VIDEO)) : ''}
   <div class="row"><label class="btn file${on ? '' : ' primary'}">${ICON.upload}<span>${bi(on ? 'bg.video_replace' : 'bg.video_upload')}</span><input type="file" class="bg-video-file" accept="video/mp4,.mp4" hidden></label>
     ${on ? `<button type="button" class="btn" data-reset="${BG_VIDEO}">${ICON.trash}<span>${bi('bg.video_remove')}</span></button>` : ''}</div>`
-    : `<p class="muted small">${bi('bg.video_server_old')}</p>`}
+    : `<p>${bi('bg.video_server_old', { V: ver || '?' })}</p><p class="muted small">${bi('bg.video_server_how')}</p>
+  <div class="row"><button type="button" class="btn" id="bg-video-retry">${ICON.refresh}<span>${bi('btn.retry')}</span></button></div>`}
 </section>`;
 
 export async function renderBackgrounds(view, { shell }) {
@@ -70,10 +77,11 @@ export async function renderBackgrounds(view, { shell }) {
   view.innerHTML = '<div class="spinner" role="status"></div>';
   // Lấy ảnh đang dùng của từng ô từ máy chủ (máy này có thể chưa đồng bộ ảnh mới)
   const cur = {};
-  // Máy chủ trước d4.65 chưa có ô video (không gửi cài đặt này xuống): vẫn đổi được ảnh như cũ
-  const hasVideo = Object.prototype.hasOwnProperty.call(session.settings || {}, 'bg_login_video_rev');
+  const got = await Promise.all([...BG_SLOTS, BG_VIDEO].map((slot) => api('bg.get', { slot }, { retry: true })));
+  // Máy chủ cũ chưa có ô video: vẫn đổi được ảnh như trước, thẻ video ghi rõ máy chủ đang chạy bản nào
+  const hasVideo = !slotUnknown(got[BG_SLOTS.length]);
   const slots = hasVideo ? [...BG_SLOTS, BG_VIDEO] : BG_SLOTS;
-  const got = await Promise.all(slots.map((slot) => api('bg.get', { slot }, { retry: true })));
+  const state = hasVideo ? null : await api('system.getPublicState', {}, { retry: true });
   for (const [i, slot] of slots.entries()) {
     const r = got[i];
     if (!r.ok) { view.innerHTML = `<div class="card">${esc(resMsg(r))}</div>`; return; }
@@ -87,9 +95,11 @@ export async function renderBackgrounds(view, { shell }) {
       <div class="row"><label class="btn file${cur[slot] ? '' : ' primary'}">${ICON.upload}<span>${bi(cur[slot] ? 'bg.replace' : 'bg.upload')}</span><input type="file" class="bg-file" data-slot="${slot}" accept="image/*" hidden></label>
         ${cur[slot] ? `<button type="button" class="btn" data-reset="${slot}">${ICON.refresh}<span>${bi('bg.reset')}</span></button>` : ''}</div>
     </section>`).join('')}
-    ${videoCard(hasVideo, cur[BG_VIDEO] && !!bgVideoUrl())}
+    ${videoCard(hasVideo, cur[BG_VIDEO] && !!bgVideoUrl(), state && state.ok && state.data ? state.data.server_version : '')}
     <p class="muted small">${bi('bg.hint')}</p>`;
   const again = () => renderBackgrounds(view, { shell });
+  const retry = view.querySelector('#bg-video-retry');
+  if (retry) retry.addEventListener('click', again);
   view.querySelectorAll('.bg-file').forEach((inp) => inp.addEventListener('change', async (e) => {
     const f = e.target.files && e.target.files[0];
     const slot = inp.dataset.slot;
