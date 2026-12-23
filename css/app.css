@@ -265,7 +265,9 @@ main { padding: 10px 12px 24px; max-width: 1100px; margin: 0 auto; }
 .label-qr svg path { stroke: none; }
 .label-text { min-width: 0; max-width: 100%; line-height: 1.15; color: #000; text-align: center; }
 /* Cỡ chữ và chỗ xuống dòng do js/labels.js tính để tên không rộng hơn mã QR (d4.64) */
-.label-name span { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.label-name { line-height: 1.25; }
+/* Chỉ cắt bề ngang: cắt cả chiều cao là mất dấu trên đầu chữ (ế, ổ, ẩ) */
+.label-name span { display: block; padding: 0 0.3mm; overflow-x: clip; white-space: nowrap; text-overflow: ellipsis; }
 .label-name.vi { font-weight: 700; }
 .label-loc { font-size: 7pt; font-weight: 700; margin-top: 0.3mm; }
 .large .label-loc { font-size: 9pt; }

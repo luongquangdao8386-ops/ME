@@ -19,7 +19,7 @@ const SIZES = {
   SMALL: { qr: 24, full: 65, room: 11, base: 7, min: 5, loc: 7 },
   LARGE: { qr: 48, full: 100, room: 22, base: 10, min: 7, loc: 9 }
 };
-const PT = 25.4 / 72, LINE = 1.15;
+const PT = 25.4 / 72, LINE = 1.25;
 // Dòng cuối là khu vực thì không in; các loại khác dòng này là mã máy (phiếu, kế hoạch) hoặc mã tủ (lộ) nên giữ
 const AREA_TYPES = { EQUIPMENT: 1, PANEL: 1 };
 

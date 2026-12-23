@@ -91,6 +91,11 @@ test('tem QR: tên Việt đậm, tên dài gọn trong bề ngang mã QR, đủ
         assert.equal(got[names.indexOf('Máy hút ẩm #1')].viLines, 1, 'tên ngắn vẫn một dòng');
         assert.equal(got[names.indexOf(NAMES[2][0])].viLines, 2);
         assert.ok(names.includes(flat(VERY_LONG)));
+        // Dấu trên đầu chữ (ế, ổ, ẩ) không bị cắt: ảnh tem phải y hệt khi bỏ hẳn việc cắt
+        const two = page.locator('.label-name.vi', { hasText: 'tủ điện hạ' });
+        const shot = await two.screenshot({ style: '.hdr, .side { visibility: hidden }' });
+        const free = await two.screenshot({ style: '.hdr, .side { visibility: hidden } .label-name span { overflow: visible !important }' });
+        assert.ok(shot.equals(free), `${size} ${media}: dấu trên đầu chữ bị cắt`);
         await page.locator('.label-page').first().screenshot({ path: path.join(SHOTS, `labels-${size}-${media}.png`) });
       }
       await page.emulateMedia({ media: 'screen' });
