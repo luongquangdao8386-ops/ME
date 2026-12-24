@@ -465,3 +465,64 @@ test('màn chờ có video: máy chủ nhanh vẫn chờ hết một lượt; m�
     await app.close();
   }
 });
+
+/* ---------- d4.69: iPhone bật Chế độ nguồn điện thấp (pin vàng) chặn video tự phát ---------- */
+test('video bị chặn tự phát: chạy tệp MP4 ở thẻ ảnh và vẫn giữ đủ một lượt; thẻ ảnh không chạy được thì chạm màn hình là video chạy', async () => {
+  const env = freshServer();
+  const c = ownerClient(env);
+  const ok = c.write('bg.set', { slot: 'LOGIN_VIDEO', content_b64: VIDEO.buffer.toString('base64'), mime_type: 'video/mp4', poster_b64: PHOTO_A.buffer.toString('base64') },
+    { reauth_token: c.call('auth.reauth', { pin: OWNER_PIN }).data.reauth_token });
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  addUser(env, 'TBP', 3, '583923');
+  env.g.dbReset_();
+  const delays = {};
+  const app = await openApp({ env, ...IPHONE, delays });
+  try {
+    const { page } = app;
+    await page.addInitScript(() => {
+      // Như iOS: chỉ cho phát khi người dùng vừa chạm
+      const play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        return navigator.userActivation.isActive ? play.call(this) : Promise.reject(new DOMException('blocked', 'NotAllowedError'));
+      };
+      // Như Safari: thẻ ảnh nhận tệp MP4 (Chromium báo lỗi) — bật bằng localStorage t_mp4img
+      const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+      const m = window.__m = { img: 0, home: 0, boot: 0, src: '' };
+      Object.defineProperty(HTMLImageElement.prototype, 'src', { ...d, set(u) {
+        if (this.className === 'login-video') { m.src = u; if (localStorage.getItem('t_mp4img')) u = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'; }
+        d.set.call(this, u);
+      } });
+      new MutationObserver(() => {
+        if (!m.boot && document.querySelector('.boot-card')) m.boot = performance.now();
+        if (!m.img && document.querySelector('.boot-photo img.login-video.on')) m.img = performance.now();
+        if (!m.home && document.querySelector('.grid9')) m.home = performance.now();
+      }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    });
+    await login(page, 'TBP', '583923');
+    await page.waitForFunction(() => document.documentElement.classList.contains('bg-video'), null, { timeout: 15000 });
+    // 1. Safari: tệp MP4 chạy ở thẻ ảnh, màn chờ giữ đủ độ dài video (2 giây) dù thẻ video không cho biết độ dài
+    await page.evaluate(() => localStorage.setItem('t_mp4img', '1'));
+    await page.reload();
+    await page.waitForFunction(() => window.__m.home > 0, null, { timeout: 20000 });
+    let m = await page.evaluate(() => window.__m);
+    assert.ok(m.src.startsWith('blob:'), m.src);
+    assert.ok(m.img > 0, 'thẻ ảnh có hiện');
+    assert.ok(m.home - m.img >= 1900 && m.home - m.img < 3200, `giữ đúng một lượt: ${Math.round(m.home - m.img)} ms`);
+    // 2. Thẻ ảnh không chạy được: ảnh tĩnh, chạm màn hình là video chạy
+    await page.evaluate(() => localStorage.removeItem('t_mp4img'));
+    delays['sync.changes'] = 4000;
+    await page.reload();
+    await page.waitForSelector('.boot-card');
+    await page.waitForFunction(() => window.__m.src && !document.querySelector('.boot-photo img'));
+    assert.equal(await page.locator('.boot-photo video.on').count(), 0);
+    await page.touchscreen.tap(195, 200);
+    await page.waitForSelector('.boot-photo video.login-video.on');
+    await page.waitForSelector('.grid9', { timeout: 20000 });
+    delays['sync.changes'] = 0;
+    // Lỗi tải ảnh của Chromium với tệp MP4 không ghi ra console, không vi phạm CSP
+    assert.deepEqual(await page.evaluate(() => window.__meCsp), []);
+    assert.deepEqual(app.consoleErrors, []);
+  } finally {
+    await app.close();
+  }
+});

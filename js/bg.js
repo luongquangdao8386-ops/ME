@@ -19,6 +19,8 @@ const CSS_VAR = { LOGIN: '--bg-login', HOME: '--bg-home', LOGIN_VIDEO: '--bg-pos
 const urls = {};
 /** URL blob của video nền đang dùng ('' = không có) */
 let videoUrl = '';
+/** Độ dài video (giây), đọc thẳng từ tệp: iPhone đang chặn phát thì thẻ <video> không cho biết */
+let videoSec = 0;
 const VIDEO_EVENT = 'me:bg-video';
 /** rev đang áp dụng trong lần mở app này ('' = ảnh mặc định; chưa có khóa = chưa biết, hỏi máy chủ ở lần đồng bộ) */
 const cur = {};
@@ -35,6 +37,8 @@ function show(slot, blob, video = null) {
   if (slot === BG_VIDEO) {
     const old = videoUrl;
     videoUrl = blob && video ? URL.createObjectURL(video) : '';
+    videoSec = 0;
+    if (videoUrl) { const u = videoUrl; mp4Seconds(video).then((n) => { if (videoUrl === u) videoSec = n; }); }
     if (old || videoUrl) window.dispatchEvent(new Event(VIDEO_EVENT));
     if (old) URL.revokeObjectURL(old);
   }
@@ -48,6 +52,29 @@ function show(slot, blob, video = null) {
     root.style.removeProperty(CSS_VAR[slot]);
     root.classList.remove(CLS[slot]);
   }
+}
+
+/** Độ dài tệp MP4 (giây) theo hộp moov > mvhd; không đọc được = 0 */
+async function mp4Seconds(blob) {
+  try {
+    const d = new DataView(await blob.arrayBuffer());
+    for (let i = 0; i + 40 <= d.byteLength;) {
+      const size = d.getUint32(i);
+      if (d.getUint32(i + 4) !== 0x6d6f6f76) { if (size < 8) return 0; i += size; continue; } // 'moov'
+      for (let j = i + 8; j + 40 <= Math.min(i + size, d.byteLength);) {
+        const n = d.getUint32(j);
+        if (d.getUint32(j + 4) === 0x6d766864) { // 'mvhd'
+          const v1 = d.getUint8(j + 8) === 1;
+          const scale = d.getUint32(j + (v1 ? 28 : 20));
+          return scale ? (v1 ? Number(d.getBigUint64(j + 32)) : d.getUint32(j + 24)) / scale : 0;
+        }
+        if (n < 8) return 0;
+        j += n;
+      }
+      return 0;
+    }
+  } catch (e) { /* tệp lạ: coi như không biết */ }
+  return 0;
 }
 
 async function cachedBlob(req) {
@@ -138,23 +165,32 @@ export function playQuiet(v, onBlocked) { const p = v.play(); if (p && p.catch) 
 
 /** Màn chờ giữ lại cho video chạy hết một lượt: video dài thì tối đa 20 giây; 2,5 giây mà video không chạy được thì thôi chờ */
 const LAP_MAX_SEC = 20, LAP_START_MS = 2500;
+/** Bị chặn mà trình duyệt không báo: sau chừng này chưa chạy thì chuyển sang cách dự phòng */
+const BLOCK_MS = 1200;
 
 /**
  * Gắn video nền vào khung `host` của màn đăng nhập / màn chờ mở app; tự gắn khi video tới sau (đang đọc bộ nhớ máy) và tự gỡ khi rời màn.
- * Video chỉ hiện (lớp on) khi đã chạy thật; lỗi, bị chặn tự phát hoặc máy đặt Giảm chuyển động → giữ ảnh tĩnh.
+ * Video chỉ hiện (lớp on) khi đã chạy thật; lỗi hoặc máy đặt Giảm chuyển động → giữ ảnh tĩnh.
+ * iPhone bật Chế độ nguồn điện thấp (pin vàng) chặn mọi video tự phát (người dùng 24/12/2026: "Video ko chạy"), hai lớp dự phòng:
+ *   1. đặt chính tệp MP4 vào thẻ <img>: Safari chạy như ảnh động, không bị chặn; trình duyệt khác báo lỗi → bỏ thẻ, còn ảnh tĩnh;
+ *   2. người dùng chạm vào màn hình → phát thẻ <video> (iOS cho phép khi có thao tác).
  * Trả { lapDone(), lap() }: lapDone = không phải chờ nữa (video đã chạy hết một lượt, hoặc không có video / không chạy được / đang ẩn trang);
  * lap = chờ tới lúc đó. Video lặp liền mạch nên nhận ra hết lượt khi thời điểm phát nhảy lùi về đầu.
  */
 export function mountBgVideo(host) {
-  let v = null, lapped = false, blocked = false, playedAt = 0, last = 0;
+  let v = null, img = null, timer = 0, lapped = false, blocked = false, playedAt = 0, last = 0;
+  // Thẻ <img> không báo hết lượt: tính theo độ dài video; thẻ <video> thêm phần dư vì đã có cách nhận ra hết lượt
   const lapDone = () => lapped || blocked || !v || !host.isConnected || document.hidden
-    || (playedAt > 0 && performance.now() - playedAt > Math.min(v.duration || 0, LAP_MAX_SEC) * 1000 + LAP_START_MS);
+    || (playedAt > 0 && performance.now() - playedAt > Math.min(videoSec || v.duration || 0, LAP_MAX_SEC) * 1000 + (img ? 0 : LAP_START_MS));
   const lap = async () => {
     const from = performance.now();
     while (!lapDone() && (playedAt || performance.now() - from < LAP_START_MS)) await new Promise((r) => setTimeout(r, 100));
   };
   const still = reducedMotion();
-  const drop = () => { if (v) { v.pause(); v.removeAttribute('src'); v.remove(); v = null; } };
+  const dropImg = () => { if (img) { img.remove(); img = null; } };
+  const TAPS = ['touchend', 'click', 'keydown'];
+  const untap = () => { for (const t of TAPS) document.removeEventListener(t, onTap, true); };
+  const drop = () => { clearTimeout(timer); untap(); dropImg(); if (v) { v.pause(); v.removeAttribute('src'); v.remove(); v = null; } };
   const off = () => { window.removeEventListener(VIDEO_EVENT, attach); document.removeEventListener('visibilitychange', onVis); drop(); };
   function attach() {
     if (!host.isConnected) { off(); return; }
@@ -165,16 +201,32 @@ export function mountBgVideo(host) {
     // Sự kiện đến muộn của thẻ video đã gỡ (video vừa đổi) thì bỏ qua
     const on = (name, fn) => v.addEventListener(name, (e) => { if (e.target === v) fn(); });
     const onTime = () => { const t = v.currentTime; if (t < last - 0.5) lapped = true; last = t; };
-    on('playing', () => { v.classList.add('on'); playedAt = playedAt || performance.now(); });
-    on('error', () => { blocked = true; v.remove(); });
+    on('playing', () => { clearTimeout(timer); untap(); dropImg(); blocked = false; v.classList.add('on'); playedAt = playedAt || performance.now(); });
+    on('error', () => { clearTimeout(timer); untap(); dropImg(); blocked = true; v.remove(); });
     on('timeupdate', onTime);
     on('seeked', onTime);
     host.append(v);
-    playQuiet(v, () => { blocked = true; });
+    playQuiet(v, asImage);
+    timer = setTimeout(asImage, BLOCK_MS);
   }
+  /** Video bị chặn tự phát: chạy tệp MP4 ở thẻ <img>, đồng thời đợi người dùng chạm để phát thẻ <video> */
+  function asImage() {
+    clearTimeout(timer);
+    if (!v || img || playedAt || document.hidden || !host.isConnected) return;
+    for (const t of TAPS) document.addEventListener(t, onTap, { capture: true, passive: true });
+    const el = img = document.createElement('img');
+    el.className = 'login-video';
+    el.alt = '';
+    el.setAttribute('aria-hidden', 'true');
+    el.addEventListener('load', () => { if (img === el) { el.classList.add('on'); playedAt = playedAt || performance.now(); } });
+    el.addEventListener('error', () => { if (img === el) { dropImg(); blocked = true; } });
+    el.src = videoUrl;
+    host.append(el);
+  }
+  function onTap() { if (!host.isConnected) off(); else if (v) playQuiet(v); }
   function onVis() {
     if (!host.isConnected) { off(); return; }
-    if (v) { if (document.hidden) v.pause(); else playQuiet(v); }
+    if (v) { if (document.hidden) v.pause(); else playQuiet(v, asImage); }
   }
   window.addEventListener(VIDEO_EVENT, attach);
   document.addEventListener('visibilitychange', onVis);
