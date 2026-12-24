@@ -37,11 +37,8 @@ export async function annualInfo(year, model) {
   return { year, all, approved, open, perms, base, baseState };
 }
 
-/**
- * Nội dung một dòng (d4.19) cho "việc từng tháng": bước checklist (mới nhất, kèm giới hạn đo), lưu ý an toàn, người làm, thời gian
- * dự kiến của kế hoạch; kiểm định: hồ sơ cần có; dịch vụ HĐ: nội dung dịch vụ. Trả hàm (dòng mô hình năm) → {steps, safety, assignee, minutes}.
- */
-export async function rowDetailer() {
+/** Checklist đang dùng (phiên bản mới nhất) của mọi mẫu: Map template_id → {rev, items theo thứ tự bước} */
+export async function latestChecklists() {
   const latest = new Map();
   for (const it of await recs('CHECKLIST_ITEM')) {
     if (it.archived_at) continue;
@@ -50,20 +47,34 @@ export async function rowDetailer() {
     if (!cur || rev > cur.rev) latest.set(it.template_id, { rev, items: [it] });
     else if (rev === cur.rev) cur.items.push(it);
   }
+  latest.forEach((cl) => cl.items.sort((a, b) => Number(a.step_no) - Number(b.step_no)));
+  return latest;
+}
+
+/** Giới hạn đo của một bước: "1–5 bar", "≥ 1 MΩ", "≤ 40 °C"; chỉ có đơn vị → "MΩ"; không có → '' (như checklistLimit_ của máy chủ) */
+export function stepLimit(it) {
+  const has = (v) => v !== '' && v !== null && v !== undefined;
+  const u = it.unit ? ' ' + it.unit : '';
+  if (has(it.min_value) && has(it.max_value)) return `${it.min_value}–${it.max_value}${u}`;
+  if (has(it.min_value)) return `≥ ${it.min_value}${u}`;
+  if (has(it.max_value)) return `≤ ${it.max_value}${u}`;
+  return it.unit || '';
+}
+
+/**
+ * Nội dung một dòng (d4.19) cho "việc từng tháng": bước checklist (mới nhất, kèm giới hạn đo), lưu ý an toàn, người làm, thời gian
+ * dự kiến của kế hoạch; kiểm định: hồ sơ cần có; dịch vụ HĐ: nội dung dịch vụ. Trả hàm (dòng mô hình năm) → {steps, safety, assignee, minutes}.
+ */
+export async function rowDetailer() {
+  const latest = await latestChecklists();
   const two = (vi, zh) => [vi, zh].filter((x, i, a) => x && a.indexOf(x) === i).join(' · ');
   const has = (v) => v !== '' && v !== null && v !== undefined;
-  const range = (it) => {
-    const u = it.unit ? ' ' + it.unit : '';
-    if (has(it.min_value) && has(it.max_value)) return ` (${it.min_value}–${it.max_value}${u})`;
-    if (has(it.min_value)) return ` (≥ ${it.min_value}${u})`;
-    if (has(it.max_value)) return ` (≤ ${it.max_value}${u})`;
-    return it.unit ? ` (${it.unit})` : '';
-  };
+  const range = (it) => { const x = stepLimit(it); return x ? ` (${x})` : ''; };
   return (r) => {
     if (r.kind === 'PLAN' || r.kind === 'HOURS') {
       const p = r.plan;
       const cl = p.checklist_template_id ? latest.get(p.checklist_template_id) : null;
-      const steps = cl ? cl.items.slice().sort((a, b) => Number(a.step_no) - Number(b.step_no)).map((it) => two(it.label_vi, it.label_zh) + range(it)) : [];
+      const steps = cl ? cl.items.map((it) => two(it.label_vi, it.label_zh) + range(it)) : [];
       const minutes = has(p.estimated_minutes) ? Number(p.estimated_minutes) : null;
       return { steps, safety: two(p.safety_note_vi, p.safety_note_zh), assignee: p.assignee_name || '', minutes };
     }

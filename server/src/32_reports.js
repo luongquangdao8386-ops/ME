@@ -944,7 +944,7 @@ function exportPdf_(ctx) {
     withWriteLock_(function () {
       writeAudit_({ user_id: ctx.user.user_id, device_id: ctx.req.device_id, action: 'export.pdf', entity_type: p.entity_type, entity_id: p.entity_id, before_json: null, after_json: { bytes: yb.length, part: 'YEAR', year: year }, auth_basis: authBasis_(ctx) });
     });
-    return { file_name: eqYearFileName_(rec, year) + '.pdf', mime_type: 'application/pdf', content_b64: b64_(yb), size_bytes: yb.length, part: 'YEAR', year: year };
+    return { file_name: eqYearFileName_(rec, year) + '.pdf', mime_type: 'application/pdf', content_b64: b64_(yb), size_bytes: yb.length, part: 'YEAR', year: year, work: true };
   }
   var L = rptLook_();
   var cost = canViewCost_(ctx, et.module);

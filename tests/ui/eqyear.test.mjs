@@ -1,6 +1,7 @@
 // d4.70: Thiết bị → tab Kế hoạch năm của RIÊNG một máy (iPhone 390 và web 1440): 12 tháng từng việc, từng lần kế hoạch – thực hiện, đổi năm,
 // tải PDF (iPhone hai bước Mở / Lưu) và Excel của máy đó để đối ứng ISO; máy chủ bản cũ trả nhầm lý lịch thì báo, không đưa nhầm tệp;
-// máy chưa có kế hoạch → nút lập kế hoạch điền sẵn máy; năm đang xem không đổi năm của tab Bảo trì
+// máy chưa có kế hoạch → nút lập kế hoạch điền sẵn máy; năm đang xem không đổi năm của tab Bảo trì.
+// d4.71: nội dung từng kế hoạch theo checklist (bấm mở), kế hoạch chưa gắn checklist thì báo kèm đường sửa; Excel có trang tính ND
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -39,7 +40,12 @@ function setup() {
   ok(c.write('equipment.create', { equipment_id: b, name_vi: 'Máy nén khí 02' }));
   ok(c.write('equipment.create', { equipment_id: none, name_vi: 'Bơm dự phòng' }));
   const plan = uuid(), dates = uuid(), other = uuid();
-  ok(c.write('maintenance.plan.edit', { plan_id: plan, equipment_id: a, title_vi: 'Bảo dưỡng tháng theo khuyến cáo của nhà sản xuất', title_zh: '按制造商建议进行月度保养', interval_type: 'MONTH', interval_value: 1, anchor_date: `${Y}-01-15` }));
+  const tpl = uuid();
+  ok(c.write('maintenance.checklist.edit', { template_id: tpl, template_name_vi: 'KB-01 · Bảo dưỡng tháng – Máy nén khí', form_code: 'BM-CĐ-03-03a', items: [
+    { label_vi: 'Lọc khí, lọc nước của máy nén khí trục vít (thay mỗi 1000 h, đặt lại bộ đếm)', label_zh: '空滤芯、水滤芯（每1000 h更换，计时清零）', result_type: 'PASS_FAIL', required: true,
+      safety_note_vi: 'Cách làm: Dừng máy, xả áp về 0; thay lọc đúng mã. Không đạt: Báo tổ trưởng.', safety_note_zh: '做法：停机泄压至0；按型号更换。不合格：报告班组长。' },
+    { label_vi: 'Ghi số đo: Điện trở cách điện', label_zh: '记录测量值：绝缘电阻', result_type: 'NUMBER', unit: 'MΩ', min_value: 1, required: true }] }));
+  ok(c.write('maintenance.plan.edit', { plan_id: plan, equipment_id: a, title_vi: 'Bảo dưỡng tháng theo khuyến cáo của nhà sản xuất', title_zh: '按制造商建议进行月度保养', checklist_template_id: tpl, safety_note_vi: 'Khóa và treo biển trước khi làm', interval_type: 'MONTH', interval_value: 1, anchor_date: `${Y}-01-15` }));
   ok(c.write('maintenance.plan.edit', { plan_id: dates, equipment_id: a, title_vi: 'Bảo dưỡng lớn', interval_type: 'DATES', plan_dates: `${Y}-12-30,${Y + 1}-06-20` }));
   ok(c.write('maintenance.plan.edit', { plan_id: other, equipment_id: b, title_vi: 'Việc của máy 02', interval_type: 'MONTH', interval_value: 1, anchor_date: `${Y}-01-10` }));
   const wo = uuid();
@@ -63,7 +69,7 @@ async function openTab(page, id) {
 const yearShown = (page, y) => page.waitForFunction((v) => { const h = document.querySelector('#eq-tab .yr-top h2'); return h && h.textContent.includes(String(v)); }, y);
 
 test('iPhone: tab Kế hoạch năm của một máy — đủ 5 tab trong màn, 12 tháng, từng lần, đổi năm, PDF hai bước Mở / Lưu; máy trống có nút lập kế hoạch điền sẵn máy', async () => {
-  const { env, a, none, wo, woCode, code } = setup();
+  const { env, a, none, plan, wo, woCode, code } = setup();
   const app = await openApp({ env, ...IPHONE });
   const { page } = app;
   try {
@@ -85,6 +91,25 @@ test('iPhone: tab Kế hoạch năm của một máy — đủ 5 tab trong màn,
     assert.equal(await page.locator('.ey-list .yr-mlink').first().getAttribute('href'), `#/maintenance/wo/${wo}`);
     assert.equal(await noOverflow(page), '');
     await page.screenshot({ path: path.join(SHOTS, 'd470-iphone-eqyear.png'), fullPage: true });
+
+    // Nội dung từng kế hoạch: thẻ bấm mở, đủ hạng mục – giới hạn – cách làm; kế hoạch chưa gắn checklist báo ngay kèm đường sửa
+    const work = page.locator(`details.ey-work[data-plan="${plan}"]`);
+    const sum = await work.locator('summary').textContent();
+    assert.ok(sum.includes('Bảo dưỡng tháng theo khuyến cáo') && sum.includes('2 hạng mục') && sum.includes('BM-CĐ-03-03a'), sum);
+    assert.ok((await work.locator('summary').boundingBox()).height >= 44);
+    assert.equal(await work.locator('li').first().isVisible(), false, 'mặc định thu gọn');
+    await work.locator('summary').click();
+    const li = await work.locator('li').allTextContents();
+    assert.equal(li.length, 2);
+    assert.ok(li[0].includes('thay mỗi 1000 h') && li[0].includes('每1000 h更换') && li[0].includes('Cách làm: Dừng máy') && !li[0].includes('Giới hạn'), li[0]);
+    assert.ok(li[1].includes('≥ 1 MΩ'), li[1]);
+    assert.ok((await work.textContent()).includes('Khóa và treo biển trước khi làm'));
+    const none1 = page.locator('.ey-work.none');
+    assert.equal(await none1.count(), 1);
+    assert.ok((await none1.textContent()).includes('Bảo dưỡng lớn') && (await none1.textContent()).includes('chưa gắn checklist'));
+    assert.match(await none1.locator('a').getAttribute('href'), /^#\/maintenance\/plans\/[0-9a-f-]+\/edit$/);
+    assert.equal(await noOverflow(page), '');
+    await page.screenshot({ path: path.join(SHOTS, 'd471-iphone-work.png'), fullPage: true });
 
     // PDF: bấm Tải PDF → hiện nút Mở / Lưu → chia sẻ đúng tệp của máy
     await page.evaluate(() => {
@@ -137,6 +162,7 @@ test('web: tải PDF và Excel của riêng máy; Excel có thông tin máy, 12 
     await page.screenshot({ path: path.join(SHOTS, 'd470-web-eqyear.png'), fullPage: true });
     const [pdf] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.click('#ey-pdf')]);
     assert.equal(pdf.suggestedFilename(), `KeHoachBaoTri_${code}_${Y}.pdf`);
+    assert.ok(!/PDF này chưa có nội dung bảo trì/.test(await page.textContent('body')));
     const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.click('#ey-xlsx')]);
     assert.equal(dl.suggestedFilename(), `KeHoachBaoTri_${code}_${Y}.xlsx`);
     const file = path.join(SHOTS, 'd470-eqyear.xlsx');
@@ -144,7 +170,7 @@ test('web: tải PDF và Excel của riêng máy; Excel có thông tin máy, 12 
     const box = vm.createContext({});
     vm.runInContext(fs.readFileSync(path.resolve('vendor/xlsx-0.20.3.full.min.js'), 'utf8'), box);
     const wb = box.XLSX.read(fs.readFileSync(file), { type: 'buffer' });
-    assert.deepEqual(Array.from(wb.SheetNames), [`KH ${Y}`, `TH ${Y}`]);
+    assert.deepEqual(Array.from(wb.SheetNames), [`KH ${Y}`, `ND ${Y}`, `TH ${Y}`]);
     const sheet = (n) => box.XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '' });
     const kh = sheet(`KH ${Y}`), th = sheet(`TH ${Y}`);
     assert.ok(String(kh[0][0]).includes(`Kế hoạch bảo trì năm ${Y} của thiết bị`) && String(kh[1][0]).includes(code), JSON.stringify(kh.slice(0, 2)));
@@ -152,11 +178,29 @@ test('web: tải PDF và Excel của riêng máy; Excel có thông tin máy, 12 
     assert.equal(plan[2], '●15', 'T1 xong đúng hạn');
     assert.ok(kh.some((r) => String(r[0]).startsWith('Người lập') && r.some((x) => String(x).startsWith('Người duyệt'))), 'có chỗ ký');
     assert.ok(!JSON.stringify([kh, th]).includes('Việc của máy 02'));
+    // Trang tính ND: từng hạng mục một dòng, ô tự xuống dòng để đọc và in được
+    const nd = sheet(`ND ${Y}`);
+    const s1 = nd.find((r) => r[3] === 1), s2 = nd.find((r) => r[3] === 2);
+    assert.ok(String(s1[0]).startsWith('Bảo dưỡng tháng') && s1[2] === 'BM-CĐ-03-03a' && s1[4].includes('thay mỗi 1000 h') && s1[4].includes('\n空滤芯') && s1[6].startsWith('Cách làm'), JSON.stringify(s1));
+    assert.equal(s2[5], '≥ 1 MΩ');
+    assert.ok(nd.some((r) => String(r[0]).startsWith('Bảo dưỡng lớn') && String(r[4]).includes('chưa gắn checklist')) && nd.some((r) => String(r[4]).includes('Khóa và treo biển')));
+    const styled = box.XLSX.read(fs.readFileSync(file), { type: 'buffer', bookFiles: true });
+    const part = (p) => Buffer.from(styled.files[p].content).toString('utf8');
+    const xfs = part('xl/styles.xml').match(/<cellXfs[\s\S]*<\/cellXfs>/)[0].match(/<xf [^>]*?(\/>|>[\s\S]*?<\/xf>)/g);
+    const wrapAt = xfs.findIndex((x) => x.includes('wrapText="1"'));
+    assert.ok(wrapAt > 0, 'có kiểu ô xuống dòng: ' + xfs.join(''));
+    assert.ok(part('xl/worksheets/sheet2.xml').includes(` s="${wrapAt}"`) && !part('xl/worksheets/sheet1.xml').includes(` s="${wrapAt}"`), 'chỉ trang tính ND xuống dòng');
     const jan = th.find((r) => r[1] === `15/01/${Y}`);
     assert.ok(jan && jan[5] === `15/01/${Y}` && jan[6] === woCode && String(jan[8]).startsWith('Đạt'), JSON.stringify(jan));
 
-    // Máy chủ chưa dán bản mới: bỏ qua part, trả Lý lịch → không tải, báo dán Code.gs
+    // Máy chủ d4.70: PDF chưa có phần nội dung → vẫn tải, kèm lời nhắc
     const real = env.g.exportPdf_;
+    env.g.exportPdf_ = (...x) => { const r = real(...x); delete r.work; return r; };
+    await Promise.all([page.waitForEvent('download', { timeout: 20000 }), page.click('#ey-pdf')]);
+    await page.waitForFunction(() => /PDF này chưa có nội dung bảo trì/.test(document.body.textContent));
+    env.g.exportPdf_ = real;
+
+    // Máy chủ chưa dán bản mới: bỏ qua part, trả Lý lịch → không tải, báo dán Code.gs
     env.g.exportPdf_ = () => ({ file_name: code + '.pdf', mime_type: 'application/pdf', content_b64: 'JVBERg==', size_bytes: 4 });
     let got = 0;
     page.on('download', () => { got++; });

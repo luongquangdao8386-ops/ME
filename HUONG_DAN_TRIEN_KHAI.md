@@ -66,6 +66,21 @@ Làm trên **máy tính**, trong **hồ sơ Chrome của tài khoản Google M&E
 
 **Bản d4.18 (kế hoạch cho cả loại máy + chốt/duyệt kế hoạch năm) phải nâng máy chủ:** làm **Phần V** (THỬ) → thử theo **Phần V2** → ưng thì nói **"phát hành THẬT"** → **Phần W** (THẬT). Lần này **có** dán `Code.gs`, cấp quyền nếu Google hỏi, **Phiên bản mới**, và **sau cùng** chạy `migrateSchema` (thêm cột `plan_group_id` vào Kế hoạch bảo trì và sheet `AnnualPlans`, schema **1.5.5**). Trước khi `migrateSchema`, app mới vẫn chạy như d4.17 (chưa có nút "Kế hoạch cho cả loại", chưa có khung chốt/duyệt).
 
+## Phần BA — Bản 1.0.0-d4.71: Kế hoạch năm từng máy ghi rõ bảo trì phần gì (24/12/2026)
+
+Tệp của bản d4.70 chỉ ghi tên việc ("Bảo dưỡng quý"). Nay tab **Kế hoạch năm** của thiết bị, tệp **PDF** và tệp **Excel** có thêm phần **Nội dung bảo trì từng việc**:
+- Mỗi kế hoạch một bảng: hạng mục – tiêu chuẩn, giới hạn đo (nếu có), cách làm và lưu ý, hai tiếng Việt – Trung.
+- Phía trên bảng ghi mã kế hoạch, các ngày làm trong năm và mã biểu mẫu của checklist (nếu có).
+- Dưới bảng là lưu ý an toàn của kế hoạch.
+- Trên app: bấm vào tên kế hoạch để mở danh sách hạng mục. Excel: trang tính **ND**.
+
+**Nội dung lấy từ đâu:** từ **checklist gắn với kế hoạch**, luôn là phiên bản mới nhất. Muốn sửa chữ thì sửa ở Bảo trì → Checklist rồi tải lại tệp.
+- Kế hoạch chưa gắn checklist thì tab và tệp ghi "Kế hoạch này chưa gắn checklist nên chưa có hạng mục". Bấm **Gắn checklist** ngay tại đó để chọn mẫu.
+
+Bảng từng lần trong PDF có thêm cột **Mã** kế hoạch, mỗi lần gọn một dòng nên không bị cắt đôi ở cuối trang.
+
+**Cài (làm một lần, sau khi nói "phát hành M&E"):** như 6 bước ở cuối Phần AV, cùng link Code.gs nhánh `main`, Phiên bản mới ghi `THẬT d4.71`. **Không** chạy `migrateSchema`. Chưa dán thì tab và **Tải Excel** đã có nội dung, riêng **Tải PDF** vẫn ra bản cũ chưa có nội dung.
+
 ## Phần AZ — Bản 1.0.0-d4.70: Kế hoạch bảo trì năm của từng thiết bị (24/12/2026)
 
 **Xem:** Thiết bị → chọn máy (hoặc quét tem QR) → tab **Kế hoạch năm**. Bấm **‹ ›** để đổi năm.

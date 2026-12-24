@@ -1,5 +1,6 @@
 // d4.70: Kế hoạch bảo trì năm của RIÊNG một thiết bị — export.pdf {part: 'YEAR', year}: máy chủ tính trùng tab Kế hoạch năm của app
-// (js/mtyear-model.js) với cùng dữ liệu; PDF A4 ngang có mã biểu mẫu, 12 tháng, từng lần kế hoạch – thực hiện, chỗ ký; không lẫn máy khác
+// (js/mtyear-model.js) với cùng dữ liệu; PDF A4 ngang có mã biểu mẫu, 12 tháng, từng lần kế hoạch – thực hiện, chỗ ký; không lẫn máy khác.
+// d4.71: PDF có nội dung từng kế hoạch theo checklist đang dùng (hạng mục – tiêu chuẩn, giới hạn, cách làm, lưu ý an toàn)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { freshServer, ownerClient, userClient, uuid, OWNER_PIN, pdfHeadOf } from '../helpers.mjs';
@@ -112,7 +113,7 @@ test('PDF kế hoạch năm của một máy: đầu trang, 12 tháng, từng l�
   const r = ok(c3.call('export.pdf', { entity_type: 'EQUIPMENT', entity_id: a, part: 'YEAR', year: 2026 })).data;
   const code = env.rows('Equipment').find((e) => e.equipment_id === a).equipment_code;
   assert.equal(r.file_name, `KeHoachBaoTri_${code}_2026.pdf`);
-  assert.deepEqual([r.part, r.year, r.mime_type], ['YEAR', 2026, 'application/pdf']);
+  assert.deepEqual([r.part, r.year, r.work, r.mime_type], ['YEAR', 2026, true, 'application/pdf']);
   const d = lastDoc(env);
   assert.equal(d.page.w, 842, 'A4 ngang');
   const h = pdfHeadOf(d);
@@ -132,19 +133,20 @@ test('PDF kế hoạch năm của một máy: đầu trang, 12 tháng, từng l�
   assert.ok(months.find((x) => x[0].startsWith('Thay dầu')).slice(1, 13).join(' ').includes('≈'), 'kế hoạch theo giờ chạy: ước tính');
 
   const list = grid(tableAfter(d, 'Kế hoạch và thực hiện từng lần'));
-  assert.deepEqual(list[0].map(vi), ['#', 'Ngày kế hoạch', 'Nội dung công việc', vi(list[0][3]), 'Ngày làm', 'Số phiếu', 'Người thực hiện', 'Kết quả', 'Ghi chú']);
+  assert.deepEqual(list[0].map(vi), ['#', 'Ngày kế hoạch', 'Nội dung công việc', 'Mã', vi(list[0][4]), 'Ngày làm', 'Số phiếu', 'Người thực hiện', 'Kết quả', 'Ghi chú']);
   const dated = list.slice(1).map((x) => x[1].replace('≈ ', '').split('/').reverse().join('-'));
   assert.deepEqual(dated, [...dated].sort(), 'xếp theo ngày');
   const find = (date, title) => list.find((x) => x[1] === date && x[2].startsWith(title));
   const jan = find('15/01/2026', 'Bảo dưỡng tháng');
-  assert.deepEqual([vi(jan[3]), jan[4], /^PBT|^WO|\d/.test(jan[5]), jan[6], vi(jan[7]), jan[8]], ['Xong đúng hạn', '15/01/2026', true, 'U-KT', 'Đạt', 'Máy chạy êm']);
-  assert.deepEqual([vi(find('15/02/2026', 'Bảo dưỡng tháng')[3]), find('15/02/2026', 'Bảo dưỡng tháng')[4]], ['Xong trễ hạn', '20/02/2026']);
-  assert.ok(find('15/03/2026', 'Bảo dưỡng tháng')[8].includes('18/03/2026'), 'ghi hạn đã dời');
-  assert.equal(find('15/04/2026', 'Bảo dưỡng tháng')[8], 'Máy dừng dài ngày');
+  assert.deepEqual([/^KH-\d+$/.test(jan[3]), vi(jan[4]), jan[5], /^PBT|^WO|\d/.test(jan[6]), jan[7], vi(jan[8]), jan[9]], [true, 'Xong đúng hạn', '15/01/2026', true, 'U-KT', 'Đạt', 'Máy chạy êm']);
+  assert.ok(list.slice(1).every((x) => !x[2].includes('\n')), 'tên việc một dòng: bảng không bị cắt đôi dòng ở cuối trang');
+  assert.deepEqual([vi(find('15/02/2026', 'Bảo dưỡng tháng')[4]), find('15/02/2026', 'Bảo dưỡng tháng')[5]], ['Xong trễ hạn', '20/02/2026']);
+  assert.ok(find('15/03/2026', 'Bảo dưỡng tháng')[9].includes('18/03/2026'), 'ghi hạn đã dời');
+  assert.equal(find('15/04/2026', 'Bảo dưỡng tháng')[9], 'Máy dừng dài ngày');
   const insp = find('05/01/2026', 'Kiểm định');
-  assert.deepEqual([insp[4], insp[5]], ['05/01/2026', 'CN-1']);
-  assert.ok(find('16/09/2026', 'Dịch vụ')[8].includes('Đã thay lọc gió'));
-  assert.equal(find('15/12/2026', 'Bảo dưỡng tháng').slice(4, 9).join(''), '', 'lần chưa tới: ô thực hiện để trống');
+  assert.deepEqual([insp[5], insp[6]], ['05/01/2026', 'CN-1']);
+  assert.ok(find('16/09/2026', 'Dịch vụ')[9].includes('Đã thay lọc gió'));
+  assert.equal(find('15/12/2026', 'Bảo dưỡng tháng').slice(5, 10).join(''), '', 'lần chưa tới: ô thực hiện để trống');
   assert.deepEqual(grid(tablesOf(d).pop())[0].map(vi), ['Người lập', 'Người duyệt']);
   const log = env.rows('AuditLogs').filter((x) => x.action === 'export.pdf').pop();
   assert.ok(JSON.stringify(log).includes('YEAR'), 'nhật ký ghi rõ phần kế hoạch năm');
@@ -177,4 +179,41 @@ test('PDF ghi bản kế hoạch năm đã duyệt chỉ khi bản đó có máy
     assert.equal(env.g.eqYearApproved_(eq(none), 2026), null);
     assert.equal(env.g.eqYearApproved_(eq(a), 2027), null);
   } finally { env.g.annualSnapshot_ = real; env.g.readRows_ = rows; }
+});
+
+test('PDF có nội dung từng kế hoạch theo checklist đang dùng: hạng mục, giới hạn, cách làm, các ngày trong năm; chưa gắn checklist thì ghi rõ', () => {
+  const { env, c, c3, b } = setup();
+  const tpl = uuid(), items = [
+    { label_vi: 'Thay lọc khí (mỗi 1000 h)', label_zh: '更换空滤芯（每1000 h）', result_type: 'PASS_FAIL', required: true, safety_note_vi: 'Cách làm: Dừng máy, xả áp về 0. Không đạt: Báo tổ trưởng.', safety_note_zh: '做法：停机泄压至0。' },
+    { label_vi: 'Ghi số đo: Điện trở cách điện', label_zh: '记录测量值：绝缘电阻', result_type: 'NUMBER', unit: 'MΩ', min_value: 1, required: true }];
+  ok(c.write('maintenance.checklist.edit', { template_id: tpl, template_name_vi: 'KB-01 · Bảo dưỡng quý', form_code: 'BM-CĐ-03-03a', items }));
+  const q = uuid(), simple = uuid(), simpleTpl = uuid();
+  ok(c.write('maintenance.checklist.edit', { template_id: simpleTpl, template_name_vi: 'Vệ sinh', items: [{ label_vi: 'Lau máy', result_type: 'PASS_FAIL', required: true }] }));
+  ok(c.write('maintenance.plan.edit', { plan_id: q, equipment_id: b, title_vi: 'Bảo dưỡng quý', title_zh: '季度保养', interval_type: 'DATES', plan_dates: '2027-03-19,2027-06-18', checklist_template_id: tpl, safety_note_vi: 'Khóa và treo biển' }));
+  ok(c.write('maintenance.plan.edit', { plan_id: simple, equipment_id: b, title_vi: 'Vệ sinh', interval_type: 'DAY', interval_value: 7, anchor_date: '2027-01-04', checklist_template_id: simpleTpl }));
+  const make = () => { ok(c3.call('export.pdf', { entity_type: 'EQUIPMENT', entity_id: b, part: 'YEAR', year: 2027 })); return lastDoc(env); };
+  let d = make();
+  const ch = d.body.children, at0 = ch.findIndex((x) => x.kind === 'p' && String(x.text).startsWith('Nội dung bảo trì từng việc'));
+  const end = ch.findIndex((x) => x.kind === 'p' && String(x.text).startsWith('Kế hoạch và thực hiện từng lần'));
+  assert.ok(at0 > ch.findIndex((x) => x.kind === 'p' && String(x.text).startsWith('Kế hoạch 12 tháng')) && end > at0, 'đứng giữa bảng 12 tháng và bảng từng lần');
+  const part = ch.slice(at0, end), texts = part.filter((x) => x.kind === 'p').map((x) => String(x.text));
+  const after = (title) => { const i = part.findIndex((x) => x.kind === 'p' && String(x.text).startsWith(title)); return { info: String(part[i + 1].text), next: part[i + 2] }; };
+  const quarter = after('Bảo dưỡng quý');
+  assert.ok(quarter.info.includes('19/03, 18/06') && quarter.info.includes('BM-CĐ-03-03a') && /KH-\d+/.test(quarter.info), quarter.info);
+  const g = grid(quarter.next);
+  assert.deepEqual(g[0].map(vi), ['#', 'Hạng mục – tiêu chuẩn', 'Giới hạn', 'Cách làm, lưu ý']);
+  assert.deepEqual(g.slice(1), [
+    ['1', 'Thay lọc khí (mỗi 1000 h)\n更换空滤芯（每1000 h）', '', 'Cách làm: Dừng máy, xả áp về 0. Không đạt: Báo tổ trưởng.\n做法：停机泄压至0。'],
+    ['2', 'Ghi số đo: Điện trở cách điện\n记录测量值：绝缘电阻', '≥ 1 MΩ', '']]);
+  assert.ok(texts.some((t) => t.startsWith('⚠') && t.includes('Khóa và treo biển')), 'lưu ý an toàn của kế hoạch');
+  const weekly = after('Vệ sinh');
+  assert.ok(weekly.info.includes('Mỗi 7 ngày'), 'nhiều lần: ghi chu kỳ thay cho danh sách ngày: ' + weekly.info);
+  assert.deepEqual(grid(weekly.next).map((x) => x.map((t) => vi(t).split('\n')[0])), [['#', 'Hạng mục – tiêu chuẩn'], ['1', 'Lau máy']], 'không có giới hạn, cách làm thì bỏ hai cột');
+  assert.ok(String(after('Việc của máy 02').next.text).startsWith('Kế hoạch này chưa gắn checklist'));
+  // Sửa checklist → tệp lấy phiên bản mới nhất
+  ok(c.write('maintenance.checklist.edit', { template_id: tpl, template_name_vi: 'KB-01 · Bảo dưỡng quý', items: [items[0], { ...items[1], max_value: 500 }, { label_vi: 'Vệ sinh két gió', result_type: 'PASS_FAIL', required: true }] }, { expected_version: 1 }));
+  d = make();
+  const all = d.body.children.filter((x) => x.kind === 'table').map((t) => grid(t)).find((t) => vi(t[0][1]) === 'Hạng mục – tiêu chuẩn' && t.length > 2);
+  assert.equal(all.length, 4);
+  assert.deepEqual([all[2][2], all[3][1].split('\n')[0]], ['1–500 MΩ', 'Vệ sinh két gió']);
 });

@@ -1,8 +1,9 @@
 /* 48_equipment_year: PDF "Kế hoạch bảo trì năm của một thiết bị" (d4.70 — người dùng: ISO kiểm máy nào thì tải tệp của máy đó ra đối ứng).
  * export.pdf {entity_type: 'EQUIPMENT', entity_id, part: 'YEAR', year}. Tính như tab Kế hoạch năm của app (js/mtyear-model.js — test so hai
- * bên cùng dữ liệu): kế hoạch bảo trì ghép phiếu, kiểm định, dịch vụ nhà thầu của máy. Hai phần: bảng 12 tháng (ký hiệu + ngày), rồi từng
- * lần: ngày kế hoạch – ngày làm – số phiếu – người làm – kết quả. Máy chủ cũ không hiểu `part` sẽ trả Lý lịch thiết bị, nên trả kèm
- * {part, year} để app nhận ra. */
+ * bên cùng dữ liệu): kế hoạch bảo trì ghép phiếu, kiểm định, dịch vụ nhà thầu của máy. Ba phần: bảng 12 tháng (ký hiệu + ngày); nội dung
+ * từng kế hoạch lấy ở checklist đang dùng (d4.71: hạng mục – tiêu chuẩn, giới hạn đo, cách làm); rồi từng lần: ngày kế hoạch – ngày làm –
+ * số phiếu – người làm – kết quả. Máy chủ cũ không hiểu `part` sẽ trả Lý lịch thiết bị, nên trả kèm {part, year} để app nhận ra;
+ * work: true = PDF có phần nội dung (máy chủ d4.70 chưa có). */
 
 var EQY_LIST_MAX_ = 500;
 var EQY_SYM_ = { planned: '○', done: '●', late: '●', open: '◐', overdue: '✕', missed: '✕', cancelled: '⊘' };
@@ -51,7 +52,7 @@ function eqYearCycle_(pl) {
 }
 
 /**
- * Các việc trong năm của một máy: [{kind: PLAN | HOURS | INSPECTION | SERVICE, title, code, sub, entries: [{date, st, est?, extra?, code,
+ * Các việc trong năm của một máy: [{kind: PLAN | HOURS | INSPECTION | SERVICE, title, code, sub, plan? (dòng kế hoạch), entries: [{date, st, est?, extra?, code,
  * done (ngày làm), who, result, note}]}]. show = {insp, svc}: người in được xem kiểm định / hợp đồng hay không.
  */
 function eqYearRows_(eq, year, today, show) {
@@ -85,7 +86,7 @@ function eqYearRows_(eq, year, today, show) {
     if (pl.archived_at) return;
     var hours = pl.interval_type === 'OPERATING_HOURS';
     var list = (wos[pl.plan_id] || []).sort(function (a, b) { return a.due_date.localeCompare(b.due_date); });
-    var row = { kind: hours ? 'HOURS' : 'PLAN', title: recBi_(pl, 'title') || pl.plan_code, code: pl.plan_code || '', sub: eqYearCycle_(pl), entries: [] };
+    var row = { kind: hours ? 'HOURS' : 'PLAN', title: recBi_(pl, 'title') || pl.plan_code, code: pl.plan_code || '', sub: eqYearCycle_(pl), plan: pl, entries: [] };
     if (pl.active === false) row.sub += ' · ' + lab_('yr.plan_stopped');
     if (hours) {
       list.forEach(function (w) { row.entries.push(woEntry(w, w.due_date)); });
@@ -186,6 +187,42 @@ function eqYearApproved_(eq, year) {
   } catch (e) { return null; }
 }
 
+/**
+ * Nội dung một kế hoạch theo checklist đang dùng (như rowWork của app): {steps: [{text, limit, how}], safety, form}. text, how: tiếng Việt
+ * xuống dòng tiếng Trung; how = Lưu ý của bước (tệp nhập 2027 ghi "Cách làm… Không đạt…" ở đây); chưa gắn checklist → steps rỗng.
+ */
+function eqYearWork_(plan, checklists) {
+  var two = function (vi, zh) { return [vi, zh].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).join('\n'); };
+  var items = plan.checklist_template_id ? latestChecklist_(plan.checklist_template_id, checklists).items : [];
+  return {
+    steps: items.map(function (it) { return { text: two(it.label_vi, it.label_zh), limit: checklistLimit_(it), how: two(it.safety_note_vi, it.safety_note_zh) }; }),
+    safety: annualBi_(plan.safety_note_vi, plan.safety_note_zh), form: items.length ? String(items[0].form_code || '') : ''
+  };
+}
+
+/** Phần "Nội dung bảo trì từng việc" của PDF: mỗi kế hoạch một dòng tên (mã, các ngày trong năm) và bảng hạng mục */
+function eqYearWorkPdf_(pd, rows) {
+  var plans = rows.filter(function (r) { return r.plan; });
+  if (!plans.length) return;
+  var checklists = readRows_('ChecklistTemplates');
+  pdfHeading_(pd, lab_('yr.eq_work'), 10);
+  plans.forEach(function (r, i) {
+    var w = eqYearWork_(r.plan, checklists);
+    var days = r.entries.filter(function (e) { return !e.est && !e.extra; }).map(function (e) { return fmtDateVN_(e.date).slice(0, 5); });
+    var info = [r.code, days.length && days.length <= 12 ? lab_('yr.eq_plan_date') + ': ' + days.join(', ') : r.sub, w.form ? lab_('mt.form_code') + ': ' + w.form : ''];
+    pdfPara_(pd.body.appendParagraph(r.title), { before: i ? 8 : 2, text: true, size: 8, color: PDF_C_.ink, bold: true });
+    pdfPara_(pd.body.appendParagraph(info.filter(Boolean).join('  ·  ')), { after: 3, text: true, size: 7, color: PDF_C_.muted });
+    if (w.steps.length) {
+      // Cột Giới hạn, Cách làm chỉ có khi checklist có ghi
+      var cols = [['yr.eq_work_item', 'text', 'text', 70], ['rec.col.limit', 'limit', 'text', 16], ['yr.eq_work_how', 'how', 'text', 100]]
+        .filter(function (c) { return c[1] === 'text' || w.steps.some(function (s) { return s[c[1]]; }); });
+      pdfTable_(pd, cols.map(function (c) { return lab_(c[0]); }), w.steps.map(function (s) { return cols.map(function (c) { return s[c[1]]; }); }),
+        cols.map(function (c) { return c[2]; }), { numbered: true, fontSize: 7, caps: cols.map(function (c) { return c[3]; }) });
+    } else pdfNote_(pd, lab_('yr.eq_work_none'));
+    if (w.safety) pdfNote_(pd, '⚠ ' + lab_('mt.safety') + ': ' + w.safety);
+  });
+}
+
 /** Dựng PDF A4 ngang; trả bytes */
 function eqYearPdf_(eq, year, ctx) {
   var today = todayVN_(), L = rptLook_();
@@ -228,16 +265,18 @@ function eqYearPdf_(eq, year, ctx) {
       cellColor: function (i, c) { return c >= 1 && c <= 12 && cells[i][c - 1].length ? eqYearColor_(cells[i][c - 1]) : null; }
     });
     pdfNote_(pd, lab_('yr.eq_legend'));
+    eqYearWorkPdf_(pd, rows);
 
     if (all.length) {
       var shown = all.slice(0, EQY_LIST_MAX_);
       pdfHeading_(pd, lab_('yr.eq_list') + '  ·  ' + lab_('ap.month_count', { N: fmtNumSrv_(all.length) }), 10);
-      pdfTable_(pd, [lab_('yr.eq_plan_date'), lab_('rec.col.work'), lab_('col.status'), lab_('yr.eq_done_date'), lab_('rec.col.ref'), lab_('rec.col.doer'), lab_('field.result'), lab_('field.note')],
+      // Mã kế hoạch để cột riêng: mỗi lần gọn một dòng, bảng không bị cắt đôi dòng ở cuối trang (d4.71, theo tệp thật)
+      pdfTable_(pd, [lab_('yr.eq_plan_date'), lab_('rec.col.work'), lab_('col.code'), lab_('col.status'), lab_('yr.eq_done_date'), lab_('rec.col.ref'), lab_('rec.col.doer'), lab_('field.result'), lab_('field.note')],
         shown.map(function (x) {
           var e = x.e;
-          return [(e.est ? '≈ ' : '') + fmtDateVN_(e.date), x.r.title + (x.r.code ? '\n' + x.r.code : ''), lab_(e.est ? 'yr.est' : 'yr.st.' + e.st), fmtDateVN_(e.done || ''), e.code || '', e.who || '', e.result || '', e.note || ''];
-        }), ['date', 'text', 'text', 'date', 'code', 'text', 'text', 'text'], {
-          numbered: true, fontSize: 7, cellColor: function (i, c) { return c === 2 && !shown[i].e.est ? eqYearColor_([shown[i].e]) : null; }
+          return [(e.est ? '≈ ' : '') + fmtDateVN_(e.date), x.r.title, x.r.code || '', lab_(e.est ? 'yr.est' : 'yr.st.' + e.st), fmtDateVN_(e.done || ''), e.code || '', e.who || '', e.result || '', e.note || ''];
+        }), ['date', 'text', 'code', 'text', 'date', 'code', 'text', 'text', 'text'], {
+          numbered: true, fontSize: 7, caps: [11, 48, null, null, 11, null, 16, null, null], cellColor: function (i, c) { return c === 3 && !shown[i].e.est ? eqYearColor_([shown[i].e]) : null; }
         });
       if (all.length > EQY_LIST_MAX_) pdfNote_(pd, lab_('yr.eq_truncated', { N: EQY_LIST_MAX_, T: all.length }));
     }

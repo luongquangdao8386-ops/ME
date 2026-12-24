@@ -812,6 +812,16 @@ a.yc:hover, a.yc:focus-visible { background: #EAF2FB; }
 .ey-files { margin: 8px 0 0; }
 .ey-h { margin: 14px 0 8px; font-size: 1rem; color: var(--navy); }
 .ey-list { margin-bottom: 8px; }
+.ey-work { border: 1px solid var(--line); border-radius: 10px; padding: 2px 10px; margin: 0 0 8px; min-width: 0; }
+.ey-work > summary { cursor: pointer; min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ey-work > summary > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.ey-work > summary .muted { display: block; }
+.ey-work > summary .ey-n { flex: none; font-size: 0.75rem; font-weight: 600; color: var(--navy); background: var(--bg); border-radius: 999px; padding: 3px 9px; }
+.ey-work .yr-steps { margin-bottom: 8px; }
+.ey-work .yr-steps li { margin: 0 0 8px; overflow-wrap: anywhere; }
+.ey-ln { display: block; }
+.ey-work.none { padding: 8px 10px; }
+.ey-work.none p { margin: 4px 0 0; }
 #eq-tab .yr-legend { margin-top: 10px; }
 .rec-card { position: relative; }
 .qr-mini { position: absolute; right: 10px; bottom: 8px; color: var(--navy); opacity: 0.7; }

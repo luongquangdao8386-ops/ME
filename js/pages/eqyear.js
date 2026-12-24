@@ -1,5 +1,5 @@
-// Thiết bị → tab Kế hoạch năm (d4.70): kế hoạch năm của RIÊNG một máy — dải 12 tháng từng việc, danh sách từng lần (ngày kế hoạch,
-// ngày làm, số phiếu, người làm, kết quả) và tải tệp để đối ứng khi kiểm ISO: PDF có logo + mã biểu mẫu + chỗ ký (máy chủ dựng,
+// Thiết bị → tab Kế hoạch năm (d4.70): kế hoạch năm của RIÊNG một máy — dải 12 tháng từng việc, nội dung từng kế hoạch theo checklist
+// (d4.71: hạng mục – tiêu chuẩn, giới hạn, cách làm), danh sách từng lần (ngày kế hoạch, ngày làm, số phiếu, người làm, kết quả) và tải tệp để đối ứng khi kiểm ISO: PDF có logo + mã biểu mẫu + chỗ ký (máy chủ dựng,
 // server/src/48_equipment_year.js) và Excel (dựng trên máy, dùng được cả khi máy chủ chưa lên bản mới). Tính như tab Kế hoạch năm
 // của Bảo trì (js/mtyear-model.js) nhưng giữ năm đang xem riêng, không đổi năm của tab đó.
 import { bi, biText, esc, api, fmtDate, fmtDateTime, fmtNumber, nameText, isoNowVN, resMsg, b64ToBytes } from '../core.js';
@@ -10,7 +10,8 @@ import { navigate } from '../router.js';
 import { busy } from '../form.js';
 import { pct } from '../mtyear-model.js';
 import { loadModel, rowInfo, cellHtml, sym, kpiHtml, legendHtml, SYM, stKey, pctText } from './mtyear.js';
-import { loadXlsx, aoaSheet, workbookFile } from '../xlsx.js';
+import { latestChecklists, stepLimit } from './mtannual.js';
+import { loadXlsx, aoaSheet, wrapSheet, workbookFile } from '../xlsx.js';
 import { reportLogo, logoBytes, logoSize } from '../report-logo.js';
 import { shareFileNow, isTouchMobile } from '../media.js';
 
@@ -56,6 +57,31 @@ function rowsHtml(m) {
   }).join('');
 }
 
+const two = (vi, zh) => [vi, zh].filter((x, i, a) => x && a.indexOf(x) === i);
+
+/** Nội dung từng kế hoạch của máy theo checklist đang dùng (như eqYearWork_ của máy chủ): [{r, steps: [{text: [Việt, Trung], limit, how}], safety, form}] */
+function rowWorks(m, checklists) {
+  return m.groups.flatMap((g) => g.rows).filter((r) => r.kind === 'PLAN' || r.kind === 'HOURS').map((r) => {
+    const cl = r.plan.checklist_template_id ? checklists.get(r.plan.checklist_template_id) : null, items = cl ? cl.items : [];
+    return { r, steps: items.map((it) => ({ text: two(it.label_vi, it.label_zh), limit: stepLimit(it), how: two(it.safety_note_vi, it.safety_note_zh) })),
+      safety: two(r.plan.safety_note_vi, r.plan.safety_note_zh).join(' · '), form: items.length ? items[0].form_code || '' : '' };
+  });
+}
+
+/** Khối "Nội dung bảo trì từng việc": mỗi kế hoạch một thẻ bấm mở; chưa gắn checklist thì báo ngay (tệp đưa ISO sẽ thiếu hạng mục) */
+function worksHtml(works, canPlan) {
+  if (!works.length) return '';
+  const lines = (a) => a.map((x) => `<span class="ey-ln">${esc(x)}</span>`).join('');
+  return `<h3 class="ey-h">${bi('yr.eq_work')}</h3>${works.map(({ r, steps, safety, form }) => {
+    const info = rowInfo(r), fix = canPlan && navigator.onLine ? ` <a class="link" href="#/maintenance/plans/${esc(r.plan.plan_id)}/edit">${bi('yr.eq_work_fix')}</a>` : '';
+    if (!steps.length) return `<div class="ey-work none"><b>${esc(info.title)}</b><p class="small t-amber-text">${bi('yr.eq_work_none')}${fix}</p></div>`;
+    return `<details class="ey-work" data-plan="${esc(r.plan.plan_id)}"><summary><span><b>${esc(info.title)}</b><span class="muted small">${[r.plan.plan_code || '', form].filter(Boolean).map(esc).join(' · ')}</span></span>
+      <span class="ey-n">${bi('yr.eq_work_n', { N: steps.length })}</span></summary>
+      <ol class="yr-steps">${steps.map((s) => `<li>${lines(s.text)}${s.limit ? `<b class="small">${bi('rec.col.limit')}: ${esc(s.limit)}</b>` : ''}${s.how.length ? `<div class="muted small">${lines(s.how)}</div>` : ''}</li>`).join('')}</ol>
+      ${safety ? `<p class="small t-amber-text">⚠ ${esc(safety)}</p>` : ''}</details>`;
+  }).join('')}`;
+}
+
 function listHtml(items, vendors, sig) {
   const { shown, more } = listChunk('eqyear', items, sig);
   return `<ul class="yr-mlist ey-list">${shown.map((it) => {
@@ -72,7 +98,7 @@ export async function mountEqYear(box, eq) {
   if (cur.id !== eq.equipment_id) { cur = { id: eq.equipment_id, year: Number(today().slice(0, 4)) }; lastFile = null; }
   const y = cur.year;
   const m = await loadModel(y, eq);
-  const vendors = await mapOf('VENDOR');
+  const vendors = await mapOf('VENDOR'), works = rowWorks(m, await latestChecklists());
   const canPdf = RELEASED_DOT >= 3 && (await can('export.pdf')), canPlan = await can('maintenance.plan.edit');
   if (cur.id !== eq.equipment_id || cur.year !== y) return; // đã bấm sang năm/máy khác trong lúc đọc dữ liệu
   const items = entriesOf(m), again = () => mountEqYear(box, eq);
@@ -83,7 +109,7 @@ export async function mountEqYear(box, eq) {
         ${canPdf ? `<button type="button" class="btn small primary" id="ey-pdf" ${navigator.onLine ? '' : 'disabled'}>${ICON.download}<span>${bi('yr.eq_pdf')}</span></button>` : ''}
         <button type="button" class="btn small" id="ey-xlsx">${ICON.download}<span>${bi('yr.eq_xlsx')}</span></button>
         <button type="button" class="btn small primary" id="ey-file" hidden><span>${bi('btn.open_save')}</span></button></div>
-      ${kpiHtml(m)}${rowsHtml(m)}${legendHtml()}
+      ${kpiHtml(m)}${rowsHtml(m)}${legendHtml()}${worksHtml(works, canPlan)}
       <h3 class="ey-h">${bi('yr.eq_list')} <span class="count">${fmtNumber(items.length)}</span></h3>${listHtml(items, vendors, `${eq.equipment_id}:${y}`)}
       ${newPlan ? `<div class="row">${newPlan}</div>` : ''}`
     : `<div class="empty-state">${ICON.calendar}<p class="muted">${bi('yr.eq_empty', { Y: y })}</p>${newPlan}</div>`}`;
@@ -108,18 +134,19 @@ export async function mountEqYear(box, eq) {
     // Máy chủ chưa dán bản mới bỏ qua `part` và trả Lý lịch thiết bị: không đưa nhầm tệp
     if (r.data.part !== 'YEAR' || Number(r.data.year) !== y) { toast(bi('yr.eq_pdf_old'), 'err'); return; }
     deliver(new File([b64ToBytes(r.data.content_b64)], r.data.file_name, { type: 'application/pdf' }));
+    if (!r.data.work && works.length) toast(bi('yr.eq_pdf_nowork'), 'err'); // máy chủ d4.70: PDF chưa có phần nội dung
   });
   const xl = $('#ey-xlsx', box);
   if (xl) xl.addEventListener('click', async () => {
     busy(xl, true);
-    try { deliver(await excelFile(eq, m, items, vendors)); } catch (e) { toast(bi('yr.export_failed'), 'err'); } finally { busy(xl, false); }
+    try { deliver(await excelFile(eq, m, items, vendors, works)); } catch (e) { toast(bi('yr.export_failed'), 'err'); } finally { busy(xl, false); }
   });
 }
 
 const cellText = (list) => list.map((e) => `${e.est ? '≈' : SYM[e.st]}${e.date.slice(8, 10)}${e.st === 'late' ? '*' : ''}${e.extra ? '+' : ''}`).join(' ');
 
-/** Excel của một máy: sheet KH (thông tin máy, 12 tháng, chú giải, chỗ ký), sheet TH (từng lần kế hoạch – thực hiện) */
-async function excelFile(eq, m, items, vendors) {
+/** Excel của một máy: sheet KH (thông tin máy, 12 tháng, chú giải, chỗ ký), sheet ND (nội dung: hạng mục từng kế hoạch), sheet TH (từng lần) */
+async function excelFile(eq, m, items, vendors, works) {
   const X = await loadXlsx();
   const logo = await reportLogo().catch(() => null);
   const loc = eq.location_id ? await byId('LOCATION', eq.location_id) : null;
@@ -148,8 +175,18 @@ async function excelFile(eq, m, items, vendors) {
   });
   const wt = aoaSheet(X, th);
   wt['!cols'] = [{ wch: 5 }, { wch: 14 }, { wch: 34 }, { wch: 28 }, { wch: 24 }, { wch: 14 }, { wch: 16 }, { wch: 20 }, { wch: 18 }, { wch: 34 }];
+  const nd = [[title], [who], [], [biText('rec.col.work'), biText('yr.col.cycle'), biText('mt.form_code'), biText('mt.step'), biText('yr.eq_work_item'), biText('rec.col.limit'), biText('yr.eq_work_how')]];
+  for (const w of works) {
+    const info = rowInfo(w.r), head = [info.title, info.sub, w.form];
+    w.steps.forEach((s, i) => nd.push([...head, i + 1, s.text.join('\n'), s.limit, s.how.join('\n')]));
+    if (!w.steps.length) nd.push([...head, '', biText('yr.eq_work_none'), '', '']);
+    if (w.safety) nd.push([...head, '', `${biText('mt.safety')}: ${w.safety}`, '', '']);
+  }
+  const wn = wrapSheet(aoaSheet(X, nd));
+  wn['!cols'] = [{ wch: 34 }, { wch: 28 }, { wch: 16 }, { wch: 7 }, { wch: 60 }, { wch: 14 }, { wch: 80 }];
   const wb = X.utils.book_new();
   X.utils.book_append_sheet(wb, ws, `KH ${m.year}`);
+  if (works.length) X.utils.book_append_sheet(wb, wn, `ND ${m.year}`);
   X.utils.book_append_sheet(wb, wt, `TH ${m.year}`);
   const z = logo ? await logoSize(logo, 60) : null;
   return workbookFile(X, wb, `${fileName(eq, m.year)}.xlsx`, logo ? { sheet: 1, bytes: logoBytes(logo), mime: logo.mime, wPx: z.w, hPx: z.h } : null);

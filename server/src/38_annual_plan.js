@@ -324,6 +324,16 @@ function annualDotCell_(r, m) {
 
 function annualBi_(vi, zh) { return [vi, zh].filter(function (x, i, a) { return x && a.indexOf(x) === i; }).join(' · '); }
 
+/** Giới hạn đo của một bước checklist: "1–5 bar", "≥ 1 MΩ", "≤ 40 °C", chỉ có đơn vị → "MΩ", không có → '' */
+function checklistLimit_(it) {
+  var has = function (v) { return v !== '' && v !== null && v !== undefined; };
+  var u = it.unit ? ' ' + it.unit : '';
+  if (has(it.min_value) && has(it.max_value)) return it.min_value + '–' + it.max_value + u;
+  if (has(it.min_value)) return '≥ ' + it.min_value + u;
+  if (has(it.max_value)) return '≤ ' + it.max_value + u;
+  return it.unit || '';
+}
+
 /**
  * Nội dung từng dòng cho phần "việc từng tháng": bước checklist (kèm giới hạn đo), lưu ý an toàn, người làm, thời gian dự kiến.
  * Bản chụp mới (d4.19) đã có sẵn; bản chụp cũ → tra kế hoạch / yêu cầu kiểm định / dịch vụ hiện tại trên máy chủ.
@@ -339,14 +349,7 @@ function annualDetailer_() {
     readRows_('ContractEquipment').forEach(function (x) { cache.ces[x.contract_equipment_id] = x; });
     return cache;
   };
-  var rangeText = function (it) {
-    var has = function (v) { return v !== '' && v !== null && v !== undefined; };
-    var u = it.unit ? ' ' + it.unit : '';
-    if (has(it.min_value) && has(it.max_value)) return ' (' + it.min_value + '–' + it.max_value + u + ')';
-    if (has(it.min_value)) return ' (≥ ' + it.min_value + u + ')';
-    if (has(it.max_value)) return ' (≤ ' + it.max_value + u + ')';
-    return u ? ' (' + it.unit + ')' : '';
-  };
+  var rangeText = function (it) { var x = checklistLimit_(it); return x ? ' (' + x + ')' : ''; };
   return function (r) {
     if (r.steps !== undefined) return { steps: r.steps || [], safety: r.safety || '', assignee: r.assignee || '', minutes: r.minutes };
     var c = load();

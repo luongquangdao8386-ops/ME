@@ -74,12 +74,33 @@ export function aoaSheet(X, aoa) {
   return X.utils.aoa_to_sheet(aoa.map((r) => r.map((v) => (v === null || v === undefined ? '' : v))));
 }
 
+/** Ô chữ của sheet tự xuống dòng, canh trên (d4.71): đặt định dạng Chữ (numFmtId 49) và đánh dấu sheet; workbookFile thêm kiểu canh khi ghi.
+ *  Chỉ dùng trong tệp không có cột mã (cột mã của mẫu nhập cũng là định dạng Chữ, sẽ xuống dòng theo) */
+export function wrapSheet(ws) {
+  Object.keys(ws).forEach((k) => { if (k[0] !== '!' && ws[k].t === 's') ws[k].z = '@'; });
+  ws['!wrap'] = true;
+  return ws;
+}
+
+/** SheetJS bản cộng đồng không ghi kiểu canh ô: thêm wrapText vào kiểu dùng định dạng Chữ trong styles.xml; không có ô nào thì giữ nguyên */
+function withWrappedText(X, bytes) {
+  const zip = X.CFB.read(new Uint8Array(bytes), { type: 'array' });
+  const f = X.CFB.find(zip, '/xl/styles.xml');
+  const xml = f ? new TextDecoder().decode(f.content) : '';
+  const out = xml.replace(/(<cellXfs[\s\S]*?<\/cellXfs>)/, (xfs) => xfs.replace(/<xf ([^>]*numFmtId="49"[^>]*)\/>/g, '<xf $1 applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'));
+  if (out === xml) return bytes;
+  f.content = new TextEncoder().encode(out);
+  f.size = f.content.length;
+  return X.CFB.write(zip, { fileType: 'zip', type: 'array', compression: true });
+}
+
 /**
  * Ghi workbook thành File .xlsx. image (d4.11, logo công ty ở báo cáo): {sheet: số thứ tự sheet (1 = sheet đầu), bytes, mime, wPx, hPx}
  * — SheetJS bản cộng đồng không ghi ảnh, nên chèn vào gói zip sau khi ghi (ảnh neo ô A1, giữ tỷ lệ).
  */
 export function workbookFile(X, wb, name, image = null) {
   let bytes = X.write(wb, { type: 'array', bookType: 'xlsx', compression: true });
+  if (wb.SheetNames.some((n) => wb.Sheets[n]['!wrap'])) bytes = withWrappedText(X, bytes);
   if (image) bytes = withSheetImage(X, bytes, image);
   return new File([bytes], name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
