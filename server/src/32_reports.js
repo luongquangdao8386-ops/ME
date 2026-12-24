@@ -922,6 +922,7 @@ function reportFilterLines_(data) {
 /**
  * export.pdf {entity_type: EQUIPMENT | WORK_ORDER | REPAIR, entity_id}: In/xuất PDF hồ sơ, phiếu (4.4.11; Đợt 3; d4.21 đủ nội dung
  * lý lịch thiết bị, phiếu bảo trì, phiếu sửa chữa theo biểu mẫu ISO).
+ * d4.70: thiết bị + {part: 'YEAR', year} → Kế hoạch bảo trì năm của riêng máy (48_equipment_year), cần quyền xem Bảo trì.
  * Theo quyền xem và quyền giá của module hồ sơ; logo công ty (nếu có) ở đầu trang, không logo app.
  */
 function exportPdf_(ctx) {
@@ -930,8 +931,21 @@ function exportPdf_(ctx) {
   if (!et || ['EQUIPMENT', 'WORK_ORDER', 'REPAIR'].indexOf(p.entity_type) < 0) throw validationError_([fieldError_('entity_type', 'INVALID_VALUE')]);
   authorize_(ctx, 'export.pdf', { module: et.module });
   if (!can_(ctx, VIEW_ACTION_BY_MODULE_[et.module], { module: et.module })) throw apiError_('FORBIDDEN');
+  var yearly = p.part !== undefined && p.part !== null && p.part !== '', year = Number(p.year);
+  if (yearly) {
+    if (p.part !== 'YEAR' || p.entity_type !== 'EQUIPMENT') throw validationError_([fieldError_('part', 'INVALID_VALUE')]);
+    if (!(year >= 2020 && year <= 2100 && Math.floor(year) === year)) throw validationError_([fieldError_('year', 'INVALID_VALUE')]);
+    if (releasedDot_() < 2 || !can_(ctx, 'maintenance.view', { module: 'maintenance' })) throw apiError_('FORBIDDEN');
+  }
   var rec = isUuidV4_(p.entity_id) ? findOne_(et.sheet, et.key, p.entity_id) : null;
   if (!rec || rec.archived_at) throw apiError_('NOT_FOUND');
+  if (yearly) {
+    var yb = eqYearPdf_(rec, year, ctx);
+    withWriteLock_(function () {
+      writeAudit_({ user_id: ctx.user.user_id, device_id: ctx.req.device_id, action: 'export.pdf', entity_type: p.entity_type, entity_id: p.entity_id, before_json: null, after_json: { bytes: yb.length, part: 'YEAR', year: year }, auth_basis: authBasis_(ctx) });
+    });
+    return { file_name: eqYearFileName_(rec, year) + '.pdf', mime_type: 'application/pdf', content_b64: b64_(yb), size_bytes: yb.length, part: 'YEAR', year: year };
+  }
   var L = rptLook_();
   var cost = canViewCost_(ctx, et.module);
   // d4.21: nội dung theo biểu mẫu ISO (39_record_pdf): lý lịch thiết bị, phiếu bảo trì, phiếu sửa chữa

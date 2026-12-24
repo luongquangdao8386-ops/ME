@@ -359,7 +359,7 @@ export async function renderPlanForm(view, ctx) {
   shell.setScreen({ title: isNew ? 'mt.plan_new' : 'mt.plan_edit', back: isNew ? '/maintenance' : `/maintenance/plans/${params.id}` });
   if (!navigator.onLine) { view.innerHTML = `<div class="card">${bi('sync.need_network')}</div>`; return; }
   if (!(await can('maintenance.plan.edit'))) { view.innerHTML = `<div class="card">${bi('err.forbidden')}</div>`; return; }
-  const rec = isNew ? { interval_type: 'MONTH', interval_value: 1, anchor_date: today(), priority: 'NORMAL' } : await byId('MAINTENANCE_PLAN', params.id);
+  const rec = isNew ? { interval_type: 'MONTH', interval_value: 1, anchor_date: today(), priority: 'NORMAL', equipment_id: (ctx.query && ctx.query.get('equipment')) || '' } : await byId('MAINTENANCE_PLAN', params.id);
   if (!rec) { view.innerHTML = `<div class="card">${bi('err.not_found')}</div>`; return; }
   const eqs = (await recs('EQUIPMENT')).filter((e) => !e.archived_at).sort(eqCompare);
   const cls = [...(await checklistMap()).values()].filter((c) => c.active || c.template_id === rec.checklist_template_id);

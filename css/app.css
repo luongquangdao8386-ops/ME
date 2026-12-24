@@ -802,7 +802,17 @@ a.yc:hover, a.yc:focus-visible { background: #EAF2FB; }
 .tab .sep { display: none; }
 .tab.on { color: var(--navy); border-bottom-color: var(--navy); font-weight: 700; }
 .tab .soon { font-size: 0.65625rem; }
+/* iPhone (d4.70): trang thiết bị có 5 tab — chia đều một hàng, chữ dài tự xuống dòng, không tab nào bị khuất */
+@media (max-width: 520px) {
+  .tabs-bar { gap: 0; }
+  .tab { flex: 1 1 auto; min-width: 0; padding: 8px 3px; font-size: 0.8125rem; }
+}
 .tab-body { margin-top: 0; border-top-left-radius: 0; border-top-right-radius: 0; }
+/* Tab Kế hoạch năm của một thiết bị (d4.70) */
+.ey-files { margin: 8px 0 0; }
+.ey-h { margin: 14px 0 8px; font-size: 1rem; color: var(--navy); }
+.ey-list { margin-bottom: 8px; }
+#eq-tab .yr-legend { margin-top: 10px; }
 .rec-card { position: relative; }
 .qr-mini { position: absolute; right: 10px; bottom: 8px; color: var(--navy); opacity: 0.7; }
 .code.big { font-size: 1.25rem; }

@@ -1,4 +1,4 @@
-// Thiết bị: EQ-01 danh sách, EQ-02..04 hồ sơ 4 tab, WEB-EQ-01 bảng + vùng hồ sơ; biểu mẫu thêm/sửa (4.4.1, 5.5, 6.3)
+// Thiết bị: EQ-01 danh sách, EQ-02..04 hồ sơ 5 tab, WEB-EQ-01 bảng + vùng hồ sơ; biểu mẫu thêm/sửa (4.4.1, 5.5, 6.3)
 import { bi, biText, esc, api, fmtDate, fmtDateTime, fmtNumber, badge, biName, nameText, resMsg, session, uuid, L, ls } from '../core.js';
 import { ICON, toast, dialog, h, $, $$, setViewHtml, wireSearch, freshFilters, listChunk, wireMore } from '../ui.js';
 import { excelLink } from '../excel-link.js';
@@ -18,7 +18,7 @@ import { eqCompare, eqCodeCompare } from '../eqsort.js';
 
 const STATUSES = ['RUNNING', 'STOPPED', 'UNDER_REPAIR', 'UNDER_MAINTENANCE', 'STANDBY', 'RETIRED'];
 const CRIT = ['HIGH', 'MEDIUM', 'LOW'];
-const TABS = ['specs', 'parts', 'documents', 'history'];
+const TABS = ['specs', 'parts', 'documents', 'year', 'history'];
 
 /** Khóa thông số chuẩn 5.5: [đơn vị mặc định, đơn vị cho phép, kiểu giá trị] — khớp SPEC_STD_ của máy chủ */
 export const SPEC_STD = {
@@ -206,11 +206,14 @@ export async function findEquipment(id) {
   return eq;
 }
 
-/** Vùng hồ sơ: tóm tắt + 4 tab. Dùng cho trang hồ sơ iPhone và vùng dưới bảng trên web */
+/** Vùng hồ sơ: tóm tắt + 5 tab. Dùng cho trang hồ sơ iPhone và vùng dưới bảng trên web */
 async function renderPane(pane, id, tab, ctx) {
   const eq = await findEquipment(id);
   if (!eq) { pane.innerHTML = `<div class="card">${bi(navigator.onLine ? 'qr.unavailable' : 'sync.need_network')}</div>`; return; }
-  if (!TABS.includes(tab)) tab = 'specs';
+  const showYear = RELEASED_DOT >= 2 && !eq.archived_at && (await can('maintenance.view'));
+  // Kế hoạch năm của riêng máy (d4.70): cần quyền xem Bảo trì; máy đã lưu trữ không còn lịch
+  const tabs = TABS.filter((t) => t !== 'year' || showYear);
+  if (!tabs.includes(tab)) tab = 'specs';
   const wide = isWide();
   const canEdit = await can('equipment.edit');
   const canArchive = await can('equipment.archive');
@@ -253,7 +256,7 @@ async function renderPane(pane, id, tab, ctx) {
     ${work.buttons}${work.html}
     ${links ? `<div class="row">${links}</div>` : ''}
   </section>
-  <div class="tabs-bar" role="tablist">${TABS.map((t) => `<button type="button" role="tab" class="tab${t === tab ? ' on' : ''}" data-tab="${t}" aria-selected="${t === tab}">${bi('tab.' + t)}</button>`).join('')}</div>
+  <div class="tabs-bar" role="tablist">${tabs.map((t) => `<button type="button" role="tab" class="tab${t === tab ? ' on' : ''}" data-tab="${t}" aria-selected="${t === tab}">${bi('tab.' + t)}</button>`).join('')}</div>
   <section class="card tab-body" id="eq-tab"></section>`;
   const tb = $('#eq-tab', pane);
   const repaint = () => renderPane(pane, id, tab, ctx);
@@ -274,6 +277,7 @@ async function renderPane(pane, id, tab, ctx) {
   if (tab === 'specs') { tb.innerHTML = await specsTabHtml(eq); wireSpecs(tb, eq, repaint); }
   if (tab === 'parts') { tb.innerHTML = await partsTabHtml(eq); wirePartsTab(tb, eq, repaint); }
   if (tab === 'documents') { tb.innerHTML = await docsTabHtml('EQUIPMENT', eq); wireDocsTab(tb, 'EQUIPMENT', eq, repaint); }
+  if (tab === 'year') await (await import('./eqyear.js')).mountEqYear(tb, eq);
   if (tab === 'history') tb.innerHTML = await historyTabHtml(eq);
 }
 

@@ -23,24 +23,24 @@ let monthOpen = null;     // tháng đang mở danh sách "Việc tháng N" (0�
 /** Mở tab ở năm cho trước (link "Chờ bạn xử lý" → #/maintenance?tab=year&year=2027) */
 export function setYear(y) { if (y >= 2000 && y <= 2100) { year = y; lastFile = null; } }
 
-const SYM = { planned: '○', done: '●', late: '●', open: '◐', overdue: '✕', missed: '✕', cancelled: '⊘' };
+export const SYM = { planned: '○', done: '●', late: '●', open: '◐', overdue: '✕', missed: '✕', cancelled: '⊘' };
 const ST_ORDER = ['done', 'late', 'open', 'overdue', 'missed', 'cancelled', 'planned'];
-const stKey = (st) => 'yr.st.' + st;
+export const stKey = (st) => 'yr.st.' + st;
 
-/** Dữ liệu trên máy → mô hình năm (phiếu gồm cả thay đổi chưa gửi của chính mình) */
-async function loadModel(y) {
+/** Dữ liệu trên máy → mô hình năm (phiếu gồm cả thay đổi chưa gửi của chính mình). one: chỉ một máy (trang thiết bị, d4.70) */
+export async function loadModel(y, one = null) {
   const ops = await myQueue();
   const workOrders = withLocal((await recs('WORK_ORDER')).map((w) => overlayWorkOrder(w, [], ops).wo), localCreations(ops).wos, 'work_order_id');
   const [equipment, lookups, plans, readings, requirements, inspections, inspectionTypes, services, contractEquipment, contracts] = await Promise.all([
     recs('EQUIPMENT'), recs('LOOKUP'), recs('MAINTENANCE_PLAN'), recs('OPERATING_READING'), recs('INSPECTION_REQUIREMENT'), recs('INSPECTION'),
     recs('INSPECTION_TYPE'), recs('CONTRACT_SERVICE'), recs('CONTRACT_EQUIPMENT'), recs('CONTRACT')
   ]);
-  return yearModel({ year: y, today: today(), equipment, lookups, plans, workOrders, readings, requirements, inspections, inspectionTypes, services, contractEquipment, contracts });
+  return yearModel({ year: y, today: today(), equipment: one ? [one] : equipment, lookups, plans, workOrders, readings, requirements, inspections, inspectionTypes, services, contractEquipment, contracts });
 }
 
 const catLabel = (g) => (g.cat ? biName(g.cat) : bi('yr.uncategorized'));
 const catText = (g) => (g.cat ? nameText(g.cat) : biText('yr.uncategorized'));
-const pctText = (p) => (p === null ? '—' : `${p}%`);
+export const pctText = (p) => (p === null ? '—' : `${p}%`);
 
 /** "Mỗi 3 tháng · 每3月", "500 giờ chạy · 500运行小时" */
 function cycleText(p) {
@@ -55,7 +55,7 @@ const sumText = (t) => [t.planned || !t.est ? fmtNumber(t.planned) : '', t.est ?
   + (t.due ? ` · ${pctText(pct(t.done, t.due))}` : '');
 
 /** Nhãn dòng: {title, sub, href} theo loại dòng */
-function rowInfo(r) {
+export function rowInfo(r) {
   if (r.kind === 'PLAN' || r.kind === 'HOURS') {
     const p = r.plan;
     let sub = `${p.plan_code || ''} · ${cycleText(p)}`;
@@ -76,12 +76,12 @@ function rowInfo(r) {
 const entryText = (e) => [fmtDate(e.date), biText(stKey(e.st)) + (e.est ? ` (${biText('yr.est')})` : '') + (e.extra ? ` (${biText('yr.extra')})` : ''),
   e.ref && (e.ref.work_order_code || e.ref.inspection_code) ? e.ref.work_order_code || e.ref.inspection_code : ''].filter(Boolean).join(' · ');
 
-function sym(e) {
+export function sym(e) {
   return `<i class="ys ${e.est ? 'est' : 'ys-' + e.st}${e.extra ? ' extra' : ''}">${e.est ? '≈' : SYM[e.st]}</i>`;
 }
 
 /** Ô của một dòng: ≤ 2 lần thì từng ký hiệu; nhiều hơn thì gộp theo trạng thái kèm số */
-function cellHtml(list) {
+export function cellHtml(list) {
   if (!list.length) return '';
   let inner;
   if (list.length <= 2) inner = list.map(sym).join('');
@@ -105,7 +105,7 @@ function aggHtml(t) {
   return parts.join(' ');
 }
 
-function kpiHtml(m) {
+export function kpiHtml(m) {
   const t = m.tally;
   return `<div class="yr-kpis">
     <span class="yr-kpi"><small>${bi('yr.kpi.planned')}</small><strong>${fmtNumber(t.planned)}</strong></span>
@@ -118,7 +118,7 @@ function kpiHtml(m) {
   </div>`;
 }
 
-function legendHtml() {
+export function legendHtml() {
   const items = ['planned', 'done', 'late', 'open', 'missed', 'cancelled'].map((k) => `<span><i class="ys ys-${k}">${SYM[k]}</i>${bi(stKey(k))}</span>`);
   items.push(`<span><i class="ys est">≈</i>${bi('yr.est')}</span>`, `<span><i class="ys ys-done extra">${SYM.done}</i>${bi('yr.extra')}</span>`);
   return `<div class="yr-legend muted small" aria-label="${esc(biText('yr.legend'))}">${items.join('')}</div>`;
