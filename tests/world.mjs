@@ -156,7 +156,7 @@ export function requests(w) {
     'doc.setPrivate': [{ document_id: w.photo }, docv(w.photo)], 'doc.archive': [{ document_id: w.manual, reason: 'x' }, docv(w.manual)],
     'catalog.view': [{}], 'location.edit': [{ location_id: w.loc, name_vi: 'Đổi' }, v('Locations', 'location_id', w.loc)], 'vendor.edit': [{ vendor_id: w.vendor, name: 'Đổi' }, v('Vendors', 'vendor_id', w.vendor)],
     'lookup.edit': [{ value_id: uuid(), group_key: 'CAUSE', code: 'GI', name_vi: 'Gỉ' }], 'glossary.edit': [{ glossary_id: uuid(), term_vi: 'quạt', term_zh: '风机' }],
-    'user.pickList': [{}], 'user.view': [{}], 'user.setRole': user, 'user.lock': user, 'user.unlock': user, 'user.resetPin': user, 'user.revokeSessions': user,
+    'user.pickList': [{}], 'user.view': [{}], 'user.setRole': user, 'user.lock': user, 'user.unlock': user, 'user.resetPin': user, 'user.revokeSessions': user, 'user.delete': [{ user_ids: [w.target] }],
     'user.create': [{ user_id: uuid(), employee_code: 'NV-9', display_name: 'Mới', role_level: 1, subroles: [] }],
     'alert.view': [{}], 'alert.acknowledge': [{ alert_id: w.alert }], 'notify.log.view': [{}], 'notify.recipient.edit': [{ recipient_id: uuid(), email: 'moi@example.test' }],
     'notify.settings.edit': [{ gmail_enabled: false }], 'notify.resend': [{ notification_id: uuid() }],

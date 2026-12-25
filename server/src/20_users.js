@@ -1,10 +1,19 @@
 /* 20_users: quản trị người dùng — phụ lục 1.5 mục 3.6 (PIN tạm), 4.4.14 (user.*), 4.6.
  * Giới hạn (⁹): không thao tác lên chính mình; không thao tác lên owner trừ khi người làm là owner;
  * không hạ cấp/khóa cấp 4 cuối cùng còn active; mọi thay đổi tăng auth_version, trừ user.unlock.
- * PIN tạm chỉ trả một lần trong phản hồi: không ghi Operations.result_json/intent, AuditLogs, log. */
+ * PIN tạm chỉ trả một lần trong phản hồi: không ghi Operations.result_json/intent, AuditLogs, log.
+ * d4.72: user.delete — xóa hẳn tài khoản đã khóa (xem userDelete_). */
 
 var EMP_CODE_RE_ = /^[A-Z0-9][A-Z0-9._-]{0,39}$/;
 var EMAIL_RE_ = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
+
+/* ---------------- Tài khoản đã xóa (d4.72) ----------------
+ * Phiếu, nhật ký, báo cáo cũ chỉ lưu user_id và tra tên ở Users, nên dòng Users được giữ lại làm "bia tên": mã đổi thành ~<mã>~<8 ký tự id>
+ * (không ai đăng nhập được bằng mã này, mã cũ dùng lại được), PIN, email, vai trò bị xóa. Mọi danh sách người dùng bỏ qua dòng này. */
+var EMP_DELETED_RE_ = /^~(.+)~[0-9a-f]{8}$/;
+function userDeleted_(u) { return EMP_DELETED_RE_.test(String(u.employee_code || '')); }
+/** Mã để hiện: tài khoản đã xóa hiện mã cũ */
+function empCodeShow_(code) { return String(code === null || code === undefined ? '' : code).replace(EMP_DELETED_RE_, '$1'); }
 
 /** Bản ghi người dùng gửi client: không bao giờ có pin_hash/salt; C3 không thấy email, lịch sử đăng nhập */
 function projectUser_(ctx, u, scopesByUser, sessionsByUser) {
@@ -59,9 +68,10 @@ function userView_(ctx) {
       if (s.session_kind === 'FULL' && isSessionActive_(s, t)) sess[s.user_id] = (sess[s.user_id] || 0) + 1;
     });
   }
-  var items = readRows_('Users').map(function (u) { return projectUser_(ctx, u, scopes, sess); });
+  var items = readRows_('Users').filter(function (u) { return !userDeleted_(u); }).map(function (u) { return projectUser_(ctx, u, scopes, sess); });
   items.sort(function (a, b) { return String(a.employee_code).localeCompare(String(b.employee_code)); });
-  return { items: items, subroles: Object.keys(SUBROLES), me: ctx.user.user_id };
+  // can_delete: app hỏi thẳng máy chủ có nút Xóa chưa, không suy từ bảng quyền giữ trên máy (bài học d4.66)
+  return { items: items, subroles: Object.keys(SUBROLES), me: ctx.user.user_id, can_delete: can_(ctx, 'user.delete', null) };
 }
 
 /** Kiểm cấp và subrole. Trả danh sách subrole đã chuẩn hóa */
@@ -83,7 +93,7 @@ function validateRole_(p, errs) {
 function adminTarget_(ctx, userId) {
   if (!isUuidV4_(userId)) throw validationError_([fieldError_('user_id', 'ID_INVALID')]);
   var u = findOne_('Users', 'user_id', userId);
-  if (!u) throw apiError_('NOT_FOUND');
+  if (!u || userDeleted_(u)) throw apiError_('NOT_FOUND');
   if (u.user_id === ctx.user.user_id) throw validationError_([fieldError_('user_id', 'SELF_ACTION')]);
   if (u.is_system_owner && !ctx.user.is_system_owner) throw apiError_('FORBIDDEN');
   return u;
@@ -296,3 +306,68 @@ function userLock_(ctx) { return userAdminOp_(ctx, 'LOCK'); }
 function userUnlock_(ctx) { return userAdminOp_(ctx, 'UNLOCK'); }
 function userResetPin_(ctx) { return userAdminOp_(ctx, 'RESET_PIN'); }
 function userRevokeSessions_(ctx) { return userAdminOp_(ctx, 'REVOKE'); }
+
+/**
+ * user.delete {user_ids: [≤ 100]} — C4, PIN. Chỉ xóa tài khoản đã khóa (hai bước: Khóa rồi mới Xóa), không xóa chủ hệ thống, không xóa mình.
+ * Lỗi một tài khoản → không xóa tài khoản nào. Id đã xóa từ trước thì bỏ qua (gửi lại sau khi mất phản hồi vẫn báo xong).
+ */
+var USER_DELETE_MAX_ = 100;
+function userDelete_(ctx) {
+  var p = ctx.req.payload || {};
+  var ids = [], seen = {}, errs = [];
+  (Array.isArray(p.user_ids) ? p.user_ids : []).forEach(function (id, i) {
+    if (!isUuidV4_(id)) { errs.push(fieldError_('user_ids', 'ID_INVALID', i)); return; }
+    if (!seen[id]) { seen[id] = true; ids.push(id); }
+  });
+  if (!errs.length && !ids.length) errs.push(fieldError_('user_ids', 'REQUIRED'));
+  if (ids.length > USER_DELETE_MAX_) errs.push(fieldError_('user_ids', 'INVALID_VALUE'));
+  if (errs.length) throw validationError_(errs);
+  var done = [];
+  var res = executeWrite_(ctx, {
+    entity_type: 'USER', entity_id: ids[0],
+    build: function () {
+      var byId = {}, e2 = [], list = [];
+      readRows_('Users').forEach(function (u) { byId[u.user_id] = u; });
+      ids.forEach(function (id, i) {
+        var u = byId[id];
+        if (!u) { e2.push(fieldError_('user_ids', 'NOT_FOUND', i)); return; }
+        if (userDeleted_(u)) return;
+        if (id === ctx.user.user_id) { e2.push(fieldError_('user_ids', 'SELF_ACTION', i)); return; }
+        if (u.is_system_owner) throw apiError_('FORBIDDEN');
+        if (u.active) { e2.push(fieldError_('user_ids', 'USER_NOT_LOCKED', i)); return; }
+        list.push(u);
+      });
+      if (e2.length) throw validationError_(e2);
+      var nowIso = isoVN_(now_()), writes = [], gone = {};
+      list.forEach(function (u) {
+        var row = clone_(u); delete row.__row;
+        gone[u.user_id] = true;
+        row.employee_code = '~' + u.employee_code + '~' + u.user_id.slice(0, 8);
+        row.active = false; row.email = ''; row.pin_hash = ''; row.salt = ''; row.must_change_pin = false; row.temp_pin_expires_at = '';
+        row.failed_attempts = 0; row.failed_window_started_at = ''; row.locked_until = '';
+        row.auth_version = (u.auth_version || 0) + 1;
+        row.record_version = (u.record_version || 1) + 1;
+        row.updated_at = nowIso; row.updated_by = ctx.user.user_id;
+        writes.push({ sheet: 'Users', mode: 'update', row: row });
+        done.push([u.user_id, u.auth_version || 0, row.auth_version]);
+      });
+      if (list.length) {
+        readRows_('UserScopes').forEach(function (s) {
+          if (!s.active || !gone[s.user_id]) return;
+          var r = clone_(s); delete r.__row;
+          r.active = false; r.updated_at = nowIso; r.updated_by = ctx.user.user_id;
+          writes.push({ sheet: 'UserScopes', mode: 'update', row: r });
+        });
+      }
+      return {
+        writes: writes, noReplay: true,
+        result: { entity_type: 'USER', entity_id: ids[0], deleted: list.length },
+        audit: { entity_type: 'USER', entity_id: ids[0],
+          before_json: { users: list.map(function (u) { return { user_id: u.user_id, employee_code: u.employee_code, display_name: u.display_name, role_level: Number(u.role_level) }; }) },
+          after_json: { deleted: list.length } }
+      };
+    }
+  });
+  done.forEach(function (d) { afterUserWrite_(d[0], d[1], d[2]); });
+  return res;
+}

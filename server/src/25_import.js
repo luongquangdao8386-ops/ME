@@ -368,6 +368,7 @@ function validateImportBatch_(ctx, t, batchId) {
       readRows_(table).forEach(function (r) {
         if (r.archived_at) return;
         if (group && r.group_key !== group) return;
+        if (table === 'Users' && userDeleted_(r)) return;
         // Các phiên gia hạn dùng chung mã hợp đồng: mã trong file là phiên đang hiệu lực, không phải dự thảo/phiên cũ (d4.59)
         if (table === 'Contracts' && r.lifecycle_status !== 'ACTIVE') return;
         var code = String(r[REF_CODE_COL_[table]] || '');
@@ -582,7 +583,9 @@ function validateImportBatch_(ctx, t, batchId) {
 function refCodeIs_(rowById, c, id, code) {
   if (c.ref === 'ChecklistTemplates') return code.trim().toLowerCase() === String(id).toLowerCase();
   var r = rowById(c.ref, id);
-  return !!r && String(r[REF_CODE_COL_[c.ref]] || '').toUpperCase() === code.toUpperCase();
+  // Người phụ trách đã xóa: tệp xuất ghi mã cũ, nhập lại tệp đó thì giữ nguyên người cũ
+  var have = r ? String(r[REF_CODE_COL_[c.ref]] || '') : '';
+  return !!r && (c.ref === 'Users' ? empCodeShow_(have) : have).toUpperCase() === code.toUpperCase();
 }
 
 /**
@@ -1155,7 +1158,7 @@ function exportXlsx_(ctx) {
     assertImportTemplateUse_(ctx, t, true);
     var codeCache = {};
     var codeOf = function (table, id) {
-      if (!codeCache[table]) { codeCache[table] = {}; readRows_(table).forEach(function (r) { codeCache[table][r[sheetSchema_(table).key]] = r[REF_CODE_COL_[table]]; }); }
+      if (!codeCache[table]) { codeCache[table] = {}; readRows_(table).forEach(function (r) { codeCache[table][r[sheetSchema_(table).key]] = table === 'Users' ? empCodeShow_(r[REF_CODE_COL_[table]]) : r[REF_CODE_COL_[table]]; }); }
       return codeCache[table][id] || '';
     };
     var due = ['DUE40', 'OVERDUE'].indexOf(p.due) >= 0 ? p.due : 'ALL';

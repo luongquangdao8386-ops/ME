@@ -360,6 +360,8 @@ main { padding: 10px 12px 24px; max-width: 1100px; margin: 0 auto; }
 .code { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--navy); }
 .raw { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.8125rem; background: var(--bg); padding: 8px; border-radius: 8px; word-break: break-all; }
 .btn.danger { color: var(--red); border-color: #F3C6C0; }
+/* Danh sách tài khoản sắp xóa (d4.72): dài thì cuộn trong khung, nút Hủy / Xóa vẫn thấy */
+.del-users { margin: 0 0 12px; padding-left: 20px; max-height: 40vh; overflow-y: auto; }
 .btn.primary.danger { background: var(--red); border-color: var(--red); color: #fff; }
 .btn.tiny svg, .btn.small svg { width: 18px; height: 18px; }
 .spinner.small { width: 20px; height: 20px; border-width: 2px; margin: 8px 0; }

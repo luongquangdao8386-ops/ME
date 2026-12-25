@@ -605,7 +605,7 @@ function userDirectory_() {
     m = JSON.parse(c);
   } else {
     m = {};
-    readRows_('Users').forEach(function (u) { m[u.user_id] = { employee_code: u.employee_code, display_name: u.display_name, active: !!u.active }; });
+    readRows_('Users').forEach(function (u) { m[u.user_id] = { employee_code: empCodeShow_(u.employee_code), display_name: u.display_name, active: !!u.active }; });
     try { cache_().put('users:dir', JSON.stringify(m), 600); } catch (e) { /* quá cỡ cache: đọc lại lần sau */ }
   }
   DB_.userDir = m;

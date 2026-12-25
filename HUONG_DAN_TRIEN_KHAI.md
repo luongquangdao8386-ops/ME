@@ -66,6 +66,21 @@ Làm trên **máy tính**, trong **hồ sơ Chrome của tài khoản Google M&E
 
 **Bản d4.18 (kế hoạch cho cả loại máy + chốt/duyệt kế hoạch năm) phải nâng máy chủ:** làm **Phần V** (THỬ) → thử theo **Phần V2** → ưng thì nói **"phát hành THẬT"** → **Phần W** (THẬT). Lần này **có** dán `Code.gs`, cấp quyền nếu Google hỏi, **Phiên bản mới**, và **sau cùng** chạy `migrateSchema` (thêm cột `plan_group_id` vào Kế hoạch bảo trì và sheet `AnnualPlans`, schema **1.5.5**). Trước khi `migrateSchema`, app mới vẫn chạy như d4.17 (chưa có nút "Kế hoạch cho cả loại", chưa có khung chốt/duyệt).
 
+## Phần BB — Bản 1.0.0-d4.72: Nút Xóa tài khoản không dùng nữa (25/12/2026)
+
+**Xóa:** Tài khoản → Quản trị → **Người dùng và PIN tạm** → **Hiện tài khoản đã khóa**:
+- **Xóa hết tài khoản đã khóa (N)** ở phía trên: xóa cả danh sách một lần.
+- **Xóa** ở từng tài khoản: xóa một người.
+- App hiện danh sách sắp xóa → bấm **Xóa** → nhập PIN.
+
+**Cần biết:**
+- Chỉ Quản trị xóa được, và chỉ xóa được tài khoản **đã khóa**. Tài khoản đang dùng thì bấm **Khóa** trước. Không xóa được chính mình và chủ hệ thống.
+- Xóa rồi không lấy lại được. Mã nhân viên cũ dùng lại được cho tài khoản mới.
+- PIN, email và vai trò bị xóa. Phiếu bảo trì, sửa chữa, nhật ký và PDF cũ **vẫn ghi tên người làm**.
+- **Không xóa dòng bằng tay trong sheet `Users`**: làm vậy phiếu và nhật ký cũ mất tên. Dòng có mã dạng `~KTV01~…` trong sheet là tài khoản đã xóa, cứ để nguyên.
+
+**Cài (làm một lần, sau khi nói "phát hành M&E"):** như 6 bước ở cuối Phần AV, cùng link Code.gs nhánh `main`, Phiên bản mới ghi `THẬT d4.72`. **Không** chạy `migrateSchema`. Dán một lần này là có luôn phần của d4.71. Chưa dán thì app ghi "Chưa có nút Xóa vì máy chủ còn bản cũ".
+
 ## Phần BA — Bản 1.0.0-d4.71: Kế hoạch năm từng máy ghi rõ bảo trì phần gì (24/12/2026)
 
 Tệp của bản d4.70 chỉ ghi tên việc ("Bảo dưỡng quý"). Nay tab **Kế hoạch năm** của thiết bị, tệp **PDF** và tệp **Excel** có thêm phần **Nội dung bảo trì từng việc**:

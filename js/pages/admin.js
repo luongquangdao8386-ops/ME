@@ -177,8 +177,24 @@ async function userAction(u, kind) {
   return false;
 }
 
-// Tài khoản đã khóa (nghỉ việc, không dùng nữa) ẩn mặc định — app không xóa tài khoản; bấm nút để hiện lại khi cần mở khóa
+/** Xóa hẳn tài khoản đã khóa (d4.72) — một người hoặc cả danh sách, một lượt gọi. Máy chủ giữ tên cho phiếu và nhật ký cũ */
+async function deleteUsers(list) {
+  const names = list.map((u) => `<li><strong>${esc(u.employee_code)}</strong> · ${esc(u.display_name)}</li>`).join('');
+  const sure = await dialog({
+    title: bi('adm.user.delete_title', { N: list.length }),
+    body: `<ul class="del-users">${names}</ul><p>${bi('adm.user.delete_note')}</p>`,
+    actions: [{ label: bi('btn.cancel'), value: null }, { label: bi('btn.delete'), kind: 'primary danger', value: true }]
+  });
+  if (!sure) return false;
+  const res = await writeWithPin('user.delete', { user_ids: list.map((u) => u.user_id) });
+  if (res.ok) { toast(bi('adm.user.deleted', { N: list.length }), 'ok'); return true; }
+  if (res.code !== 'REAUTH_REQUIRED') await handleWriteError(res);
+  return false;
+}
+
+// Tài khoản đã khóa (nghỉ việc, không dùng nữa) ẩn mặc định; bấm nút để hiện lại khi cần mở khóa hoặc xóa hẳn
 let showLocked = false;
+const DELETE_MAX = 100; // giới hạn một lượt của máy chủ
 
 export async function renderUsers(view, { shell }) {
   shell.setScreen({ title: 'admin.users', back: '/account' });
@@ -190,6 +206,10 @@ export async function renderUsers(view, { shell }) {
   const me = r.data.me;
   const all = r.data.items;
   const lockedN = all.filter((u) => !u.active).length;
+  if (!lockedN) showLocked = false;
+  // Máy chủ từ d4.72 mới xóa được; chủ hệ thống không xóa được
+  const canDel = r.data.can_delete === true;
+  const deletable = canDel ? all.filter((u) => !u.active && !u.is_system_owner && u.user_id !== me).slice(0, DELETE_MAX) : [];
   const items = showLocked ? all : all.filter((u) => u.active);
   const repaint = () => renderUsers(view, { shell });
   const canAct = (u) => c4 && u.user_id !== me && (!u.is_system_owner || isOwner());
@@ -199,7 +219,8 @@ export async function renderUsers(view, { shell }) {
       <button type="button" class="btn small" data-act="reset" data-id="${esc(u.user_id)}">${bi('btn.reset_pin')}</button>
       ${u.active ? `<button type="button" class="btn small" data-act="lock" data-id="${esc(u.user_id)}">${bi('btn.lock')}</button>` : ''}
       ${!u.active || u.pin_locked ? `<button type="button" class="btn small" data-act="unlock" data-id="${esc(u.user_id)}">${bi('btn.unlock')}</button>` : ''}
-      ${u.active ? `<button type="button" class="btn small" data-act="revoke" data-id="${esc(u.user_id)}">${bi('btn.revoke_sessions')}</button>` : ''}</div>` : note(u));
+      ${u.active ? `<button type="button" class="btn small" data-act="revoke" data-id="${esc(u.user_id)}">${bi('btn.revoke_sessions')}</button>` : ''}
+      ${deletable.includes(u) ? `<button type="button" class="btn small danger" data-act="delete" data-id="${esc(u.user_id)}">${ICON.trash}<span>${bi('btn.delete')}</span></button>` : ''}</div>` : note(u));
   const body = isWide()
     ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>${bi('adm.user.code')}</th><th>${bi('account.display_name')}</th><th>${bi('account.level')}</th><th>${bi('account.subroles')}</th><th>${bi('col.status')}</th>${c4 ? `<th>${bi('adm.user.last_login')}</th><th>${bi('adm.user.sessions')}</th>` : ''}<th>${bi('col.actions')}</th></tr></thead>
       <tbody>${items.map((u) => `<tr><td class="code">${esc(u.employee_code)}</td><td>${esc(u.display_name)}${u.email ? `<div class="muted small">${esc(u.email)}</div>` : ''}</td><td>${levelText(u)}</td><td>${subText(u)}</td><td>${userStatus(u)}</td>
@@ -211,13 +232,18 @@ export async function renderUsers(view, { shell }) {
         <div class="rec-actions">${actions(u)}</div></div>`).join('')}</div>`;
   view.innerHTML = `<div class="toolbar"><div class="row"><span class="muted">${bi('adm.user.total', { N: items.length })}</span>
     ${c4 ? `<button type="button" class="btn small primary" id="u-add">${ICON.plus}${bi('adm.user.add')}</button>` : ''}
-    ${lockedN ? `<button type="button" class="btn small" id="u-locked">${bi(showLocked ? 'adm.user.hide_locked' : 'adm.user.show_locked', { N: lockedN })}</button>` : ''}</div></div>${body}`;
+    ${lockedN ? `<button type="button" class="btn small" id="u-locked">${bi(showLocked ? 'adm.user.hide_locked' : 'adm.user.show_locked', { N: lockedN })}</button>` : ''}
+    ${showLocked && deletable.length > 1 ? `<button type="button" class="btn small danger" id="u-del-all">${ICON.trash}<span>${bi('adm.user.delete_all', { N: deletable.length })}</span></button>` : ''}</div></div>
+    ${c4 && showLocked && !canDel ? `<p class="banner warn small" id="u-del-old">${bi('adm.user.delete_old')}</p>` : ''}${body}`;
   if (c4) $('#u-add', view).addEventListener('click', async () => { if (await addUserDialog()) repaint(); });
   if (lockedN) $('#u-locked', view).addEventListener('click', () => { showLocked = !showLocked; repaint(); });
+  const delAll = $('#u-del-all', view);
+  if (delAll) delAll.addEventListener('click', async () => { if (await deleteUsers(deletable)) repaint(); });
   $$('[data-act]', view).forEach((b) => b.addEventListener('click', async () => {
     const u = all.find((x) => x.user_id === b.dataset.id);
     if (!u) return;
-    const done = b.dataset.act === 'role' ? await setRoleDialog(u) : await userAction(u, b.dataset.act);
+    const act = b.dataset.act;
+    const done = act === 'role' ? await setRoleDialog(u) : act === 'delete' ? await deleteUsers([u]) : await userAction(u, act);
     if (done) repaint();
   }));
 }

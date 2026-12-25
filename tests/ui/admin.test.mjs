@@ -303,3 +303,84 @@ test('web + iPhone C4 (d4.47): tài khoản còn vai trò Đọc điện nước
     assert.deepEqual(app2.consoleErrors, []);
   } finally { await app2.close(); }
 });
+
+/** d4.72: 3 tài khoản đã khóa (tên dài, có tên tiếng Trung) + 1 đang hoạt động */
+function lockedServer() {
+  const env = freshServer();
+  const c = ownerClient(env);
+  const w = (action, payload, extra = {}) => { const r = c.write(action, payload, { reauth_token: c.call('auth.reauth', { pin: OWNER_PIN }).data.reauth_token, ...extra }); assert.equal(r.ok, true, JSON.stringify(r)); };
+  for (const [code, name, lock] of [['BSC01', 'Nguyễn Văn Người Báo Sự Cố', true], ['KTV01', '张琦 Kỹ thuật viên', true], ['QT01', 'Quản trị thử', true], ['NV-700', 'Còn làm việc', false]]) {
+    const id = uuid();
+    w('user.create', { user_id: id, employee_code: code, display_name: name, role_level: 1, subroles: [] });
+    if (lock) w('user.lock', { user_id: id, reason: 'không dùng' }, { expected_version: 1 });
+  }
+  return env;
+}
+
+for (const [name, opt] of [['web', WEB], ['iphone', {}]]) {
+  test(`${name}: nút Xóa ở tài khoản đã khóa và Xóa hết tài khoản đã khóa: hỏi lại, hỏi PIN, xong thì mất khỏi danh sách; Hủy thì không xóa`, async () => {
+    const env = lockedServer();
+    const app = await openApp({ env, ...opt });
+    try {
+      const { page } = app;
+      await login(page);
+      await go(page, '#/admin/users');
+      await page.waitForSelector('#u-locked', { timeout: 15000 });
+      assert.equal(await page.locator('[data-act="delete"], #u-del-all').count(), 0, 'đang ẩn tài khoản đã khóa thì không có nút Xóa');
+      await page.click('#u-locked');
+      await page.waitForSelector('#u-del-all', { timeout: 15000 });
+      assert.equal(await page.locator('[data-act="delete"]').count(), 3, 'chỉ tài khoản đã khóa có nút Xóa');
+      assert.ok((await page.textContent('#u-del-all')).includes('(3)'));
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      await page.screenshot({ path: path.join(SHOTS, `admin-user-delete-${name}.png`), fullPage: true });
+      // Hủy → không gọi máy chủ
+      await page.click('#u-del-all');
+      await page.waitForSelector('.modal .del-users');
+      assert.equal(await page.locator('.del-users li').count(), 3);
+      await page.screenshot({ path: path.join(SHOTS, `admin-user-delete-confirm-${name}.png`) });
+      await page.locator('.modal-actions .btn').first().click();
+      assert.ok(!app.calls.includes('user.delete'));
+      // Xóa một người
+      const one = env.rows('Users').find((u) => u.employee_code === 'BSC01').user_id;
+      await page.click(`[data-act="delete"][data-id="${one}"]`);
+      await page.waitForSelector('.modal .del-users');
+      assert.ok((await page.textContent('.del-users')).includes('BSC01'));
+      await page.locator('.modal-actions .btn.danger').click();
+      await pin(page);
+      await page.waitForFunction((id) => !document.querySelector(`[data-id="${id}"]`), one, { timeout: 15000 });
+      assert.ok(!(await viewText(page)).includes('BSC01'));
+      // Xóa hết phần còn lại một lượt
+      await page.waitForFunction(() => (document.querySelector('#u-del-all') || { textContent: '' }).textContent.includes('(2)'));
+      const n = app.calls.filter((a) => a === 'user.delete').length;
+      await page.click('#u-del-all');
+      await page.locator('.modal-actions .btn.danger').click();
+      if (await page.locator('.modal .pin-input').count()) await pin(page);
+      await page.waitForFunction(() => !document.querySelector('#u-locked'), null, { timeout: 15000 });
+      assert.ok(app.calls.filter((a) => a === 'user.delete').length - n <= 2, 'một lượt gọi (thêm một lần nếu phải nhập PIN)');
+      const txt = await viewText(page);
+      assert.ok(!/KTV01|QT01/.test(txt) && txt.includes('NV-700') && !txt.includes('~'));
+      // Nhật ký còn tên người đã xóa
+      await go(page, '#/admin/audit');
+      await page.waitForFunction(() => document.querySelector('.view').textContent.includes('user.delete') || /Xóa tài khoản/.test(document.querySelector('.view').textContent), null, { timeout: 15000 });
+      assert.deepEqual(app.consoleErrors, []);
+    } finally { await app.close(); }
+  });
+}
+
+test('máy chủ bản cũ (chưa có user.delete): không có nút Xóa, hiện dòng nhắc dán Code.gs', async () => {
+  const env = lockedServer();
+  const post = env.post;
+  env.post = (b) => { const r = post(b); if (b.action === 'user.view' && r.data) delete r.data.can_delete; return r; };
+  const app = await openApp({ env, ...WEB });
+  try {
+    const { page } = app;
+    await login(page);
+    await go(page, '#/admin/users');
+    await page.waitForSelector('#u-locked', { timeout: 15000 });
+    await page.click('#u-locked');
+    await page.waitForSelector('#u-del-old', { timeout: 15000 });
+    assert.equal(await page.locator('[data-act="delete"], #u-del-all').count(), 0);
+    assert.equal(await page.locator('[data-act="unlock"]').count(), 3);
+    assert.deepEqual(app.consoleErrors, []);
+  } finally { await app.close(); }
+});

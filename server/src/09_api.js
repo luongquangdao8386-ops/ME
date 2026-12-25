@@ -18,6 +18,7 @@ var HANDLERS_ = {
   'user.unlock': function (ctx) { return userUnlock_(ctx); },
   'user.resetPin': function (ctx) { return userResetPin_(ctx); },
   'user.revokeSessions': function (ctx) { return userRevokeSessions_(ctx); },
+  'user.delete': function (ctx) { return userDelete_(ctx); },
   'system.getPublicState': function (req) { return publicState_(req); },
   'system.health': function () { return { app_id: APP_ID }; },
   'feed.equipment': function (req) { return feedEquipment_(req); },

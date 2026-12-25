@@ -158,6 +158,7 @@ var ACTION_TABLE_ = [
   'user.unlock|users|E|N N N N N N Y|pin|1|W',
   'user.resetPin|users|E|N N N N N N Y|pin|1|W',
   'user.revokeSessions|users|E|N N N N N N Y|pin|1|W',
+  'user.delete|users|E|N N N N N N Y|pin|1|W',
   // 4.4.15 Nhắc hạn và Gmail
   'alert.view|contracts|inspections|V|Y Y Y Y Y Y Y|cache|1|R',
   'alert.acknowledge|contracts|inspections|E|N N Y N N Y Y|net|1|W',
